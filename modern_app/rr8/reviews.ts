@@ -3,16 +3,37 @@ import pool from '../src/lib/db';
 
 // Identity is a synthetic test seam, not an authentication mechanism.
 export type Actor = { userId: number; role: 'candidate' | 'moderator' };
-export type Rating = { rating: number; dimensions: Record<string, number> };
+// Structured submission context carried over from the legacy store (RR-8).
+export const OUTCOMES = ['hired', 'declined_offer', 'ghosted', 'still_interviewing'] as const;
+// The eight review dimensions kept from the legacy seed; the store accepts any snake_case
+// name, the submission and bulk-import surfaces restrict to these.
+export const DIMENSIONS = ['candidate_understanding', 'fairness_inclusivity', 'feedback_quality', 'job_match_quality',
+  'professionalism_respect', 'responsiveness', 'role_clarity', 'timeline_management'] as const;
+export type Rating = {
+  rating: number;
+  dimensions: Record<string, number>;
+  occurredAt?: string;
+  outcome?: string;
+  wouldRecommend?: boolean;
+};
 type Target = { kind: 'recruiter' | 'firm'; id: number };
+export type { Target };
 export const SUBMISSION_LIMIT = 10;
 
+export function validDate(value: string) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
 function validate(input: Rating) {
   const entries = Object.entries(input.dimensions);
   if (!entries.length || ![input.rating, ...entries.map(([, v]) => v)].every(v => Number.isInteger(v) && v >= 1 && v <= 5) ||
       entries.some(([name]) => !/^[a-z_]+$/.test(name))) throw new Error('Invalid rating');
+  if (input.occurredAt !== undefined && !validDate(input.occurredAt)) throw new Error('Invalid occurred date');
+  if (input.outcome !== undefined && !(OUTCOMES as readonly string[]).includes(input.outcome)) throw new Error('Invalid outcome');
+  if (input.wouldRecommend !== undefined && typeof input.wouldRecommend !== 'boolean') throw new Error('Invalid would-recommend');
 }
-async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
+export async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
   try {
     await client.query('BEGIN');
@@ -23,6 +44,10 @@ async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T
     await client.query('ROLLBACK');
     throw error;
   } finally { client.release(); }
+}
+export async function quarantined(client: PoolClient, userId: number) {
+  const result = await client.query('SELECT 1 FROM rr8_quarantines WHERE user_id = $1 AND lifted_at IS NULL', [userId]);
+  return !!result.rowCount;
 }
 async function metrics(client: PoolClient, id: number, values: Record<string, number>) {
   for (const [dimension, value] of Object.entries(values))
@@ -36,24 +61,32 @@ export async function submitFirm(actor: Actor, companyId: number, input: Rating)
   return submitTarget(actor, { kind: 'firm', id: companyId }, input);
 }
 async function submitTarget(actor: Actor, target: Target, input: Rating): Promise<number> {
-  validate(input);
   if (actor.role !== 'candidate') throw new Error('Forbidden');
   return transaction(async client => {
     const user = await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [actor.userId]);
     if (!user.rowCount) throw new Error('Not found');
-    const rate = await client.query(`SELECT count(*)::int AS count FROM rr8_submissions
-      WHERE contributor_id = $1 AND submitted_at > clock_timestamp() - interval '24 hours'`, [actor.userId]);
-    if (rate.rows[0].count >= SUBMISSION_LIMIT) throw new Error('Submission limit');
-    const slot = await client.query(`INSERT INTO rr8_slots (recruiter_id, company_id, contributor_id) VALUES ($1, $2, $3)
-      ON CONFLICT DO NOTHING RETURNING id`, [target.kind === 'recruiter' ? target.id : null, target.kind === 'firm' ? target.id : null, actor.userId]);
-    if (!slot.rowCount) throw new Error('Duplicate');
-    const review = await client.query("INSERT INTO rr8_reviews (slot_id, rating, status) VALUES ($1, $2, 'pending') RETURNING id", [slot.rows[0].id, input.rating]);
-    const id = Number(review.rows[0].id);
-    await metrics(client, id, input.dimensions);
-    await client.query('UPDATE rr8_slots SET current_review_id = $1 WHERE id = $2', [id, slot.rows[0].id]);
-    await client.query('INSERT INTO rr8_submissions (contributor_id) VALUES ($1)', [actor.userId]);
-    return id;
+    if (await quarantined(client, actor.userId)) throw new Error('Quarantined');
+    return storeSubmission(client, actor.userId, target, input);
   });
+}
+// The one write path for a review: candidate submissions and the RR-18 bulk import
+// both land here, so every review in the store follows identical invariants.
+export async function storeSubmission(client: PoolClient, contributorId: number, target: Target, input: Rating, importBatchId?: number): Promise<number> {
+  validate(input);
+  const rate = await client.query(`SELECT count(*)::int AS count FROM rr8_submissions
+    WHERE contributor_id = $1 AND submitted_at > clock_timestamp() - interval '24 hours'`, [contributorId]);
+  if (rate.rows[0].count >= SUBMISSION_LIMIT) throw new Error('Submission limit');
+  const slot = await client.query(`INSERT INTO rr8_slots (recruiter_id, company_id, contributor_id) VALUES ($1, $2, $3)
+    ON CONFLICT DO NOTHING RETURNING id`, [target.kind === 'recruiter' ? target.id : null, target.kind === 'firm' ? target.id : null, contributorId]);
+  if (!slot.rowCount) throw new Error('Duplicate');
+  const review = await client.query(`INSERT INTO rr8_reviews (slot_id, rating, status, occurred_at, outcome, would_recommend, import_batch_id)
+    VALUES ($1, $2, 'pending', $3, $4, $5, $6) RETURNING id`,
+    [slot.rows[0].id, input.rating, input.occurredAt ?? null, input.outcome ?? null, input.wouldRecommend ?? null, importBatchId ?? null]);
+  const id = Number(review.rows[0].id);
+  await metrics(client, id, input.dimensions);
+  await client.query('UPDATE rr8_slots SET current_review_id = $1 WHERE id = $2', [id, slot.rows[0].id]);
+  await client.query('INSERT INTO rr8_submissions (contributor_id) VALUES ($1)', [contributorId]);
+  return id;
 }
 
 async function lockCurrent(client: PoolClient, id: number) {
@@ -69,7 +102,10 @@ export async function edit(actor: Actor, id: number, input: Rating): Promise<voi
   await transaction(async client => {
     const current = await lockCurrent(client, id);
     if (!current || Number(current.contributor_id) !== actor.userId || current.status === 'removed') throw new Error('Not found or forbidden');
-    const updated = await client.query("UPDATE rr8_reviews SET rating = $1, status = 'pending' WHERE id = $2 AND status IN ('pending', 'approved') RETURNING id", [input.rating, id]);
+    const updated = await client.query(`UPDATE rr8_reviews SET rating = $1, status = 'pending',
+      occurred_at = COALESCE($3, occurred_at), outcome = COALESCE($4, outcome), would_recommend = COALESCE($5, would_recommend)
+      WHERE id = $2 AND status IN ('pending', 'approved') RETURNING id`,
+      [input.rating, id, input.occurredAt ?? null, input.outcome ?? null, input.wouldRecommend ?? null]);
     if (!updated.rowCount) throw new Error('Not found or forbidden');
     await client.query('DELETE FROM rr8_metrics WHERE review_id = $1', [id]);
     await metrics(client, id, input.dimensions);
@@ -114,6 +150,8 @@ async function listing(kind: Target['kind'], identifier: string | number) {
       ON (($1 = 'recruiter' AND s.recruiter_id = t.id) OR ($1 = 'firm' AND s.company_id = t.id))
     JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
     WHERE r.status = 'approved'
+      -- RR-19: an active quarantine removes every contribution of the quarantined account.
+      AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
   ), overall AS (SELECT COUNT(*)::int count, AVG(rating)::float average FROM eligible),
   dimensions AS (SELECT m.dimension, AVG(m.score)::float average FROM rr8_metrics m
     JOIN eligible e ON e.id = m.review_id GROUP BY m.dimension HAVING COUNT(*) >= 5)
@@ -124,4 +162,21 @@ async function listing(kind: Target['kind'], identifier: string | number) {
   if (!row) return null;
   const identity = kind === 'recruiter' ? { slug: row.public_slug, displayName: row.name } : { id: Number(row.id), displayName: row.name };
   return row.count >= 5 ? { ...identity, count: row.count, average: row.average, dimensions: row.dimensions } : identity;
+}
+
+// Public aggregates for every eligible target, used by directory, sitemap and JSON surfaces.
+// Same eligibility as listing(): approved, current, not quarantined, at least 5 distinct contributors.
+export type TargetAggregate = { kind: 'recruiter' | 'firm'; id: number; count: number; average: number };
+export async function eligibleAggregates(): Promise<TargetAggregate[]> {
+  const result = await pool.query(`WITH eligible AS (
+    SELECT s.recruiter_id, s.company_id, r.rating FROM rr8_slots s
+    JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+    WHERE r.status = 'approved'
+      AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+  )
+  SELECT recruiter_id, company_id, count(*)::int AS count, avg(rating)::float AS average
+  FROM eligible GROUP BY recruiter_id, company_id HAVING count(*) >= 5`);
+  return result.rows.map((row: { recruiter_id: string | null; company_id: string | null; count: number; average: number }) =>
+    row.recruiter_id ? { kind: 'recruiter' as const, id: Number(row.recruiter_id), count: row.count, average: row.average }
+      : { kind: 'firm' as const, id: Number(row.company_id), count: row.count, average: row.average });
 }

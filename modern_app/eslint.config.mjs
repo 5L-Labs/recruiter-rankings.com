@@ -10,6 +10,7 @@ const eslintConfig = defineConfig([
     // Default ignores of eslint-config-next:
     ".next/**",
     "rr10-preview/.next/**",
+    "rr20-demo/.next/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

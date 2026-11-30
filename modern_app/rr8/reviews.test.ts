@@ -8,7 +8,7 @@ let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n } });
 const hidden = { slug: 'RR-0001', displayName: 'Synthetic Name' };
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
 });
 beforeEach(async () => {

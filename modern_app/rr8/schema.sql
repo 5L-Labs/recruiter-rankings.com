@@ -38,3 +38,41 @@ CREATE TABLE rr8_moderation_decisions (
   decision text NOT NULL CHECK (decision IN ('approve', 'remove')),
   decided_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- Store-level audit trail for moderation events that are not per-review decisions
+-- (RR-19 quarantine/lift, RR-18 bulk import, RR-7 ownership claims).
+CREATE TABLE rr8_audit_actions (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  action text NOT NULL,
+  actor_id bigint NOT NULL REFERENCES users(id),
+  subject_type text NOT NULL,
+  subject_id bigint NOT NULL,
+  notes jsonb,
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+-- RR-19 quarantine: every quarantine and lift stays recorded; at most one active row per user.
+CREATE TABLE rr8_quarantines (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  user_id bigint NOT NULL REFERENCES users(id),
+  reason text NOT NULL,
+  quarantined_by bigint NOT NULL REFERENCES users(id),
+  quarantined_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  lifted_at timestamptz,
+  lifted_by bigint REFERENCES users(id)
+);
+CREATE UNIQUE INDEX rr8_quarantines_one_active ON rr8_quarantines (user_id) WHERE lifted_at IS NULL;
+-- RR-18 bulk import batches: batch_hash makes re-uploading the same file a no-op.
+CREATE TABLE rr8_import_batches (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  batch_hash text NOT NULL UNIQUE,
+  filename text,
+  imported_by bigint NOT NULL REFERENCES users(id),
+  imported_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+  accepted_count integer NOT NULL,
+  rejected_count integer NOT NULL
+);
+-- Submission context carried from the legacy store (RR-8), plus the batch a review came from.
+ALTER TABLE rr8_reviews
+  ADD COLUMN occurred_at date,
+  ADD COLUMN outcome text CHECK (outcome IS NULL OR outcome IN ('hired', 'declined_offer', 'ghosted', 'still_interviewing')),
+  ADD COLUMN would_recommend boolean,
+  ADD COLUMN import_batch_id bigint REFERENCES rr8_import_batches(id);
