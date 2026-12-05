@@ -15,7 +15,10 @@ data or credentials.
   `RR20_DEMO_AUTH=enabled` and `RR20_DEMO_AUTH_SECRET` are both set, and the
   instrumentation hook throws if `NODE_ENV=production`. Because `next start`
   forces `NODE_ENV=production`, the demo is served with `next dev` on purpose.
-  This is a walkthrough tool, not an authentication mechanism.
+  This is a walkthrough tool, not an authentication mechanism. The openness is
+  accepted for the demo window: any portal visitor can pick or create any
+  role, including moderator, because there is nothing real to protect in a
+  disposable, fictional-data build.
 - Sign-in alone is not ownership proof (RR-7): a recruiter-role account still
   needs a moderator to approve its profile claim before the listing is marked
   verified.
