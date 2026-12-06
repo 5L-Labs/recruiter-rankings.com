@@ -177,11 +177,11 @@ describe('RR-18 bulk import', () => {
     expect(report.accepted).toBe(5);
     expect(await anonymousListing('RR-0004')).toEqual(hidden);
     const result = await approveAllFromBatch(moderator, report.batchId);
-    expect(result).toEqual({ approved: 5, skipped: 0 });
+    expect(result).toEqual({ approved: 5, skipped: [] });
     expect(await anonymousListing('RR-0004')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_moderation_decisions')).rows[0].count).toBe(5);
     const second = await approveAllFromBatch(moderator, report.batchId);
-    expect(second).toEqual({ approved: 0, skipped: 0 });
+    expect(second).toEqual({ approved: 0, skipped: [] });
     // Reviews outside the batch are untouched; removing batch reviews until the target drops
     // below the threshold suppresses it again on every surface.
     const outside = await submit(candidates[6], recruiter, { rating: 1, dimensions: { responsiveness: 1 } });
@@ -191,5 +191,36 @@ describe('RR-18 bulk import', () => {
     await moderate(moderator, batchReviews[0], 'remove');
     await moderate(moderator, batchReviews[1], 'remove');
     expect(await anonymousListing('RR-0004')).toEqual(hidden);
+  });
+
+  it('skips reviews that can no longer be approved, with the reason, and audits the run', async () => {
+    // Two valid rows land pending; one slot is then superseded by a newer submission,
+    // exactly like the re-submission path (precedent in reviews.test.ts), so its old
+    // pending review can no longer transition. Approving the batch must not silently
+    // drop it: it is skipped with the store's reason, reported, and audited.
+    const rows = [
+      row({ target_kind: 'recruiter', target: 'RR-0004', contributor: 'rr20-bulk-1', overall: '4', responsiveness: '4' }),
+      row({ target_kind: 'recruiter', target: 'RR-0004', contributor: 'rr20-bulk-2', overall: '5', responsiveness: '5' }),
+    ];
+    const report = await importCsv(moderator, 'batch.csv', csv(rows));
+    expect(report.accepted).toBe(2);
+    const pending = (await pool.query('SELECT r.id::int, s.id::int AS slot_id FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id WHERE r.import_batch_id = $1 ORDER BY r.id', [report.batchId])).rows;
+    expect(pending).toHaveLength(2);
+    const replacement = await pool.query(`INSERT INTO rr8_reviews (slot_id, rating, status, import_batch_id)
+      VALUES ($1, 2, 'pending', NULL) RETURNING id::int`, [pending[0].slot_id]);
+    await pool.query("INSERT INTO rr8_metrics (review_id, dimension, score) VALUES ($1, 'responsiveness', 2)", [replacement.rows[0].id]);
+    await pool.query('UPDATE rr8_slots SET current_review_id = $1 WHERE id = $2', [replacement.rows[0].id, pending[0].slot_id]);
+
+    const result = await approveAllFromBatch(moderator, report.batchId);
+    expect(result).toEqual({ approved: 1, skipped: [{ reviewId: pending[0].id, reason: 'Invalid transition or not found' }] });
+    expect(await anonymousListing('RR-0004')).toEqual(hidden); // one approval is below the threshold
+    // The superseded review is still pending, never approved, and the run is audited.
+    expect((await pool.query('SELECT status FROM rr8_reviews WHERE id = $1', [pending[0].id])).rows[0].status).toBe('pending');
+    const audit = (await pool.query(`SELECT action, subject_type, subject_id::int, notes FROM rr8_audit_actions
+      WHERE action = 'bulk_approve' ORDER BY id DESC LIMIT 1`)).rows[0];
+    expect(audit).toEqual({
+      action: 'bulk_approve', subject_type: 'ImportBatch', subject_id: report.batchId,
+      notes: { approved: 1, skipped: [{ reviewId: pending[0].id, reason: 'Invalid transition or not found' }] },
+    });
   });
 });

@@ -149,17 +149,27 @@ export async function importCsv(actor: Actor, filename: string, csv: string): Pr
 }
 
 // Approve every still-pending review of one batch, each through the audited moderation path.
-export async function approveAllFromBatch(actor: Actor, batchId: number): Promise<{ approved: number; skipped: number }> {
+// Reviews that fail moderation are skipped with the store's reason, never silently dropped;
+// the outcome is audited so the report survives the redirect back to the batch page.
+export async function approveAllFromBatch(
+  actor: Actor,
+  batchId: number,
+): Promise<{ approved: number; skipped: { reviewId: number; reason: string }[] }> {
   if (actor.role !== 'moderator') throw new Error('Forbidden');
   const pending = await pool.query(`SELECT r.id::int AS id FROM rr8_reviews r
     WHERE r.import_batch_id = $1 AND r.status = 'pending' ORDER BY r.id`, [batchId]);
   let approved = 0;
-  let skipped = 0;
+  const skipped: { reviewId: number; reason: string }[] = [];
   for (const row of pending.rows) {
     try {
       await moderate(actor, row.id, 'approve');
       approved++;
-    } catch { skipped++; }
+    } catch (error) {
+      skipped.push({ reviewId: row.id, reason: error instanceof Error ? error.message : String(error) });
+    }
   }
+  await pool.query(`INSERT INTO rr8_audit_actions (action, actor_id, subject_type, subject_id, notes)
+    VALUES ('bulk_approve', $1, 'ImportBatch', $2, $3)`,
+    [actor.userId, batchId, JSON.stringify({ approved, skipped })]);
   return { approved, skipped };
 }

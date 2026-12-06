@@ -15,7 +15,7 @@ import type { SessionUser } from './session';
 // thresholded aggregate. Every step below is also what the demo video walks through.
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
   process.env.RR20_DEMO_AUTH = 'enabled';
@@ -37,13 +37,24 @@ async function createContributors(prefix: string, count: number): Promise<Actor[
   return rows.map(row => ({ userId: Number(row.id), role: 'candidate' as const }));
 }
 
+// RR-22: the owner moderator is seeded through SQL, never registered — public sign-up
+// offers reviewer/recruiter only, and the database role alone is not authorization.
+async function seedOwnerModerator(): Promise<number> {
+  const { rows } = await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+    VALUES ('rr20-owner-moderator', 'rr20-owner-moderator', 'moderator', now(), now()) RETURNING id::int AS id`);
+  const id = rows[0].id;
+  await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name) VALUES ($1, $2)', [id, 'Sam Moderator']);
+  await pool.query('INSERT INTO rr20_demo_owner_moderator (user_id) VALUES ($1)', [id]);
+  return id;
+}
+
 describe('RR-20 end-to-end synthetic workflow', () => {
   it('walks registration, review, moderation, bulk import and quarantine through one store', async () => {
     await resetDb();
 
     // (1) A new recruiter registers; sign-in alone is not ownership.
     const recruiterUserId = await registerDemoUser('Alex Rivera', 'recruiter');
-    const moderatorUserId = await registerDemoUser('Sam Moderator', 'moderator');
+    const moderatorUserId = await seedOwnerModerator();
     const reviewerUserId = await registerDemoUser('Jordan Reviewer', 'reviewer');
     const { slug, claimId } = await registerRecruiterListing({
       user: session(recruiterUserId, 'recruiter'),
@@ -126,8 +137,11 @@ describe('RR-20 end-to-end synthetic workflow', () => {
     expect((await pendingReviews()).filter(review => review.importBatchId === report.batchId)).toHaveLength(3);
 
     // Approving the batch publishes the aggregate again — quarantine still holds Jordan out.
-    expect(await approveAllFromBatch(moderator, report.batchId)).toEqual({ approved: 3, skipped: 0 });
+    expect(await approveAllFromBatch(moderator, report.batchId)).toEqual({ approved: 3, skipped: [] });
     expect(await publicRecruiterProfile(slug)).toMatchObject({ count: 7, average: 4, dimensions: { responsiveness: 4 } });
+    // The approval outcome (with skip reasons) persists with the batch like the import report.
+    const afterApproval = await batchReport(report.batchId);
+    expect(afterApproval.lastApproval).toEqual({ approved: 3, skipped: [] });
     // The published-reviews queue feeds removals: take one down and the public aggregate drops.
     const published = await publishedReviews();
     expect(published).toHaveLength(7);

@@ -2,7 +2,8 @@
 
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { SESSION_COOKIE, sessionValue, resolveSession, registerDemoUser, type DemoRole, type SessionUser } from './session';
+import pool from '../src/lib/db';
+import { SESSION_COOKIE, sessionValue, resolveSession, registerDemoUser, ownerSignIn, isOwnerModerator, type DemoRole, type SessionUser } from './session';
 import { registerRecruiterListing, decideClaim, REGIONS } from './claims';
 import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/reviews';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
@@ -31,6 +32,15 @@ async function requireUser(path: string, roles?: string[]): Promise<SessionUser>
   return user;
 }
 
+// RR-22: moderation is owner-only. The session must resolve to the single configured
+// owner-moderator identity; a moderator database role without that marker is not enough.
+async function requireOwnerModerator(path: string): Promise<SessionUser> {
+  const user = await currentUser();
+  if (!user) back(path, 'Sign in first');
+  if (!(await isOwnerModerator(user))) back(path, 'Only the demo owner can moderate');
+  return user;
+}
+
 function numberField(form: FormData, name: string): number {
   const value = Number(form.get(name));
   if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid ${name}`);
@@ -39,15 +49,33 @@ function numberField(form: FormData, name: string): number {
 
 export async function signInAction(form: FormData) {
   const path = '/signin';
+  // Owner-only access (RR-22): the token resolves server-side to the configured identity.
+  // It never accepts an account id, a role or a name from the client.
+  const ownerToken = form.get('ownerToken');
+  if (typeof ownerToken === 'string' && ownerToken !== '') {
+    let userId: number;
+    try {
+      userId = await ownerSignIn(ownerToken);
+    } catch (error) {
+      back(path, error instanceof Error ? error.message : 'Owner sign-in failed');
+    }
+    (await cookies()).set(SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: 'lax', path: '/' });
+    redirect('/');
+  }
   const existing = form.get('existingUserId');
   let userId: number;
-  if (typeof existing === 'string' && existing) {
-    userId = Number(existing);
-    if (!Number.isSafeInteger(userId) || userId <= 0) back(path, 'Unknown account');
+  if (typeof existing === 'string' && existing !== '') {
+    const candidateId = Number(existing);
+    if (!Number.isSafeInteger(candidateId) || candidateId <= 0) back(path, 'Unknown account');
+    // Server-side check: only reviewer and recruiter accounts can be picked. The protected
+    // owner moderator is never reachable through account selection or an id (RR-22).
+    const found = await pool.query('SELECT role FROM users WHERE id = $1', [candidateId]);
+    if (!found.rowCount || !['candidate', 'recruiter'].includes(String(found.rows[0].role))) back(path, 'Unknown account');
+    userId = candidateId;
   } else {
     const displayName = String(form.get('displayName') ?? '');
     const role = String(form.get('role') ?? '') as DemoRole;
-    if (role !== 'reviewer' && role !== 'recruiter' && role !== 'moderator') back(path, 'Pick a role');
+    if (role !== 'reviewer' && role !== 'recruiter') back(path, 'Public sign-up offers reviewer or recruiter only');
     try {
       userId = await registerDemoUser(displayName, role);
     } catch (error) {
@@ -87,7 +115,7 @@ export async function registerRecruiterAction(form: FormData) {
 
 export async function decideClaimAction(form: FormData) {
   const path = '/moderate';
-  const user = await requireUser(path, ['moderator']);
+  const user = await requireOwnerModerator(path);
   const decision = String(form.get('decision') ?? '');
   if (decision !== 'approve' && decision !== 'reject') back(path, 'Invalid decision');
   try {
@@ -129,7 +157,7 @@ export async function submitReviewAction(form: FormData) {
 
 export async function moderateReviewAction(form: FormData) {
   const path = '/moderate';
-  const user = await requireUser(path, ['moderator']);
+  const user = await requireOwnerModerator(path);
   const decision = String(form.get('decision') ?? '');
   if (decision !== 'approve' && decision !== 'remove') back(path, 'Invalid decision');
   try {
@@ -142,7 +170,7 @@ export async function moderateReviewAction(form: FormData) {
 
 export async function quarantineAction(form: FormData) {
   const path = '/moderate';
-  const user = await requireUser(path, ['moderator']);
+  const user = await requireOwnerModerator(path);
   const reason = String(form.get('reason') ?? '').trim().slice(0, 300);
   if (!reason) back(path, 'A reason is required to quarantine a contributor');
   try {
@@ -155,7 +183,7 @@ export async function quarantineAction(form: FormData) {
 
 export async function liftQuarantineAction(form: FormData) {
   const path = '/moderate';
-  const user = await requireUser(path, ['moderator']);
+  const user = await requireOwnerModerator(path);
   try {
     await liftQuarantine(storeActor(user), numberField(form, 'userId'));
   } catch (error) {
@@ -166,7 +194,7 @@ export async function liftQuarantineAction(form: FormData) {
 
 export async function importCsvAction(form: FormData) {
   const path = '/moderate/bulk';
-  const user = await requireUser(path, ['moderator']);
+  const user = await requireOwnerModerator(path);
   const file = form.get('csv');
   if (!(file instanceof File) || file.size === 0) back(path, 'Choose a CSV file first');
   let csv: string;
@@ -186,7 +214,7 @@ export async function importCsvAction(form: FormData) {
 
 export async function approveBatchAction(form: FormData) {
   const path = '/moderate/bulk';
-  const user = await requireUser(path, ['moderator']);
+  const user = await requireOwnerModerator(path);
   let batchId: number;
   try {
     batchId = numberField(form, 'batchId');

@@ -1,4 +1,4 @@
-import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import pool from '../src/lib/db';
 import { transaction } from '../rr8/reviews';
 
@@ -6,10 +6,16 @@ import { transaction } from '../rr8/reviews';
 // mechanism: it only turns on with an explicit setting plus a secret, and the app refuses
 // to start in production or without either. Clerk handles real LinkedIn sign-in later.
 export const SESSION_COOKIE = 'rr20_demo_session';
-export type DemoRole = 'reviewer' | 'recruiter' | 'moderator';
+// RR-22: public sign-up offers reviewer and recruiter only. The owner is the sole
+// moderator; the one moderator identity is seeded and protected, never registered or
+// selectable. The owner reaches it with a separate token, resolved server-side.
+export type DemoRole = 'reviewer' | 'recruiter';
 // The demo calls contributors "reviewers"; the store keeps the legacy role name 'candidate'.
-const DB_ROLE: Record<DemoRole, string> = { reviewer: 'candidate', recruiter: 'recruiter', moderator: 'moderator' };
+const DB_ROLE: Record<DemoRole, string> = { reviewer: 'candidate', recruiter: 'recruiter' };
 export type SessionUser = { userId: number; role: string; displayName: string };
+// The demo owner token: the only path to the protected moderator identity. Configure it
+// per run (the provisioner does not pick it); without it, moderation is unreachable.
+export const MODERATOR_TOKEN_ENV = 'RR20_DEMO_MODERATOR_TOKEN';
 
 export function authStatus() {
   const configured = process.env.RR20_DEMO_AUTH === 'enabled';
@@ -55,6 +61,8 @@ export async function resolveSession(raw: string | undefined): Promise<SessionUs
 
 export async function registerDemoUser(displayName: string, role: DemoRole) {
   if (!authStatus().enabled) throw new Error('Sign-in is disabled');
+  if (role !== 'reviewer' && role !== 'recruiter')
+    throw new Error('Public sign-up offers reviewer or recruiter only; moderation is owner-only');
   const name = displayName.trim().slice(0, 60);
   if (!name) throw new Error('A display name is required');
   return transaction(async client => {
@@ -66,12 +74,44 @@ export async function registerDemoUser(displayName: string, role: DemoRole) {
   });
 }
 
+// The one configured owner-moderator identity (RR-22). Authorization checks this row
+// server-side; a moderator database role alone is never enough.
+export async function ownerModeratorId(): Promise<number | null> {
+  const { rows } = await pool.query('SELECT user_id::int AS user_id FROM rr20_demo_owner_moderator LIMIT 1');
+  return rows.length ? Number(rows[0].user_id) : null;
+}
+
+export function ownerTokenMatches(candidate: string): boolean {
+  const expected = process.env[MODERATOR_TOKEN_ENV];
+  if (!expected || !candidate) return false;
+  // Compare digests, so the check is constant-shape and never leaks the token or its length.
+  return timingSafeEqual(createHash('sha256').update(candidate, 'utf8').digest(),
+    createHash('sha256').update(expected, 'utf8').digest());
+}
+
+export async function isOwnerModerator(user: SessionUser): Promise<boolean> {
+  return user.role === 'moderator' && (await ownerModeratorId()) === user.userId;
+}
+
+// Owner-only sign-in (RR-22): the token resolves server-side to the configured identity;
+// the user id never comes from the client. Same fake-sign-in contract as the public path:
+// it only works outside production with the demo setting, secret and token configured.
+export async function ownerSignIn(token: string): Promise<number> {
+  if (!authStatus().enabled) throw new Error('Sign-in is disabled');
+  if (!ownerTokenMatches(token)) throw new Error('That is not the owner token for this demo');
+  const userId = await ownerModeratorId();
+  if (userId === null) throw new Error('No owner moderator is configured for this demo');
+  return userId;
+}
+
 export type DemoAccount = { userId: number; displayName: string; role: string };
-// Accounts that can be picked on the sign-in page for the demo walkthrough.
+// Accounts that can be picked on the sign-in page for the demo walkthrough. Only reviewer
+// and recruiter accounts are ever listed: the owner moderator is not selectable (RR-22).
 export async function demoAccounts(): Promise<DemoAccount[]> {
   if (!authStatus().enabled) return [];
   const result = await pool.query(`SELECT u.id::int AS user_id, u.role, p.display_name
-    FROM users u JOIN rr20_demo_profiles p ON p.user_id = u.id ORDER BY u.role, u.id LIMIT 50`);
+    FROM users u JOIN rr20_demo_profiles p ON p.user_id = u.id
+    WHERE u.role IN ('candidate', 'recruiter') ORDER BY u.role, u.id LIMIT 50`);
   return result.rows.map((row: { user_id: number; role: string; display_name: string }) =>
     ({ userId: row.user_id, role: row.role, displayName: row.display_name }));
 }

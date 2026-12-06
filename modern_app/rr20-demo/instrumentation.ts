@@ -10,6 +10,8 @@ export function register() {
     throw new Error('RR20_DEMO_AUTH must be "enabled"; this synthetic app refuses to start without its demo setting');
   if (!process.env.RR20_DEMO_AUTH_SECRET)
     throw new Error('RR20_DEMO_AUTH=enabled requires RR20_DEMO_AUTH_SECRET');
+  if (!process.env.RR20_DEMO_MODERATOR_TOKEN)
+    throw new Error('RR20_DEMO_AUTH=enabled requires RR20_DEMO_MODERATOR_TOKEN (the owner moderation token)');
   if (!process.env.DATABASE_URL)
     throw new Error('RR20_DEMO_AUTH=enabled requires a disposable DATABASE_URL');
 }

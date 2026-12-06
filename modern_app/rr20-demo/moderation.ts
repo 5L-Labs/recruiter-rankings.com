@@ -138,23 +138,34 @@ export async function quarantineHistory(): Promise<QuarantineRow[]> {
   }));
 }
 
-export type BatchReport = { batch: BatchRow | null; rejectedRows: { line: number; reason: string }[]; pendingFromBatch: number };
+export type ApprovalReport = { approved: number; skipped: { reviewId: number; reason: string }[] };
+export type BatchReport = { batch: BatchRow | null; rejectedRows: { line: number; reason: string }[]; pendingFromBatch: number; lastApproval: ApprovalReport | null };
 // RR-18: the rejected-rows report for one batch, read back from the batch row and its
-// audit entry so it still shows after the post-import redirect.
+// audit entries so it still shows after the post-import redirect. RR-22: the latest
+// bulk-approve outcome (including per-review skip reasons) survives the redirect the
+// same way, because approveAllFromBatch audits it.
 export async function batchReport(batchId: number): Promise<BatchReport> {
   const { rows } = await pool.query(`SELECT b.id::int, b.filename, b.imported_at, b.accepted_count::int AS accepted_count,
       b.rejected_count::int AS rejected_count, b.batch_hash, COALESCE(p.display_name, 'user ' || b.imported_by::text) AS imported_by,
       (SELECT count(*)::int FROM rr8_reviews r WHERE r.import_batch_id = b.id AND r.status = 'pending') AS pending_from_batch
     FROM rr8_import_batches b LEFT JOIN rr20_demo_profiles p ON p.user_id = b.imported_by WHERE b.id = $1`, [batchId]);
-  if (!rows[0]) return { batch: null, rejectedRows: [], pendingFromBatch: 0 };
+  if (!rows[0]) return { batch: null, rejectedRows: [], pendingFromBatch: 0, lastApproval: null };
   const row = rows[0] as Record<string, unknown>;
   const batch: BatchRow = {
     batchId: Number(row.id), filename: String(row.filename), importedAt: row.imported_at as Date,
     acceptedCount: Number(row.accepted_count), rejectedCount: Number(row.rejected_count),
     batchHash: String(row.batch_hash), importedBy: String(row.imported_by),
   };
-  const audit = await pool.query(`SELECT notes FROM rr8_audit_actions
-    WHERE action = 'bulk_import' AND subject_type = 'ImportBatch' AND subject_id = $1 ORDER BY id DESC LIMIT 1`, [batchId]);
-  const notes = (audit.rows[0]?.notes ?? {}) as { rejectedRows?: { line: number; reason: string }[] };
-  return { batch, rejectedRows: notes.rejectedRows ?? [], pendingFromBatch: Number(row.pending_from_batch) };
+  const audit = await pool.query(`SELECT action, notes FROM rr8_audit_actions
+    WHERE action IN ('bulk_import', 'bulk_approve') AND subject_type = 'ImportBatch' AND subject_id = $1 ORDER BY id ASC`, [batchId]);
+  let rejectedRows: { line: number; reason: string }[] = [];
+  let lastApproval: ApprovalReport | null = null;
+  for (const entry of audit.rows as { action: string; notes: Record<string, unknown> }[]) {
+    if (entry.action === 'bulk_import') rejectedRows = (entry.notes.rejectedRows as { line: number; reason: string }[]) ?? [];
+    else lastApproval = {
+      approved: Number(entry.notes.approved ?? 0),
+      skipped: (entry.notes.skipped as { reviewId: number; reason: string }[]) ?? [],
+    };
+  }
+  return { batch, rejectedRows, pendingFromBatch: Number(row.pending_from_batch), lastApproval };
 }

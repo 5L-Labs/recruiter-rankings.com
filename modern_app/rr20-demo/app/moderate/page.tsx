@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { SESSION_COOKIE, resolveSession } from '../../session';
+import { SESSION_COOKIE, resolveSession, isOwnerModerator } from '../../session';
 import { dashboardCounts, pendingReviews, publishedReviews, contributorsOverview, quarantineHistory, recentActions } from '../../moderation';
 import { pendingClaims } from '../../claims';
 import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
@@ -15,12 +15,12 @@ const formatDate = (value: Date) => value.toISOString().slice(0, 16).replace('T'
 export default async function Moderate({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const query = await searchParams;
   const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
-  if (!user || user.role !== 'moderator') return <main className="profile">
+  if (!user || !(await isOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel"><div className="eyebrow muted">MODERATION</div>
-      <h2>Moderator accounts only</h2>
-      <p className="hint"><Link href="/signin">Sign in with a moderator demo account</Link> to open the moderation dashboard.</p></section>
+      <h2>Owner moderation only</h2>
+      <p className="hint"><Link href="/signin">Owner sign-in</Link> (moderation token) is required to open the moderation dashboard.</p></section>
   </main>;
 
   const [counts, queue, published, claims, contributors, quarantines, actions] = await Promise.all([

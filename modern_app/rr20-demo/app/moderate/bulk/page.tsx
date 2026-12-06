@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import { cookies } from 'next/headers';
-import { SESSION_COOKIE, resolveSession } from '../../../session';
+import { SESSION_COOKIE, resolveSession, isOwnerModerator } from '../../../session';
 import { recentBatches, batchReport } from '../../../moderation';
 import { COLUMNS, MAX_ROWS } from '../../../../rr8/bulk';
 import { importCsvAction, approveBatchAction } from '../../../actions';
@@ -17,12 +17,12 @@ const formatDate = (value: Date) => value.toISOString().slice(0, 16).replace('T'
 export default async function Bulk({ searchParams }: { searchParams: Promise<{ batch?: string; error?: string }> }) {
   const query = await searchParams;
   const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
-  if (!user || user.role !== 'moderator') return <main className="profile">
+  if (!user || !(await isOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel"><div className="eyebrow muted">BULK IMPORT</div>
-      <h2>Moderator accounts only</h2>
-      <p className="hint"><Link href="/signin">Sign in with a moderator demo account</Link> to bulk-import synthetic reviews.</p></section>
+      <h2>Owner moderation only</h2>
+      <p className="hint"><Link href="/signin">Owner sign-in</Link> is required to bulk-import synthetic reviews.</p></section>
   </main>;
 
   const batches = await recentBatches();
@@ -60,6 +60,17 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
             </tr>)}</tbody>
           </table>}
           {report.rejectedRows.length === 0 && <p className="empty">Nothing was rejected in this batch.</p>}
+          {report.lastApproval && <div className="report-rejects" style={{ marginTop: 14 }}>
+            <h3>Last approval run · {report.lastApproval.approved} approved, {report.lastApproval.skipped.length} skipped</h3>
+            {report.lastApproval.skipped.length > 0 && <table className="queue">
+              <thead><tr><th>REVIEW</th><th>REASON IT WAS SKIPPED</th></tr></thead>
+              <tbody>{report.lastApproval.skipped.map(row => <tr key={row.reviewId}>
+                <td className="num">#{row.reviewId}</td>
+                <td className="reason">{row.reason}</td>
+              </tr>)}</tbody>
+            </table>}
+            {report.lastApproval.skipped.length === 0 && <p className="empty">Every pending review in the batch was approved.</p>}
+          </div>}
           {report.pendingFromBatch > 0 && <form action={approveBatchAction} style={{ marginTop: 14 }}>
             <input type="hidden" name="batchId" value={report.batch.batchId}/>
             <button type="submit">Approve all {report.pendingFromBatch} pending from this batch</button>

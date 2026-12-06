@@ -15,6 +15,9 @@ CREATE TABLE rr8_submissions (
   submitted_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX ON rr8_submissions (contributor_id, submitted_at);
+-- The quarantine and moderation paths filter slots by contributor (RR-19 demotion,
+-- RR-22 audit finding): an index keeps those lookups off a sequential scan.
+CREATE INDEX ON rr8_slots (contributor_id);
 CREATE TABLE rr8_reviews (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   slot_id bigint NOT NULL REFERENCES rr8_slots(id),
