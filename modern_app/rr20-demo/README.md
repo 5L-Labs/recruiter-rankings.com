@@ -21,7 +21,10 @@ data or credentials.
   if `NODE_ENV=production`. Because `next start` forces `NODE_ENV=production`,
   a production-build preview of this app cannot pass the guard; that criterion
   is blocked on real authentication (Clerk). Until then the demo is served
-  with `next dev` on purpose.
+  with `next dev` on purpose. The owner gate lives in the demo action and page
+  layer; the rr8 store keeps only role-level checks as inner defense, so any
+  future moderation surface must reuse the owner gate, never the store check
+  alone.
 - Sign-in alone is not ownership proof (RR-7): a recruiter-role account still
   needs a moderator to approve its profile claim before the listing is marked
   verified.

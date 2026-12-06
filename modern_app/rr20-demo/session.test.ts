@@ -104,6 +104,17 @@ describe('owner moderation (RR-22)', () => {
     await expect(ownerSignIn('owner-token-1')).rejects.toThrow('Sign-in is disabled');
     vi.stubEnv('NODE_ENV', 'test');
   });
+
+  it('structurally allows at most one owner marker, so the owner can never be ambiguous', async () => {
+    const moderatorId = await seedModerator('Sam Moderator');
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    expect(await ownerModeratorId()).toBe(moderatorId);
+    // A second marker for a different owner is refused by the database itself
+    // (the singleton boolean primary key), not by provisioner convention.
+    await expect(pool.query('INSERT INTO rr20_demo_owner_moderator (user_id) VALUES ($1)', [reviewerId]))
+      .rejects.toMatchObject({ code: '23505' });
+    expect(await ownerModeratorId()).toBe(moderatorId);
+  });
 });
 
 // A moderator identity exists only seeded (the provisioner does this from the approved
