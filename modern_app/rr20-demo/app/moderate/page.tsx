@@ -1,0 +1,201 @@
+import Link from 'next/link';
+import { cookies } from 'next/headers';
+import { SESSION_COOKIE, resolveSession, isOwnerModerator } from '../../session';
+import { dashboardCounts, pendingReviews, publishedReviews, contributorsOverview, quarantineHistory, recentActions } from '../../moderation';
+import { pendingClaims } from '../../claims';
+import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
+import { moderateReviewAction, decideClaimAction, quarantineAction, liftQuarantineAction } from '../../actions';
+import { canonical } from '../origin';
+
+export const dynamic = 'force-dynamic';
+export const metadata = { title: 'Moderation · Synthetic Workflow Demo', robots: { index: false, follow: false }, alternates: { canonical: canonical('/moderate') } };
+
+const formatDate = (value: Date) => value.toISOString().slice(0, 16).replace('T', ' ');
+
+export default async function Moderate({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
+  const query = await searchParams;
+  const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
+  if (!user || !(await isOwnerModerator(user))) return <main className="profile">
+    <Link className="back" href="/">← &nbsp; Back to directory</Link>
+    {query.error && <div className="banner error">{query.error}</div>}
+    <section className="panel"><div className="eyebrow muted">MODERATION</div>
+      <h2>Owner moderation only</h2>
+      <p className="hint"><Link href="/signin">Owner sign-in</Link> (moderation token) is required to open the moderation dashboard.</p></section>
+  </main>;
+
+  const [counts, queue, published, claims, contributors, quarantines, actions] = await Promise.all([
+    dashboardCounts(), pendingReviews(), publishedReviews(), pendingClaims(), contributorsOverview(), quarantineHistory(), recentActions(),
+  ]);
+
+  return <main className="profile">
+    <Link className="back" href="/">← &nbsp; Back to directory</Link>
+    {query.error && <div className="banner error">{query.error}</div>}
+    <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
+      <div>
+        <div className="eyebrow muted">MODERATION DASHBOARD · SYNTHETIC</div>
+        <h2>Moderation</h2>
+        <p className="hint" style={{ margin: 0 }}>Approve or remove pending reviews, verify ownership claims, quarantine contributors, and <Link href="/moderate/bulk">bulk-import synthetic reviews</Link>.</p>
+      </div>
+    </div>
+    <div className="counts">
+      <div className="count"><strong>{counts.pendingReviews}</strong><span>PENDING REVIEWS</span></div>
+      <div className="count"><strong>{counts.submissions24h}</strong><span>SUBMISSIONS · LAST 24H</span></div>
+      <div className="count"><strong>{counts.claimsBacklog}</strong><span>OWNERSHIP CLAIMS WAITING</span></div>
+      <div className="count"><strong>{counts.activeQuarantines}</strong><span>ACTIVE QUARANTINES</span></div>
+    </div>
+    <div className="split">
+      <section className="panel">
+        <div className="eyebrow muted">QUEUE</div>
+        <h2>Pending reviews</h2>
+        <p className="hint">Approving publishes the aggregate only when the five-distinct-approved threshold is met; removing is permanent for that review.</p>
+        {queue.length === 0 && <p className="empty">No pending reviews.</p>}
+        {queue.length > 0 && <table className="queue">
+          <thead><tr><th>CONTRIBUTOR</th><th>TARGET</th><th>EXPERIENCE</th><th>DECISION</th></tr></thead>
+          <tbody>
+            {queue.map(review => <tr key={review.id}>
+              <td>{review.contributorName}{review.importBatchId && <div><span className="badge pending">BULK #{review.importBatchId}</span></div>}</td>
+              <td>{review.targetKind === 'recruiter' ? 'Recruiter' : 'Firm'}<div><b>{review.targetName}</b></div></td>
+              <td>
+                <span className="score">{review.rating} / 5</span>
+                {review.occurredAt && <div>{review.occurredAt}</div>}
+                {review.outcome && <div>{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</div>}
+                {review.wouldRecommend !== null && <div>{review.wouldRecommend ? 'Would recommend' : 'Would not recommend'}</div>}
+                {Object.keys(review.dimensions).length > 0 && <ul className="dims-list">
+                  {Object.entries(review.dimensions).map(([dimension, score]) =>
+                    <li key={dimension}><b>{score}</b>{DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
+                </ul>}
+              </td>
+              <td>
+                <div className="actions">
+                  <form action={moderateReviewAction}>
+                    <input type="hidden" name="reviewId" value={review.id}/>
+                    <input type="hidden" name="decision" value="approve"/>
+                    <button type="submit">Approve</button>
+                  </form>
+                  <form action={moderateReviewAction}>
+                    <input type="hidden" name="reviewId" value={review.id}/>
+                    <input type="hidden" name="decision" value="remove"/>
+                    <button className="button-danger" type="submit">Remove</button>
+                  </form>
+                </div>
+              </td>
+            </tr>)}
+          </tbody>
+        </table>}
+      </section>
+      <section className="panel">
+        <div className="eyebrow muted">PUBLISHED REVIEWS</div>
+        <h2>Take one down</h2>
+        <p className="hint">Removing a published review pulls it out of public aggregates immediately; if the target drops below the five-distinct-contributor threshold, its scores disappear everywhere.</p>
+        {published.length === 0 && <p className="empty">No published reviews.</p>}
+        {published.length > 0 && <table className="queue">
+          <thead><tr><th>CONTRIBUTOR</th><th>TARGET</th><th>EXPERIENCE</th><th>DECISION</th></tr></thead>
+          <tbody>
+            {published.map(review => <tr key={review.id}>
+              <td>{review.contributorName}{review.importBatchId && <div><span className="badge pending">BULK #{review.importBatchId}</span></div>}</td>
+              <td>{review.targetKind === 'recruiter' ? 'Recruiter' : 'Firm'}<div><b>{review.targetName}</b></div></td>
+              <td>
+                <span className="score">{review.rating} / 5</span>
+                {review.occurredAt && <div>{review.occurredAt}</div>}
+                {review.outcome && <div>{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</div>}
+              </td>
+              <td>
+                <form action={moderateReviewAction}>
+                  <input type="hidden" name="reviewId" value={review.id}/>
+                  <input type="hidden" name="decision" value="remove"/>
+                  <button className="button-danger" type="submit">Remove</button>
+                </form>
+              </td>
+            </tr>)}
+          </tbody>
+        </table>}
+      </section>
+      <div className="side">
+        <section className="panel">
+          <div className="eyebrow muted">OWNERSHIP CLAIMS</div>
+          <h2>Verify listings</h2>
+          <p className="hint">Sign-in alone is not proof of ownership. Approve a claim to mark the listing verified.</p>
+          {claims.length === 0 && <p className="empty">No claims waiting.</p>}
+          {claims.map(claim => <div key={claim.claimId} style={{ borderBottom: '1px solid #edf0eb', padding: '10px 0' }}>
+            <b>{claim.recruiterName}</b> — claimed by {claim.claimantName}
+            <div className="actions" style={{ marginTop: 8 }}>
+              <form action={decideClaimAction}>
+                <input type="hidden" name="claimId" value={claim.claimId}/>
+                <input type="hidden" name="decision" value="approve"/>
+                <button type="submit">Approve</button>
+              </form>
+              <form action={decideClaimAction}>
+                <input type="hidden" name="claimId" value={claim.claimId}/>
+                <input type="hidden" name="decision" value="reject"/>
+                <button className="button-ghost" type="submit">Reject</button>
+              </form>
+            </div>
+          </div>)}
+        </section>
+        <section className="panel">
+          <div className="eyebrow muted">RR-19 QUARANTINE</div>
+          <h2>Contributors</h2>
+          <p className="hint">Quarantining blocks new submissions and pulls all of that contributor&apos;s reviews out of public aggregates until a moderator decides. It is reversible and audit-logged; lifting does not re-approve their reviews automatically.</p>
+          <form className="mini-form" action={quarantineAction}>
+            <div className="field">
+              <label htmlFor="userId">CONTRIBUTOR</label>
+              <select id="userId" name="userId" required defaultValue="">
+                <option value="" disabled>Pick a contributor…</option>
+                {contributors.map(contributor => <option key={contributor.userId} value={contributor.userId}>
+                  {contributor.displayName} ({contributor.reviewCount} reviews{contributor.quarantined ? ', quarantined' : ''})
+                </option>)}
+              </select>
+            </div>
+            <div className="field" style={{ flex: '2 1 240px' }}>
+              <label htmlFor="reason">REASON</label>
+              <input id="reason" name="reason" required maxLength={300} placeholder="Why quarantine this contributor?"/>
+            </div>
+            <button className="button-danger" type="submit">Quarantine</button>
+          </form>
+          <table className="queue">
+            <tbody>
+              {contributors.filter(contributor => contributor.quarantined).map(contributor => <tr key={contributor.userId}>
+                <td><span className="badge quarantined">QUARANTINED</span> {contributor.displayName}<div style={{ color: '#8c2f2f' }}>{contributor.reason}</div></td>
+                <td><form action={liftQuarantineAction}>
+                  <input type="hidden" name="userId" value={contributor.userId}/>
+                  <button className="button-ghost" type="submit">Lift</button>
+                </form></td>
+              </tr>)}
+            </tbody>
+          </table>
+        </section>
+      </div>
+    </div>
+    <div className="split">
+      <section className="panel">
+        <div className="eyebrow muted">QUARANTINE HISTORY</div>
+        <h2>Every quarantine, reversible and logged</h2>
+        {quarantines.length === 0 && <p className="empty">No quarantines yet.</p>}
+        {quarantines.length > 0 && <table className="queue">
+          <thead><tr><th>CONTRIBUTOR</th><th>REASON</th><th>QUARANTINED</th><th>LIFTED</th></tr></thead>
+          <tbody>
+            {quarantines.map(row => <tr key={`${row.userId}-${row.quarantinedAt.toISOString()}`}>
+              <td>{row.userName}</td>
+              <td>{row.reason}<div style={{ color: '#78867c' }}>by {row.quarantinedBy}</div></td>
+              <td className="num">{formatDate(row.quarantinedAt)}</td>
+              <td>{row.liftedAt ? <>{formatDate(row.liftedAt)}<div style={{ color: '#78867c' }}>by {row.liftedBy}</div></> : <span className="badge quarantined">ACTIVE</span>}</td>
+            </tr>)}
+          </tbody>
+        </table>}
+      </section>
+      <section className="panel">
+        <div className="eyebrow muted">AUDIT LOG</div>
+        <h2>Recent actions</h2>
+        {actions.length === 0 && <p className="empty">Nothing logged yet.</p>}
+        <table className="queue">
+          <tbody>
+            {actions.map(entry => <tr key={entry.id}>
+              <td className="num">{formatDate(entry.createdAt)}</td>
+              <td><b>{entry.action}</b><div style={{ color: '#78867c' }}>{entry.actorName} · {entry.subjectType} #{entry.subjectId}</div></td>
+            </tr>)}
+          </tbody>
+        </table>
+      </section>
+    </div>
+  </main>;
+}
