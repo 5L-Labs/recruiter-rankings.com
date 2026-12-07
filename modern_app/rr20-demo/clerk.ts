@@ -44,11 +44,22 @@ async function userRowFor(clerkUserId: string): Promise<SessionUser | null> {
 // The one configured owner maps to the protected moderator identity on first sign-in.
 // Server-side only, keyed by the environment value: no surface can name or select it.
 // Idempotent by the unique clerk_user_id, so concurrent first requests map once.
+// If the owner's Clerk account already has a row under a different role — for example
+// it registered as a reviewer before CLERK_OWNER_USER_ID was configured — the mapping
+// refuses loudly instead of silently keeping the owner locked out of the owner gate:
+// correct that row's role to moderator (or reconfigure the owner id) by hand.
 async function ensureOwnerRow(clerkUserId: string): Promise<void> {
   await transaction(async client => {
-    await client.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
-      VALUES ($1, $2, 'moderator', now(), now()) ON CONFLICT (clerk_user_id) DO NOTHING`,
+    const inserted = await client.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+      VALUES ($1, $2, 'moderator', now(), now()) ON CONFLICT (clerk_user_id) DO NOTHING RETURNING id::int`,
       [clerkUserId, `clerk-${createHash('sha256').update(clerkUserId).digest('hex')}`]);
+    if (!inserted.rowCount) {
+      const existing = await client.query('SELECT role FROM users WHERE clerk_user_id = $1', [clerkUserId]);
+      if (existing.rows[0]?.role !== 'moderator') {
+        throw new Error(`The configured owner's account row has role "${existing.rows[0]?.role ?? 'unknown'}" instead of moderator; `
+          + 'set that row to the moderator role (or change CLERK_OWNER_USER_ID) to restore owner access');
+      }
+    }
     await client.query(`INSERT INTO rr20_demo_profiles (user_id, display_name)
       SELECT id, 'Owner Moderator' FROM users WHERE clerk_user_id = $1 ON CONFLICT (user_id) DO NOTHING`, [clerkUserId]);
   });
@@ -56,17 +67,18 @@ async function ensureOwnerRow(clerkUserId: string): Promise<void> {
 
 // Resolve the Clerk session to the app account. A signed-in but unregistered Clerk user
 // resolves to null: registration (below) is the only path to a reviewer/recruiter row.
+// The configured owner always resolves through ensureOwnerRow, so a pre-existing row
+// under the wrong role — a reviewer registration from before the owner id was configured —
+// fails loudly instead of silently locking the owner out of the owner gate.
 export async function resolveClerkSession(): Promise<SessionUser | null> {
   if (authMode() !== 'clerk') return null;
   const { userId } = await clerkAuth();
   if (!userId) return null;
-  const existing = await userRowFor(userId);
-  if (existing) return existing;
   if (userId === ownerClerkUserId()) {
     await ensureOwnerRow(userId);
     return userRowFor(userId);
   }
-  return null;
+  return userRowFor(userId);
 }
 
 // Owner gate under real sign-in: the session's Clerk id must equal the configured owner,
@@ -77,7 +89,19 @@ export function isClerkOwner(user: SessionUser): boolean {
   return !!owner && user.clerkUserId === owner && user.role === 'moderator';
 }
 
-const LINKEDIN_PROVIDERS = ['linkedin', 'linkedin_oidc'];
+// Clerk's Backend API returns external account providers in strategy form —
+// "oauth_linkedin_oidc", like "oauth_google" — while the unprefixed "linkedin_oidc"
+// is the frontend resource's naming, and @clerk/backend passes data.provider through
+// unchanged (the @clerk/shared catalog maps provider "linkedin" to strategy
+// "oauth_linkedin"). Match both shapes by normalizing away an "oauth_" prefix, and
+// require Clerk to report the connection as verified.
+type ClerkExternalAccount = { provider?: string | null; verification?: { status?: string | null } | null };
+
+function isVerifiedLinkedInAccount(account: ClerkExternalAccount): boolean {
+  const provider = (account.provider ?? '').replace(/^oauth_/, '');
+  return (provider === 'linkedin' || provider === 'linkedin_oidc')
+    && account.verification?.status === 'verified';
+}
 
 // Register the signed-in Clerk user as a reviewer or recruiter. RR-7 policy: both roles
 // require a LinkedIn connection on the Clerk account, verified server-side; a provider
@@ -97,7 +121,7 @@ export async function registerClerkUser(role: DemoRole): Promise<number> {
   let linkedIn = false;
   try {
     const user = await (await clerkClient()).users.getUser(userId);
-    linkedIn = (user.externalAccounts ?? []).some(account => LINKEDIN_PROVIDERS.includes(account.provider));
+    linkedIn = (user.externalAccounts ?? []).some(isVerifiedLinkedInAccount);
     displayName = [user.firstName, user.lastName].filter(Boolean).join(' ').trim() || user.username || '';
   } catch (error) {
     console.error('RR-7: Clerk user lookup failed; refusing registration (fail closed)');

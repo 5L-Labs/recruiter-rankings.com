@@ -30,7 +30,7 @@ const { jar, Redirected, clerk } = vi.hoisted(() => {
         firstName: 'Jordan',
         lastName: 'Reviewer',
         username: null as string | null,
-        externalAccounts: [{ provider: 'linkedin_oidc' }],
+        externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }],
       },
       getUserError: null as Error | null,
     },
@@ -252,7 +252,7 @@ describe('clerk mode at the action boundary', () => {
     clerk.sessionUserId = null;
     clerk.sessionError = null;
     clerk.getUserError = null;
-    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'linkedin_oidc' }] };
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }] };
     process.env.CLERK_PUBLISHABLE_KEY = 'pk_test_rr7_slice';
     process.env.CLERK_SECRET_KEY = 'sk_test_rr7_slice';
     if (ownerId) process.env.CLERK_OWNER_USER_ID = ownerId;
@@ -298,7 +298,7 @@ describe('clerk mode at the action boundary', () => {
     clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [] };
     expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
       .toBe(errorUrl('/signin', 'Your Clerk account needs a LinkedIn connection to register'));
-    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'linkedin_oidc' }] };
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }] };
     clerk.getUserError = new Error('Clerk API outage');
     expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
       .toBe(errorUrl('/signin', 'Could not verify your LinkedIn connection with Clerk; try again'));

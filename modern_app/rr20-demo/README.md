@@ -32,6 +32,11 @@ data or credentials.
   token — mapped lazily to the protected moderator identity on first
   sign-in; the public registration path refuses that account outright, and
   the owner gate also requires the mapped row to hold the moderator role.
+  If that account already has a users row under another role — say it
+  registered as a reviewer before `CLERK_OWNER_USER_ID` named it — the lazy
+  mapping refuses loudly (it never silently promotes a row, and never
+  silently locks the owner out): correct that row's role to `moderator` by
+  hand, or reconfigure `CLERK_OWNER_USER_ID`, to restore owner access.
   Any Clerk error — stale token, forged cookie, provider outage — resolves
   to signed-out, and a signed-in but unregistered Clerk session is
   signed-out as far as the app is concerned (fail closed). Production
@@ -46,7 +51,10 @@ data or credentials.
   keyless signed-out bootstrap, which hides the gap). The secret key stays
   with Clerk's own runtime env read: passing it as a middleware option
   would switch Clerk to its dynamic-keys path, which additionally requires
-  `CLERK_ENCRYPTION_KEY`. Either way, the owner gate lives in
+  `CLERK_ENCRYPTION_KEY`. `clerkConfigured()` and the middleware options in
+  `proxy.ts` are evaluated once at module load, so changing or adding Clerk
+  keys only takes effect after a process restart. Either way, the owner
+  gate lives in
   the demo action and page layer; the rr8 store keeps only role-level
   checks as inner defense, so any future moderation surface must reuse the
   owner gate, never the store check alone.

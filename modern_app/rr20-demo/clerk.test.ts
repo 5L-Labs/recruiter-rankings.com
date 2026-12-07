@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import { createClerkClient } from '@clerk/backend';
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { SESSION_COOKIE, sessionValue, type SessionUser } from './session';
@@ -18,7 +19,13 @@ const { clerk, jar } = vi.hoisted(() => ({
       firstName: 'Jordan' as string | null,
       lastName: 'Reviewer' as string | null,
       username: null as string | null,
-      externalAccounts: [{ provider: 'linkedin_oidc' }],
+      // The Backend API resource shape: providers arrive in strategy form
+      // ("oauth_linkedin_oidc", like "oauth_google") with a verification status
+      // that Clerk can also report as absent.
+      externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }] as {
+        provider: string;
+        verification: { status: string } | null;
+      }[],
     },
     getUserError: null as Error | null,
   },
@@ -56,7 +63,7 @@ beforeEach(async () => {
   clearAuthEnv();
   await resetDb();
 });
-afterEach(() => vi.unstubAllEnvs());
+afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 afterAll(async () => { await pool.end(); });
 
 function clearAuthEnv() {
@@ -70,7 +77,7 @@ function clearAuthEnv() {
   clerk.sessionUserId = null;
   clerk.sessionError = null;
   clerk.getUserError = null;
-  clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'linkedin_oidc' }] };
+  clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }] };
   jar.clear();
 }
 
@@ -164,6 +171,25 @@ describe('clerk session resolution', () => {
     expect(rows[0].n).toBe(1);
   });
 
+  it('refuses loudly when the owner account row already exists under another role, instead of silently keeping the owner out', async () => {
+    // The owner registered as a reviewer before CLERK_OWNER_USER_ID named them. The lazy
+    // mapping must never silently promote that row, nor quietly leave the owner locked
+    // out of the owner gate: it fails with an actionable error and a human decides.
+    enableClerk('user_owner');
+    await seedClerkUser('user_owner', 'candidate', 'Stray Reviewer');
+    clerk.sessionUserId = 'user_owner';
+    await expect(resolveClerkSession()).rejects.toThrow('instead of moderator');
+    // The failed mapping changed nothing: same role, no Owner Moderator profile.
+    const { rows } = await pool.query("SELECT role FROM users WHERE clerk_user_id = 'user_owner'");
+    expect(rows[0].role).toBe('candidate');
+    expect((await pool.query("SELECT count(*)::int AS n FROM rr20_demo_profiles WHERE display_name = 'Owner Moderator'")).rows[0].n).toBe(0);
+    // The documented recovery — correcting the row's role by hand — restores owner access.
+    await pool.query("UPDATE users SET role = 'moderator' WHERE clerk_user_id = 'user_owner'");
+    const owner = await resolveClerkSession();
+    expect(owner!.role).toBe('moderator');
+    expect(await isAppOwnerModerator(owner!)).toBe(true);
+  });
+
   it('ignores a Clerk user who merely matches no configured owner', async () => {
     enableClerk('user_owner');
     clerk.sessionUserId = 'user_impostor';
@@ -208,7 +234,7 @@ describe('registration under real sign-in', () => {
     const reviewer = (await resolveClerkSession())!;
     expect(reviewer).toEqual({ userId: reviewerId, role: 'candidate', displayName: 'Jordan Reviewer', clerkUserId: 'user_jordan' });
     clerk.sessionUserId = 'user_riley';
-    clerk.user = { firstName: 'Riley', lastName: null, username: null, externalAccounts: [{ provider: 'linkedin' }] };
+    clerk.user = { firstName: 'Riley', lastName: null, username: null, externalAccounts: [{ provider: 'oauth_linkedin', verification: { status: 'verified' } }] };
     const recruiterId = await registerClerkUser('recruiter');
     expect((await resolveClerkSession())!).toEqual({ userId: recruiterId, role: 'recruiter', displayName: 'Riley', clerkUserId: 'user_riley' });
     // A second registration of the same Clerk session is idempotent — and never
@@ -244,9 +270,89 @@ describe('registration under real sign-in', () => {
     clerk.sessionUserId = 'user_jordan';
     clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [] };
     await expect(registerClerkUser('reviewer')).rejects.toThrow('LinkedIn connection');
-    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'google' }] };
+    // A verified connection to some other provider is not a LinkedIn connection.
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_google', verification: { status: 'verified' } }] };
     await expect(registerClerkUser('recruiter')).rejects.toThrow('LinkedIn connection');
+    // A LinkedIn connection that Clerk does not report as verified does not qualify.
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'unverified' } }, { provider: 'oauth_linkedin', verification: null }] };
+    await expect(registerClerkUser('reviewer')).rejects.toThrow('LinkedIn connection');
     expect((await pool.query("SELECT count(*)::int AS n FROM users WHERE clerk_user_id = 'user_jordan'")).rows[0].n).toBe(0);
+  });
+
+  it('accepts every LinkedIn provider shape Clerk reports: both strategies, both spellings', async () => {
+    enableClerk();
+    clerk.sessionUserId = 'user_jordan';
+    for (const provider of ['oauth_linkedin_oidc', 'oauth_linkedin', 'linkedin_oidc', 'linkedin']) {
+      clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider, verification: { status: 'verified' } }] };
+      await expect(registerClerkUser('reviewer'), `provider "${provider}" should qualify`).resolves.toBeGreaterThan(0);
+      // Idempotent registration keeps the row; the loop reuses the session.
+    }
+    expect((await pool.query("SELECT count(*)::int AS n FROM users WHERE clerk_user_id = 'user_jordan'")).rows[0].n).toBe(1);
+  });
+
+  it('decides LinkedIn eligibility from real Backend API payloads parsed by the actual SDK', async () => {
+    // The fixtures below are the Backend API's user shape — snake_case JSON, strategy-form
+    // providers, verification status objects — run through @clerk/backend's own
+    // createClerkClient + User.fromJSON with only its HTTP layer stubbed, not hand-shaped
+    // SDK objects. This pins the eligibility check to what production code actually
+    // receives from Clerk: verified LinkedIn succeeds; unverified, unrelated or absent
+    // connections all refuse. It proves the SDK parse, not a live Clerk sign-in.
+    const bapiUser = (id: string, externalAccounts: unknown[]) => ({
+      object: 'user',
+      id,
+      first_name: 'Jordan',
+      last_name: 'Reviewer',
+      username: null,
+      primary_email_address_id: 'ema_fixture',
+      external_accounts: externalAccounts,
+    });
+    const account = (provider: string, status: string) => ({
+      object: 'external_account',
+      id: `exta_${provider}_${status}`,
+      provider,
+      provider_user_id: 'li_fixture_123',
+      approved_scopes: 'openid profile email',
+      email_address: 'jordan@example.test',
+      verification: { object: 'external_account_verification', status, strategy: provider },
+    });
+    const requests: string[] = [];
+    const viaRealSdk = async (payload: ReturnType<typeof bapiUser>) => {
+      vi.stubGlobal('fetch', (async (input: RequestInfo | URL) => {
+        requests.push(String(input));
+        return new Response(JSON.stringify(payload), { status: 200, headers: { 'content-type': 'application/json' } });
+      }) as typeof fetch);
+      const client = createClerkClient({ secretKey: 'sk_test_fixture_shape' });
+      return client.users.getUser(payload.id);
+    };
+    enableClerk();
+
+    // Both LinkedIn variants Clerk reports, parsed by the real SDK, register.
+    for (const provider of ['oauth_linkedin_oidc', 'oauth_linkedin']) {
+      const sdkUser = await viaRealSdk(bapiUser(`user_sdk_${provider}`, [account(provider, 'verified')]));
+      expect(sdkUser.externalAccounts[0].provider).toBe(provider); // passthrough: the SDK does not rename providers
+      expect(sdkUser.externalAccounts[0].verification?.status).toBe('verified');
+      clerk.sessionUserId = sdkUser.id;
+      clerk.user = sdkUser as unknown as typeof clerk.user;
+      await expect(registerClerkUser('reviewer'), `verified "${provider}" should qualify`).resolves.toBeGreaterThan(0);
+      expect((await resolveClerkSession())!.displayName).toBe('Jordan Reviewer');
+    }
+    // An unverified LinkedIn connection, a verified connection to some other provider,
+    // and no connection at all all refuse — each parsed by the same real SDK first.
+    clerk.user = (await viaRealSdk(bapiUser('user_sdk_unverified', [account('oauth_linkedin_oidc', 'unverified')]))) as unknown as typeof clerk.user;
+    clerk.sessionUserId = 'user_sdk_unverified';
+    await expect(registerClerkUser('reviewer')).rejects.toThrow('LinkedIn connection');
+    clerk.user = (await viaRealSdk(bapiUser('user_sdk_google', [account('oauth_google', 'verified')]))) as unknown as typeof clerk.user;
+    clerk.sessionUserId = 'user_sdk_google';
+    await expect(registerClerkUser('recruiter')).rejects.toThrow('LinkedIn connection');
+    clerk.user = (await viaRealSdk(bapiUser('user_sdk_none', []))) as unknown as typeof clerk.user;
+    clerk.sessionUserId = 'user_sdk_none';
+    await expect(registerClerkUser('reviewer')).rejects.toThrow('LinkedIn connection');
+
+    // Only the two verified-LinkedIn registrations produced accounts.
+    expect((await pool.query("SELECT count(*)::int AS n FROM users WHERE clerk_user_id LIKE 'user_sdk_%'")).rows[0].n).toBe(2);
+    // Every decision above came off Clerk's real Backend API request path.
+    expect(requests.length).toBeGreaterThanOrEqual(5);
+    expect(requests.every(url => url.includes('clerk.com') && url.includes('/users/'))).toBe(true);
   });
 
   it('refuses when the Clerk API itself fails, instead of skipping the eligibility check', async () => {
