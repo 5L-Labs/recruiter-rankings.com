@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import pool from '../../../src/lib/db';
-import { cookies } from 'next/headers';
-import { SESSION_COOKIE, resolveSession } from '../../session';
+import { appAuthStatus, resolveAppSession } from '../../app-auth';
 import { DIMENSIONS, OUTCOMES } from '../../../rr8/reviews';
 import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
 import { submitReviewAction } from '../../actions';
@@ -16,18 +15,21 @@ type Target = { kind: 'recruiter' | 'firm'; key: string; name: string; id: numbe
 // a date and an outcome. No free-text field exists anywhere in the flow.
 export default async function Submit({ searchParams }: { searchParams: Promise<{ kind?: string; key?: string; error?: string }> }) {
   const query = await searchParams;
-  const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
+  const auth = appAuthStatus();
+  const user = await resolveAppSession();
+  const signInHint = auth.mode === 'clerk' ? 'Sign in with your Clerk account (with a LinkedIn connection) to share an experience.'
+    : 'Sign in with a reviewer demo account to share an experience.';
   if (!user) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     <section className="panel"><div className="eyebrow muted">SHARE AN EXPERIENCE</div>
-      <h2>Sign in first</h2><p className="hint"><Link href="/signin">Sign in with a reviewer demo account</Link> to share an experience.</p></section>
+      <h2>Sign in first</h2><p className="hint"><Link href="/signin">{signInHint}</Link></p></section>
   </main>;
   if (user.role !== 'candidate') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel"><div className="eyebrow muted">SHARE AN EXPERIENCE</div>
       <h2>Only reviewer accounts can submit experiences</h2>
-      <p className="hint">You are signed in as a {user.role}. Sign in with a reviewer-role account, or create one on the sign-in page.</p></section>
+      <p className="hint">You are signed in as a {user.role === 'candidate' ? 'reviewer' : user.role}. Sign in with a reviewer-role account, or create one on the sign-in page.</p></section>
   </main>;
 
   // Links from profiles pass kind and key separately; the picker passes them packed as "kind:key".

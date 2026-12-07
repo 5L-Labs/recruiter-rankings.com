@@ -11,8 +11,8 @@ export const SESSION_COOKIE = 'rr20_demo_session';
 // selectable. The owner reaches it with a separate token, resolved server-side.
 export type DemoRole = 'reviewer' | 'recruiter';
 // The demo calls contributors "reviewers"; the store keeps the legacy role name 'candidate'.
-const DB_ROLE: Record<DemoRole, string> = { reviewer: 'candidate', recruiter: 'recruiter' };
-export type SessionUser = { userId: number; role: string; displayName: string };
+export const DB_ROLE: Record<DemoRole, string> = { reviewer: 'candidate', recruiter: 'recruiter' };
+export type SessionUser = { userId: number; role: string; displayName: string; clerkUserId?: string };
 // The demo owner token: the only path to the protected moderator identity. Configure it
 // per run (the provisioner does not pick it); without it, moderation is unreachable.
 export const MODERATOR_TOKEN_ENV = 'RR20_DEMO_MODERATOR_TOKEN';

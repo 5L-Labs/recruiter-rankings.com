@@ -1,6 +1,5 @@
 import Link from 'next/link';
-import { cookies } from 'next/headers';
-import { SESSION_COOKIE, resolveSession, isOwnerModerator } from '../../../session';
+import { appAuthStatus, resolveAppSession, isAppOwnerModerator } from '../../../app-auth';
 import { recentBatches, batchReport } from '../../../moderation';
 import { COLUMNS, MAX_ROWS } from '../../../../rr8/bulk';
 import { importCsvAction, approveBatchAction } from '../../../actions';
@@ -16,13 +15,16 @@ const formatDate = (value: Date) => value.toISOString().slice(0, 16).replace('T'
 // the same file is a no-op.
 export default async function Bulk({ searchParams }: { searchParams: Promise<{ batch?: string; error?: string }> }) {
   const query = await searchParams;
-  const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
-  if (!user || !(await isOwnerModerator(user))) return <main className="profile">
+  const auth = appAuthStatus();
+  const user = await resolveAppSession();
+  if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel"><div className="eyebrow muted">BULK IMPORT</div>
       <h2>Owner moderation only</h2>
-      <p className="hint"><Link href="/signin">Owner sign-in</Link> is required to bulk-import synthetic reviews.</p></section>
+      <p className="hint">{auth.mode === 'clerk'
+        ? <>Sign in with the one configured owner Clerk account to bulk-import synthetic reviews.</>
+        : <><Link href="/signin">Owner sign-in</Link> is required to bulk-import synthetic reviews.</>}</p></section>
   </main>;
 
   const batches = await recentBatches();

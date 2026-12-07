@@ -1,8 +1,7 @@
 import Link from 'next/link';
 import { canonical } from './origin';
 import { directoryEntries } from '../listings';
-import { cookies } from 'next/headers';
-import { SESSION_COOKIE, resolveSession } from '../session';
+import { resolveAppSession } from '../app-auth';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { alternates: { canonical: canonical('/') } };
@@ -16,7 +15,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
   const params = await searchParams;
   const q = typeof params.q === 'string' ? params.q.trim().slice(0, 100) : '';
   const entries = await directoryEntries(q);
-  const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
+  const user = await resolveAppSession();
   return <main>
     <Banner error={params.error} success={params.signedOut === '1' ? 'Signed out.' : undefined} />
     <section className="intro">

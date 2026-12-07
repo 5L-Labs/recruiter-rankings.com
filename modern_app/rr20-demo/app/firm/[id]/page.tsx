@@ -1,7 +1,6 @@
 import { notFound } from 'next/navigation';
-import { cookies } from 'next/headers';
 import { publicFirmProfile } from '../../../listings';
-import { SESSION_COOKIE, resolveSession } from '../../../session';
+import { resolveAppSession } from '../../../app-auth';
 import ProfileView from '../../profile';
 import { canonical } from '../../origin';
 
@@ -17,7 +16,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   if (!/^[1-9]\d{0,14}$/.test(id) || !Number.isSafeInteger(Number(id))) notFound();
   const profile = await publicFirmProfile(Number(id));
   if (!profile) notFound();
-  const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
+  const user = await resolveAppSession();
   return <>
     {query.error && <div className="banner error">{query.error}</div>}
     {query.submitted === '1' && !query.error && <div className="banner success">Thanks — your review is pending moderation.</div>}

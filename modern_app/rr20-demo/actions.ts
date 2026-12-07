@@ -3,18 +3,19 @@
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import pool from '../src/lib/db';
-import { SESSION_COOKIE, sessionValue, resolveSession, registerDemoUser, ownerSignIn, isOwnerModerator, type DemoRole, type SessionUser } from './session';
+import { SESSION_COOKIE, sessionValue, registerDemoUser, ownerSignIn, type DemoRole, type SessionUser } from './session';
+import { resolveAppSession, isAppOwnerModerator, authMode, registerClerkUser } from './app-auth';
 import { registerRecruiterListing, decideClaim, REGIONS } from './claims';
 import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/reviews';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
 
-// Every action re-resolves the session from the cookie and lets the store enforce roles
-// and invariants. Errors surface as short banners via ?error=; redirect() throws and the
-// never-returning back() keeps the flow readable.
+// Every action re-resolves the session — demo cookie or Clerk, whichever mode is active —
+// and lets the store enforce roles and invariants. Errors surface as short banners via
+// ?error=; redirect() throws and the never-returning back() keeps the flow readable.
 
 async function currentUser(): Promise<SessionUser | null> {
-  return resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
+  return resolveAppSession();
 }
 
 function storeActor(user: SessionUser): Actor {
@@ -32,12 +33,14 @@ async function requireUser(path: string, roles?: string[]): Promise<SessionUser>
   return user;
 }
 
-// RR-22: moderation is owner-only. The session must resolve to the single configured
-// owner-moderator identity; a moderator database role without that marker is not enough.
+// RR-22/RR-7: moderation is owner-only. Demo mode authorizes the seeded owner identity;
+// clerk mode authorizes the one configured owner Clerk account. A database moderator
+// role without the owner gate is not enough in either mode.
 async function requireOwnerModerator(path: string): Promise<SessionUser> {
   const user = await currentUser();
   if (!user) back(path, 'Sign in first');
-  if (!(await isOwnerModerator(user))) back(path, 'Only the demo owner can moderate');
+  if (!(await isAppOwnerModerator(user)))
+    back(path, authMode() === 'demo' ? 'Only the demo owner can moderate' : 'Only the configured owner can moderate');
   return user;
 }
 
@@ -49,6 +52,9 @@ function numberField(form: FormData, name: string): number {
 
 export async function signInAction(form: FormData) {
   const path = '/signin';
+  // The fake sign-in form exists only in demo mode. Under real Clerk sign-in this action
+  // is inert, so a forged POST can never mint a demo session or pick a seeded account.
+  if (authMode() !== 'demo') back(path, 'Demo sign-in is disabled; use Clerk sign-in');
   // Owner-only access (RR-22): the token resolves server-side to the configured identity.
   // It never accepts an account id, a role or a name from the client.
   const ownerToken = form.get('ownerToken');
@@ -87,7 +93,25 @@ export async function signInAction(form: FormData) {
 }
 
 export async function signOutAction() {
-  (await cookies()).delete(SESSION_COOKIE);
+  // Demo mode signs out by dropping the demo cookie. In clerk mode the header renders
+  // Clerk's SignOutButton, which clears the Clerk session client-side; this action
+  // touching anything there would be a no-op, so it only redirects.
+  if (authMode() === 'demo') (await cookies()).delete(SESSION_COOKIE);
+  redirect('/');
+}
+
+// RR-7 registration under real sign-in: the Clerk session is the identity; the form
+// contributes only the reviewer/recruiter choice. LinkedIn eligibility is verified
+// server-side against Clerk before any account row is created.
+export async function registerClerkUserAction(form: FormData) {
+  const path = '/signin';
+  if (authMode() !== 'clerk') back(path, 'Clerk sign-in is not active in this mode');
+  const role = String(form.get('role') ?? '') as DemoRole;
+  try {
+    await registerClerkUser(role);
+  } catch (error) {
+    back(path, error instanceof Error ? error.message : 'Could not register the account');
+  }
   redirect('/');
 }
 

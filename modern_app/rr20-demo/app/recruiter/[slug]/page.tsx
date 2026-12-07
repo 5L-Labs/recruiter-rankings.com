@@ -1,7 +1,6 @@
 import { notFound } from 'next/navigation';
-import { cookies } from 'next/headers';
 import { publicRecruiterProfile } from '../../../listings';
-import { SESSION_COOKIE, resolveSession } from '../../../session';
+import { resolveAppSession } from '../../../app-auth';
 import ProfileView from '../../profile';
 import { canonical } from '../../origin';
 
@@ -16,7 +15,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const query = await searchParams;
   const profile = await publicRecruiterProfile(slug);
   if (!profile) notFound();
-  const user = await resolveSession((await cookies()).get(SESSION_COOKIE)?.value);
+  const user = await resolveAppSession();
   return <>
     {query.error && <div className="banner error">{query.error}</div>}
     {query.submitted === '1' && !query.error && <div className="banner success">Thanks — your review is pending moderation.</div>}
