@@ -1,0 +1,200 @@
+# RR-20 synthetic end-to-end demo
+
+This separate Next application is a demo, not a release. It walks the full
+synthetic workflow on the RR-8 review store: recruiter registration with a
+moderator-approved ownership claim, reviewer registration, structured review
+submission, thresholded public reviews and aggregates, the RR-18 moderator CSV
+bulk import, and RR-19 moderation with removals, quarantine and un-quarantine.
+All data is fictional; the portal is network-accessible, so never connect real
+data or credentials.
+
+## Guardrails
+
+- Sign-in runs in exactly one mode, chosen by configuration and enforced at
+  startup (`rr20-demo/instrumentation.ts`). **Demo mode** is the fake path for
+  the walkthrough below: `RR20_DEMO_AUTH=enabled` plus
+  `RR20_DEMO_AUTH_SECRET` and `RR20_DEMO_MODERATOR_TOKEN`. It is not real
+  authentication. Public sign-in offers reviewer and recruiter only.
+  Moderation is owner-only: the server protects a single seeded moderator
+  identity, and the owner reaches it with the token on `/signin`, resolved
+  server-side — public sign-up, the account picker, or a submitted user id
+  can never create, select or impersonate a moderator. **Clerk mode** (RR-7)
+  is real sign-in: `CLERK_PUBLISHABLE_KEY` (or
+  `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`) and `CLERK_SECRET_KEY` configure it,
+  sessions are validated server-side by Clerk's `auth()` behind the
+  `proxy.ts` middleware, each session maps to one stable `users` row keyed
+  by the unique `clerk_user_id`, and registration additionally verifies a
+  LinkedIn connection server-side against the Clerk Backend API for both
+  reviewer and recruiter (`linkedin` / `linkedin_oidc` providers); a
+  provider failure refuses registration. The fake sign-in form is inert in
+  clerk mode. The owner is the single server-configured
+  `CLERK_OWNER_USER_ID` — never role metadata, a client value or a demo
+  token — mapped lazily to the protected moderator identity on first
+  sign-in; the public registration path refuses that account outright, and
+  the owner gate also requires the mapped row to hold the moderator role.
+  If that account already has a users row under another role — say it
+  registered as a reviewer before `CLERK_OWNER_USER_ID` named it — the lazy
+  mapping refuses loudly (it never silently promotes a row, and never
+  silently locks the owner out): correct that row's role to `moderator` by
+  hand, or reconfigure `CLERK_OWNER_USER_ID`, to restore owner access.
+  Any Clerk error — stale token, forged cookie, provider outage — resolves
+  to signed-out, and a signed-in but unregistered Clerk session is
+  signed-out as far as the app is concerned (fail closed). Production
+  refuses the demo setting and refuses to start without the Clerk keys, so
+  a production-build preview is possible with real keys; enabling both
+  modes at once is a startup error. Key configuration is runtime-only:
+  `proxy.ts` passes the publishable key to `clerkMiddleware` explicitly,
+  because Clerk's own middleware reads `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`,
+  which Next.js inlines at build time — a build made without that env
+  would otherwise bake in an empty key and 500 every request even with the
+  key present at runtime (in dev, Clerk instead silently degrades to its
+  keyless signed-out bootstrap, which hides the gap). The secret key stays
+  with Clerk's own runtime env read: passing it as a middleware option
+  would switch Clerk to its dynamic-keys path, which additionally requires
+  `CLERK_ENCRYPTION_KEY`. `clerkConfigured()` and the middleware options in
+  `proxy.ts` are evaluated once at module load, so changing or adding Clerk
+  keys only takes effect after a process restart. Either way, the owner
+  gate lives in
+  the demo action and page layer; the rr8 store keeps only role-level
+  checks as inner defense, so any future moderation surface must reuse the
+  owner gate, never the store check alone.
+- Sign-in alone is not ownership proof (RR-7): a recruiter-role account still
+  needs a moderator to approve its profile claim before the listing is marked
+  verified.
+- Every public surface applies the five-distinct-approved-contributor
+  threshold: directory, profile, firm page, per-dimension cells, JSON routes
+  and the sitemap all read the same store aggregates; below the threshold no
+  count or average is published anywhere. Submissions, moderation and
+  aggregates use one store. There is no public free text.
+- The bulk import is the RR-18 contract: moderator-only CSV upload, every row
+  validated, accepted rows land pending through the same write path as live
+  submissions, rejected rows are reported with file line numbers and reasons,
+  and re-uploading the identical file is a no-op. Approving a batch goes
+  through the same audited moderation path row by row; rows that cannot be
+  approved (for example a slot superseded by a newer submission) are skipped
+  with the store's reason, reported on the batch page, and audited — never
+  silently dropped.
+- Quarantine is the RR-19 contract: it blocks the contributor's new
+  submissions and removes their reviews from every public aggregate until a
+  moderator decides, is reversible, and every action is audit-logged.
+- Use a disposable PostgreSQL database only. Never point `DATABASE_URL` at a
+  shared, staging or production server; never inherit a production
+  `DATABASE_URL`. The provisioner defaults to its own isolated cluster on
+  port 5433, not 5432.
+
+## Clean disposable setup
+
+Start from `NickJLange/recruiter-rankings.com` branch
+`preview/rr10-browser-candidate` (commit
+`4d5dfd5b0f9d4e62fc36342d6e0760fd8d2fce3d`), apply this branch, and run
+`npm ci` in `modern_app`. Provision a disposable PostgreSQL 17 and place the
+approved dump at `.amp/in/orb-backup/rr-rich-synthetic-20261129.dump`.
+
+From `modern_app/`, provision the demo database (recreates it from the dump
+every run and records the conversion marker; see `CONVERSION-MANIFEST.md`):
+
+```sh
+rr20-demo/provision-demo.sh
+```
+
+Build and check:
+
+```sh
+NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build rr20-demo
+npx vitest run          # full modern_app suite, needs rr_test database
+npm run lint
+npm run typecheck
+```
+
+In an Amp orb, start a supervised demo from the repository root, using the
+absolute checkout path for `--cwd`. Generate a random sign-in secret and a random owner moderation token, and reuse them
+for restarts; set `RR20_PREVIEW_ORIGIN` to the exact portal origin, without a
+trailing slash:
+
+```sh
+amp orb service start rr20-demo --command 'DATABASE_URL=postgres://postgres:postgres@localhost:5433/rr20_demo RR20_DEMO_AUTH=enabled RR20_DEMO_AUTH_SECRET=CHANGE_ME RR20_DEMO_MODERATOR_TOKEN=CHANGE_ME_TOO RR20_PREVIEW_ORIGIN=https://YOUR-PORTAL-ORIGIN NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next dev rr20-demo --hostname 0.0.0.0 --port "$PORT"' --cwd "$PWD/modern_app" --port 31582 --portal
+```
+
+The `DATABASE_URL` above uses the provisioner's isolated cluster on port 5433;
+adjust it if you provisioned the demo database elsewhere.
+
+For a real-sign-in preview instead, start the service in **clerk mode**: demo
+setting absent, Clerk keys present (same disposable database rule). With
+synthetic placeholder keys (clearly fake, not real credentials) the app boots
+and mounts ClerkProvider, and `/signin` shows Clerk's own degraded
+provider-failure state — a live proof of the fail-closed path. An actual
+sign-in additionally needs real keys and `CLERK_OWNER_USER_ID`:
+
+```sh
+amp orb service start rr20-demo-clerk --command 'DATABASE_URL=postgres://postgres:postgres@localhost:5434/rr7_demo CLERK_PUBLISHABLE_KEY=pk_live_PLACEHOLDER CLERK_SECRET_KEY=sk_live_CHANGE_ME CLERK_OWNER_USER_ID=user_placeholder RR20_PREVIEW_ORIGIN=https://YOUR-PORTAL-ORIGIN NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next dev rr20-demo --hostname 0.0.0.0 --port "$PORT"' --cwd "$PWD/modern_app" --port 31584 --portal
+```
+
+Two placeholder rules matter. First, the keys must be **shape-valid** or
+Clerk's middleware rejects every request: a publishable key is
+`pk_test_` or `pk_live_` plus base64 of a frontend API domain ending in `$`
+(`buildPublishableKey`/`isPublishableKey` from `@clerk/shared/keys` builds one
+from any fake domain), and the secret key mode must match the publishable key
+mode (`pk_live_` with `sk_live_`, `pk_test_` with `sk_test_`). Second, use a
+**live-mode pair** (`pk_live_`/`sk_live_`) for placeholder demos: a test-mode
+key makes Clerk treat the app as a development instance and serve a
+dev-browser handshake redirect to every fresh browser, and with a placeholder
+frontend API domain the browser strands on the failed handshake instead of
+the page. A live-mode placeholder skips that handshake, so pages render and
+the provider degrades on-page.
+
+Never print or commit real key values; pass them through a secure channel
+such as Amp secrets. The publishable key is not a secret (it ships to
+browsers), but the secret key and owner id never appear in logs or output.
+
+## Demo walkthrough
+
+1. **Recruiter registration** — sign in with the recruiter role, register a
+   listing at `/register/recruiter` (name, firm, region, LinkedIn URL). The
+   listing appears unverified; a pending claim waits in moderation.
+2. **Reviewer registration** — sign out, create a reviewer account.
+3. **Add a review** — from a profile page, submit the structured form: overall
+   rating, at least one of the eight dimensions, interaction date, outcome,
+   would-recommend. It lands pending; a moderator approves it, and once five
+   distinct approved contributors are reached the aggregates publish.
+4. **Reviews and aggregates** — the directory, profile and firm pages show the
+   thresholded averages; below-threshold listings show no numbers anywhere.
+5. **Bulk reviews** — the owner uploads `rr20-demo/public/sample-bulk.csv`
+   (also linked from `/moderate/bulk`) at `/moderate/bulk`: three rows are
+   accepted pending, two rows are rejected with line numbers and reasons, and
+   the report survives the redirect. Approving the batch publishes the target;
+   a row that can no longer be approved is skipped with the store's reason and
+   listed on the batch page.
+6. **Moderation and quarantine** — sign in with the owner moderation token,
+   then at `/moderate`: approve or remove pending reviews, decide claims,
+   quarantine a contributor (blocks their new submissions and drops their
+   reviews from public aggregates), and lift the quarantine to restore them.
+   Every action lands in the audit feed.
+
+## Boundaries
+
+The demo walkthrough above runs in demo mode; under real sign-in the same
+flows start from Clerk's sign-in page and the role registration on `/signin`
+instead of the fake form, and every store path is unchanged.
+
+Live Clerk verification is **blocked** in this environment: no real Clerk keys
+exist here (configuration is checked by env name and presence only; values are
+never logged). To verify a real sign-in end to end, deliver real
+`CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY` and `CLERK_OWNER_USER_ID` — a
+Clerk application with LinkedIn enabled and the owner account in it — through a
+secure channel such as Amp secrets, then run a production-build preview. The
+mocked-SDK test suite proves the fail-closed contracts (mode selection,
+session mapping, owner gate, LinkedIn enforcement); it does not prove a real
+sign-in and must not be reported as one.
+
+The Clerk integration reuses the retired Rails app's policy shape —
+server-side session validation and a LinkedIn requirement for contributor
+roles — but none of its code: the Ruby SDK and Rack middleware are replaced
+by `@clerk/nextjs` v7 (`auth()` and `clerkClient()` behind `proxy.ts`), and
+identity mapping is this app's own `users.clerk_user_id` column. The Rails
+development sign-in bypass is not imported.
+
+The fake sign-in provides no real identity, CSRF, rate limiting beyond the
+store's rolling 10-per-24h submission limit, or production readiness. The
+claim LinkedIn URL is validated for shape only and never contacted. Legacy
+free text and job roles are not converted (see `CONVERSION-MANIFEST.md`).
+The old Rails app in `web/` is retired and not used by this demo.

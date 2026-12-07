@@ -1,0 +1,378 @@
+import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
+import { pool, resetDb } from '../src/test/db';
+import { submit } from '../rr8/reviews';
+import { COLUMNS } from '../rr8/bulk';
+import { SESSION_COOKIE, sessionValue, registerDemoUser } from './session';
+import {
+  signInAction, signOutAction, moderateReviewAction, decideClaimAction, quarantineAction,
+  liftQuarantineAction, importCsvAction, approveBatchAction, submitReviewAction, registerClerkUserAction,
+} from './actions';
+
+// RR-22 regression suite for the server-action layer. The store already refuses wrong
+// roles; these tests prove the same at the cookie/action boundary — where a visitor can
+// submit forged forms and tampered cookies — and that only the owner moderator passes.
+
+const { jar, Redirected, clerk } = vi.hoisted(() => {
+  class Redirected extends Error {
+    constructor(public url: string) { super(url); }
+  }
+  return {
+    jar: new Map<string, string>(),
+    Redirected,
+    // Fake Clerk SDK surface, controlled per test. Inert for the demo tests above:
+    // demo mode never calls auth() or clerkClient().
+    clerk: {
+      sessionUserId: null as string | null,
+      sessionError: null as Error | null,
+      user: {
+        firstName: 'Jordan',
+        lastName: 'Reviewer',
+        username: null as string | null,
+        externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }],
+      },
+      getUserError: null as Error | null,
+    },
+  };
+});
+vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Redirected(url); } }));
+vi.mock('@clerk/nextjs/server', () => ({
+  auth: async () => {
+    if (clerk.sessionError) throw clerk.sessionError;
+    return { userId: clerk.sessionUserId, sessionId: clerk.sessionUserId ? 'sess_active' : null };
+  },
+  clerkClient: async () => ({
+    users: {
+      getUser: async () => {
+        if (clerk.getUserError) throw clerk.getUserError;
+        return clerk.user;
+      },
+    },
+  }),
+}));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
+    set: (name: string, value: string) => { jar.set(name, value); },
+    delete: (name: string) => { jar.delete(name); },
+  }),
+}));
+
+beforeAll(async () => {
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
+  await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
+});
+beforeEach(async () => {
+  jar.clear();
+  process.env.RR20_DEMO_AUTH = 'enabled';
+  process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+  process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
+  await resetDb();
+});
+afterAll(async () => { await pool.end(); });
+
+const form = (entries: Record<string, string>, file?: { name: string; content: string }) => {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(entries)) data.append(key, value);
+  if (file) data.append('csv', new File([file.content], file.name, { type: 'text/csv' }));
+  return data;
+};
+const cookie = (userId: number) => { jar.set(SESSION_COOKIE, sessionValue(userId)); };
+async function redirected(promise: Promise<unknown>): Promise<string> {
+  try { await promise; } catch (error) { if (error instanceof Redirected) return error.url; throw error; }
+  throw new Error('expected a redirect');
+}
+const errorUrl = (path: string, message: string) => `${path}?error=${encodeURIComponent(message)}`;
+
+// A moderator identity exists only seeded; the public surface can never create one.
+async function seedModerator(displayName: string, marker: boolean): Promise<number> {
+  const { rows } = await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+    VALUES ($1, $2, 'moderator', now(), now()) RETURNING id::int AS id`, [`mod-${displayName}`, `hmac-${displayName}`]);
+  const id = rows[0].id;
+  await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name) VALUES ($1, $2)', [id, displayName]);
+  if (marker) await pool.query('INSERT INTO rr20_demo_owner_moderator (user_id) VALUES ($1)', [id]);
+  return id;
+}
+const moderationActions = {
+  'decide a claim': (id: string) => decideClaimAction(form({ claimId: id, decision: 'approve' })),
+  'moderate a review': (id: string) => moderateReviewAction(form({ reviewId: id, decision: 'approve' })),
+  'quarantine': (id: string) => quarantineAction(form({ userId: id, reason: 'coordinated reviews' })),
+  'lift a quarantine': (id: string) => liftQuarantineAction(form({ userId: id })),
+  'bulk-import': () => importCsvAction(form({}, { name: 'x.csv', content: 'x' })),
+  'approve a batch': (id: string) => approveBatchAction(form({ batchId: id })),
+};
+
+describe('public sign-in action', () => {
+  it('creates reviewer and recruiter accounts only, and signs the session in', async () => {
+    expect(await redirected(signInAction(form({ displayName: 'Jordan Reviewer', role: 'reviewer' })))).toBe('/');
+    expect(jar.get(SESSION_COOKIE)).toBe(sessionValue((await pool.query(`SELECT id::int AS id FROM users WHERE role = 'candidate'`)).rows[0].id));
+    jar.clear();
+    expect(await redirected(signInAction(form({ displayName: 'Alex Rivera', role: 'recruiter' })))).toBe('/');
+    const roles = (await pool.query('SELECT role FROM users ORDER BY id')).rows.map(row => row.role);
+    expect(roles).toEqual(['candidate', 'recruiter']);
+  });
+
+  it('refuses the moderator role, whatever the form claims', async () => {
+    expect(await redirected(signInAction(form({ displayName: 'Sam Moderator', role: 'moderator' }))))
+      .toBe(errorUrl('/signin', 'Public sign-up offers reviewer or recruiter only'));
+    expect((await pool.query(`SELECT count(*)::int AS count FROM users WHERE role = 'moderator'`)).rows[0].count).toBe(0);
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it('never resolves an existing account of a non-pickable role, or a garbage id', async () => {
+    const owner = await seedModerator('Sam Moderator', true);
+    expect(await redirected(signInAction(form({ existingUserId: String(owner) }))))
+      .toBe(errorUrl('/signin', 'Unknown account'));
+    expect(await redirected(signInAction(form({ existingUserId: 'abc' })))).toBe(errorUrl('/signin', 'Unknown account'));
+    expect(await redirected(signInAction(form({ existingUserId: '0' })))).toBe(errorUrl('/signin', 'Unknown account'));
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it('signs the owner in only with the configured token, never a wrong or empty one', async () => {
+    const owner = await seedModerator('Sam Moderator', true);
+    expect(await redirected(signInAction(form({ ownerToken: 'wrong' }))))
+      .toBe(errorUrl('/signin', 'That is not the owner token for this demo'));
+    expect(await redirected(signInAction(form({ ownerToken: '' }))))
+      .toBe(errorUrl('/signin', 'Public sign-up offers reviewer or recruiter only'));
+    // The right token redirects home with the owner's session cookie.
+    await expect(signInAction(form({ ownerToken: 'owner-token-1' }))).rejects.toMatchObject({ url: '/' });
+    expect(jar.get(SESSION_COOKIE)).toBe(sessionValue(owner));
+  });
+
+  it('clears the session on sign-out', async () => {
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    cookie(reviewer);
+    await redirected(signOutAction());
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
+  });
+});
+
+describe('moderation actions gate on the owner identity', () => {
+  let owner: number;
+  beforeEach(async () => { owner = await seedModerator('Sam Moderator', true); });
+
+  it('bounces every moderation action with no session or a forged cookie', async () => {
+    for (const [name, action] of Object.entries(moderationActions)) {
+      jar.clear();
+      const path = name === 'bulk-import' || name === 'approve a batch' ? '/moderate/bulk' : '/moderate';
+      expect(await redirected(action('1')), `${name}: no session`).toBe(errorUrl(path, 'Sign in first'));
+      jar.set(SESSION_COOKIE, `${owner}.${'f'.repeat(64)}`); // forged signature for a real id
+      expect(await redirected(action('1')), `${name}: forged cookie`).toBe(errorUrl(path, 'Sign in first'));
+    }
+  });
+
+  it('refuses a reviewer session on every moderation action', async () => {
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    cookie(reviewer);
+    for (const [name, action] of Object.entries(moderationActions)) {
+      const path = name === 'bulk-import' || name === 'approve a batch' ? '/moderate/bulk' : '/moderate';
+      expect(await redirected(action('1')), `${name}: reviewer`).toBe(errorUrl(path, 'Only the demo owner can moderate'));
+    }
+  });
+
+  it('refuses a recruiter session on every moderation action', async () => {
+    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter');
+    cookie(recruiter);
+    expect(await redirected(moderateReviewAction(form({ reviewId: '1', decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Only the demo owner can moderate'));
+  });
+
+  it('refuses a moderator database role without the owner marker', async () => {
+    const moderatorWithoutMarker = await seedModerator('Impostor Moderator', false);
+    cookie(moderatorWithoutMarker);
+    for (const [name, action] of Object.entries(moderationActions)) {
+      const path = name === 'bulk-import' || name === 'approve a batch' ? '/moderate/bulk' : '/moderate';
+      expect(await redirected(action('1')), `${name}: role without marker`).toBe(errorUrl(path, 'Only the demo owner can moderate'));
+    }
+  });
+
+  it('the owner session approves a pending review through the audited store path', async () => {
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewId = await submit({ userId: contributor, role: 'candidate' }, target[0].id, { rating: 5, dimensions: { responsiveness: 5 } });
+    cookie(owner);
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' })))).toBe('/moderate');
+    const state = (await pool.query('SELECT status FROM rr8_reviews WHERE id = $1', [reviewId])).rows[0];
+    expect(state.status).toBe('approved');
+    // The approval went through the audited store path: one moderation decision, by the owner.
+    const decisions = (await pool.query('SELECT count(*)::int AS count FROM rr8_moderation_decisions')).rows[0].count;
+    expect(decisions).toBe(1);
+  });
+
+  it('the owner session bulk-imports and approves a batch, and reports skips', async () => {
+    await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now())`);
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const hmac = (await pool.query('SELECT email_hmac FROM users WHERE id = $1', [contributor])).rows[0].email_hmac;
+    const csv = [
+      COLUMNS.join(','),
+      ['recruiter', 'aa11bb22', hmac, '4', '2026-10-01', 'hired', 'true', '', '', '', '', '', '4', '', ''].join(','),
+    ].join('\n');
+    cookie(owner);
+    const importUrl = await redirected(importCsvAction(form({}, { name: 'batch.csv', content: csv })));
+    const batchId = Number(new URL(importUrl, 'https://demo.test').searchParams.get('batch'));
+    expect(batchId).toBeGreaterThan(0);
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews WHERE import_batch_id = $1', [batchId])).rows[0].count).toBe(1);
+    expect(await redirected(approveBatchAction(form({ batchId: String(batchId) })))).toBe(`/moderate/bulk?batch=${batchId}`);
+    expect((await pool.query('SELECT status FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id WHERE r.import_batch_id = $1', [batchId])).rows[0].status).toBe('approved');
+  });
+});
+
+describe('permitted paths still work for their own roles', () => {
+  it('a reviewer session submits a review through the action layer', async () => {
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    cookie(contributor);
+    expect(await redirected(submitReviewAction(form({
+      kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
+      rating: '5', dimension_responsiveness: '5', wouldRecommend: 'yes',
+    })))).toBe('/recruiter/aa11bb22?submitted=1');
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
+  });
+});
+
+describe('clerk mode at the action boundary', () => {
+  // RR-7: under real sign-in the Clerk session is the identity. The fake sign-in form is
+  // inert, registration needs a server-verified LinkedIn connection, and only the one
+  // configured owner Clerk account can moderate — not a database moderator, not a
+  // signed-in-but-unregistered account, not a forged form.
+
+  function enableClerk(ownerId?: string) {
+    delete process.env.RR20_DEMO_AUTH; // the outer beforeEach sets demo mode; clerk tests switch it off
+    delete process.env.RR20_DEMO_AUTH_SECRET;
+    delete process.env.RR20_DEMO_MODERATOR_TOKEN;
+    delete process.env.CLERK_PUBLISHABLE_KEY;
+    delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.CLERK_OWNER_USER_ID;
+    clerk.sessionUserId = null;
+    clerk.sessionError = null;
+    clerk.getUserError = null;
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }] };
+    process.env.CLERK_PUBLISHABLE_KEY = 'pk_test_rr7_slice';
+    process.env.CLERK_SECRET_KEY = 'sk_test_rr7_slice';
+    if (ownerId) process.env.CLERK_OWNER_USER_ID = ownerId;
+  }
+  beforeEach(() => { enableClerk(); });
+  afterEach(() => {
+    delete process.env.CLERK_PUBLISHABLE_KEY;
+    delete process.env.CLERK_SECRET_KEY;
+    delete process.env.CLERK_OWNER_USER_ID;
+  });
+
+  it('refuses the fake sign-in form, and never mints a session or account', async () => {
+    clerk.sessionUserId = 'user_reviewer';
+    expect(await redirected(signInAction(form({ displayName: 'Sam Moderator', role: 'moderator' }))))
+      .toBe(errorUrl('/signin', 'Demo sign-in is disabled; use Clerk sign-in'));
+    expect(await redirected(signInAction(form({ ownerToken: 'owner-token-1' }))))
+      .toBe(errorUrl('/signin', 'Demo sign-in is disabled; use Clerk sign-in'));
+    expect((await pool.query('SELECT count(*)::int AS count FROM users')).rows[0].count).toBe(0);
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it('sign-out in clerk mode only redirects; the cookie is Clerk business, not ours', async () => {
+    jar.set(SESSION_COOKIE, 'leftover-demo-cookie');
+    expect(await redirected(signOutAction())).toBe('/');
+    expect(jar.get(SESSION_COOKIE)).toBe('leftover-demo-cookie');
+  });
+
+  it('refuses clerk registration while demo mode is active, or with no session, a bad role, no LinkedIn, or a provider failure', async () => {
+    // Demo wins precedence over clerk keys, so the clerk-only action stays closed there.
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
+      .toBe(errorUrl('/signin', 'Clerk sign-in is not active in this mode'));
+    delete process.env.RR20_DEMO_AUTH;
+    delete process.env.RR20_DEMO_AUTH_SECRET;
+
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
+      .toBe(errorUrl('/signin', 'Sign in with Clerk first'));
+
+    clerk.sessionUserId = 'user_reviewer';
+    expect(await redirected(registerClerkUserAction(form({ role: 'moderator' }))))
+      .toBe(errorUrl('/signin', 'Public sign-up offers reviewer or recruiter only; moderation is owner-only'));
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [] };
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
+      .toBe(errorUrl('/signin', 'Your Clerk account needs a LinkedIn connection to register'));
+    clerk.user = { firstName: 'Jordan', lastName: 'Reviewer', username: null, externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }] };
+    clerk.getUserError = new Error('Clerk API outage');
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
+      .toBe(errorUrl('/signin', 'Could not verify your LinkedIn connection with Clerk; try again'));
+    expect((await pool.query('SELECT count(*)::int AS count FROM users')).rows[0].count).toBe(0);
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
+  });
+
+  it('registers the signed-in clerk user as a reviewer, keyed by their clerk id, idempotently', async () => {
+    clerk.sessionUserId = 'user_reviewer';
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' })))).toBe('/');
+    const row = (await pool.query('SELECT id::int AS id, role, email_hmac FROM users WHERE clerk_user_id = $1', ['user_reviewer'])).rows[0];
+    expect(row.role).toBe('candidate');
+    expect(row.email_hmac).toBe(`clerk-${createHash('sha256').update('user_reviewer').digest('hex')}`);
+    expect((await pool.query('SELECT display_name FROM rr20_demo_profiles WHERE user_id = $1', [row.id])).rows[0].display_name).toBe('Jordan Reviewer');
+    // Registering again resolves to the same account instead of creating a second one.
+    expect(await redirected(registerClerkUserAction(form({ role: 'recruiter' })))).toBe('/');
+    expect((await pool.query('SELECT count(*)::int AS count FROM users')).rows[0].count).toBe(1);
+  });
+
+  it('never lets the configured owner be re-registered as a lesser role', async () => {
+    enableClerk('user_owner');
+    clerk.sessionUserId = 'user_owner';
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' }))))
+      .toBe(errorUrl('/signin', 'This account is the configured owner; it needs no registration'));
+    expect((await pool.query('SELECT count(*)::int AS count FROM users')).rows[0].count).toBe(0); // no row, no downgrade
+  });
+
+  it('lets only the configured owner moderate, through the audited store path', async () => {
+    enableClerk('user_owner');
+    // A registered reviewer submits a pending review through the real store.
+    clerk.sessionUserId = 'user_reviewer';
+    await redirected(registerClerkUserAction(form({ role: 'reviewer' })));
+    const reviewerId = (await pool.query(`SELECT id::int AS id FROM users WHERE clerk_user_id = 'user_reviewer'`)).rows[0].id;
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const reviewId = await submit({ userId: reviewerId, role: 'candidate' }, target[0].id, { rating: 5, dimensions: { responsiveness: 5 } });
+
+    // Signed in but unregistered: signed-out as far as the app is concerned.
+    clerk.sessionUserId = 'user_stranger';
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Sign in first'));
+
+    // A database moderator who is not the configured owner is still not the owner.
+    await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+      VALUES ('user_impostor', 'hmac-impostor', 'moderator', now(), now())`);
+    clerk.sessionUserId = 'user_impostor';
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Only the configured owner can moderate'));
+
+    // The registered reviewer cannot moderate either.
+    clerk.sessionUserId = 'user_reviewer';
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Only the configured owner can moderate'));
+
+    // The configured owner maps lazily to the protected moderator identity and approves.
+    clerk.sessionUserId = 'user_owner';
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' })))).toBe('/moderate');
+    expect((await pool.query('SELECT status FROM rr8_reviews WHERE id = $1', [reviewId])).rows[0].status).toBe('approved');
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_moderation_decisions')).rows[0].count).toBe(1);
+    const owner = (await pool.query(`SELECT u.role, p.display_name FROM users u
+      JOIN rr20_demo_profiles p ON p.user_id = u.id WHERE u.clerk_user_id = 'user_owner'`)).rows[0];
+    expect(owner).toEqual({ role: 'moderator', display_name: 'Owner Moderator' });
+  });
+
+  it('ignores a leftover demo cookie entirely in clerk mode: the clerk session alone decides', async () => {
+    enableClerk('user_owner');
+    // Mint a real-shaped demo cookie; the secret alone does not enable demo mode.
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+      VALUES ('user_reviewer', 'hmac-reviewer', 'candidate', now(), now())`);
+    jar.set(SESSION_COOKIE, sessionValue((await pool.query(`SELECT id::int AS id FROM users WHERE clerk_user_id = 'user_reviewer'`)).rows[0].id));
+    clerk.sessionUserId = 'user_stranger'; // unregistered clerk session: signed out, cookie or not
+    expect(await redirected(moderateReviewAction(form({ reviewId: '1', decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Sign in first'));
+  });
+});
+

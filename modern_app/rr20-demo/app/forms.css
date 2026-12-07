@@ -1,0 +1,53 @@
+/* Demo-only additions for the RR-20 synthetic workflow (sign-in, forms, moderation). */
+.auth-nav{display:flex;align-items:center;gap:18px;font-size:12px;font-weight:700}
+.auth-nav .who{display:flex;flex-direction:column;gap:1px}
+.auth-nav .who span{font-size:10px;letter-spacing:.14em;color:#78867c;font-weight:800}
+.auth-nav form{display:inline}
+.button-ghost{background:none;border:1px solid #cfd9cf;color:#466e52;font-size:12px;font-weight:700;padding:8px 12px;border-radius:5px;cursor:pointer}
+.button-danger{background:#8c2f2f}
+.banner{margin:18px 7%;padding:12px 18px;border-radius:6px;font-size:13px;font-weight:700;border:1px solid}
+.banner.error{background:#fbecec;color:#8c2f2f;border-color:#ecc7c7}
+.banner.success{background:#eaf4ea;color:#285b42;border-color:#c9e2c9}
+.panel{background:#fff;border:1px solid #e2e8e0;border-radius:8px;padding:26px;margin:0 7% 28px}
+.panel h2{margin:0 0 6px;font-size:20px;letter-spacing:-.02em}
+.panel .eyebrow{margin-bottom:10px}
+.panel p.hint{color:#5c6a60;font-size:13px;margin:0 0 18px}
+.field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px;max-width:420px}
+.field label{font-size:10px;font-weight:800;letter-spacing:.14em;color:#477856}
+.field input,.field select{font:inherit;font-size:14px;padding:10px 12px;border:1px solid #cfd9cf;border-radius:5px;background:#fff;color:#17251f}
+.field input:focus,.field select:focus{outline:2px solid #8bc367;outline-offset:1px}
+.field-row{display:flex;gap:14px;flex-wrap:wrap}
+.field-row .field{flex:1 1 180px}
+.choices{display:flex;flex-direction:column;gap:8px}
+.choices label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400}
+.choices input{width:auto}
+table.queue{width:100%;border-collapse:collapse;font-size:13px}
+table.queue th{text-align:left;font-size:10px;letter-spacing:.12em;color:#78867c;padding:8px 10px;border-bottom:2px solid #e2e8e0}
+table.queue td{padding:10px;border-bottom:1px solid #edf0eb;vertical-align:top}
+table.queue td.num{font-variant-numeric:tabular-nums}
+.badge{display:inline-block;border-radius:20px;padding:3px 9px;font-size:10px;font-weight:800;letter-spacing:.08em;background:#e7eee3;color:#466e52}
+.badge.verified{background:#dff0dd;color:#285b42}
+.badge.pending{background:#f6ecd8;color:#8a6d1f}
+.badge.removed{background:#f3dcdc;color:#8c2f2f}
+.badge.quarantined{background:#8c2f2f;color:#fff}
+.score{font-size:15px;font-weight:800;color:#285b42}
+.empty,.empty-note{color:#78867c;font-size:13px;padding:14px 0}
+.actions{display:flex;gap:8px;flex-wrap:wrap}
+.actions button{padding:8px 14px;font-size:12px}
+.mini-form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0 18px}
+.mini-form .field{margin:0;min-width:220px}
+.counts{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:0 0 26px}
+.counts .count{background:#fff;border:1px solid #e2e8e0;border-radius:8px;padding:18px 20px}
+.counts .count strong{display:block;font-size:26px;color:#285b42}
+.counts .count span{font-size:10px;font-weight:800;letter-spacing:.12em;color:#78867c}
+.split{display:grid;grid-template-columns:2fr 1fr;gap:26px;margin:0 7% 40px}
+.split .side{display:flex;flex-direction:column;gap:26px}
+.dims-list{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:4px;font-size:12px;color:#5c6a60}
+.dims-list li b{color:#285b42;font-variant-numeric:tabular-nums;margin-right:6px}
+.report-rejects{margin-top:16px}
+.report-rejects h3{font-size:14px;color:#8c2f2f;margin:0 0 8px}
+.report-rejects td.reason{color:#8c2f2f}
+@media (max-width: 860px) {
+  .split{grid-template-columns:1fr}
+  .counts{grid-template-columns:repeat(2,1fr)}
+}
