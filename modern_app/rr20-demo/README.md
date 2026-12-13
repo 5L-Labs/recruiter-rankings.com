@@ -190,17 +190,80 @@ still uses the review moderation tools for that. Every request and decision
 lands in an event trail of actions and actors only; no table or log line in
 this flow ever holds private text except the request row itself.
 
-Abuse controls: a rolling 10-per-24h limit per signed-in user and one shared
-anonymous bucket (submitted values and spoofable proxy headers are never
-identity), server-side size and shape validation that refuses rather than
-truncates, files in text fields refused outright, and stored content rendered
-inert. The 30-day retention cutoff (`RETENTION_DAYS` in `rr20-demo/intake.ts`)
-is a provisional synthetic-demo policy, not an approved production or legal
-policy; it runs on every submission and whenever the owner opens the queue,
-deleting stale private text and recording the purge as a system action. No
-public page, API route, sitemap or aggregate reads the intake tables —
+Abuse controls: a rolling 10-per-24h limit per signed-in user and, for anonymous
+senders, per-sender buckets keyed by a hash of the peer address (never the
+address itself), together with a service-wide 200-per-24h anonymous ceiling so
+a rotating or distributed attacker still cannot make intake unbounded
+(RR-23, `rr20-demo/peer.ts`). Submitted values are never identity, server-side
+size and shape validation refuses rather than truncates, files in text fields
+are refused outright, and stored content is rendered inert. The 30-day
+retention cutoff (`RETENTION_DAYS` in `rr20-demo/intake.ts`) is a provisional
+synthetic-demo policy, not an approved production or legal policy; it runs on
+every submission and whenever the owner opens the queue, and — since RR-23 —
+also as a standalone command (`npm run cleanup`, below), deleting stale
+private text and recording the purge as a system action. No public page, API
+route, sitemap or aggregate reads the intake tables —
 `rr20-demo/intake.test.ts`
 probes every public surface with unique sentinels and asserts their absence.
+
+## RR-23 anonymous abuse control and no-traffic cleanup
+
+Two RR-9 gaps this closes:
+
+1. **One abusive anonymous sender no longer blocks everyone.** RR-9 kept one
+   shared anonymous bucket, so ten requests from anyone exhausted anonymous
+   intake for every visitor. Anonymous buckets are now per sender, keyed by
+   HMAC-SHA256 of the peer address truncated to 128 bits with a server secret
+   (`RR20_SENDER_KEY_SECRET`; a random per-process value when unset, so hashes
+   from different processes cannot be linked). Raw addresses are never stored,
+   logged or compared anywhere; the hash lives only in the limiter table and is
+   deleted with its 24-hour window, and rotating the secret invalidates every
+   stored hash. A global anonymous ceiling (200 per 24h, `INTAKE_GLOBAL_LIMIT`)
+   bounds what address rotation and distributed senders can do; signed-in
+   users keep their own personal buckets and are not counted against it.
+   Anonymous submissions take the global limiter lock before their sender lock
+   in one fixed order, so concurrency cannot deadlock or double-spend a cap.
+   Tests: an independent sender is never blocked while an attacker races 30
+   concurrent submissions at their own cap (`intake.test.ts`), a negative
+   control pins that this exact volume exhausts one shared bucket (the
+   pre-RR-23 behavior, replayed live against the old revision in the PR
+   description), and the global bound is proven by filling it with many
+   senders and refusing a fresh one.
+
+2. **Retention cleanup runs with no traffic.** The cutoff used to run only on
+   a submission or an owner queue read, so a quiet site kept stale private
+   text past the promised window. `npm run cleanup`
+   (`modern_app/scripts/rr20-cleanup-retention.ts`) now applies the same
+   store function — the single purge implementation — with zero HTTP traffic,
+   prints counts and booleans only (never private text), refuses to run
+   without `DATABASE_URL`, and is idempotent, so it can run on any schedule.
+   `rr20-demo/cleanup.test.ts` executes the real command against the
+   disposable test database with the app serving no requests.
+
+**Peer trust modes** (`RR20_PEER_TRUST`, default `direct`): which forwarded
+header names a sender is a property of the runtime. In `direct` mode the app
+serves direct connections; Next.js fills `x-forwarded-for` from the socket
+address itself when the client sends none, and the first entry is used — a
+client that sends its own header controls its own bucket, and the global cap
+bounds anyone rotating fake addresses. In `proxy` mode the app sits behind an
+edge the client cannot bypass; on Render that edge is Cloudflare plus Render's
+load balancer, which APPENDS to client-supplied `x-forwarded-for` instead of
+replacing it — so the leftmost entry is client-controlled and even the
+rightmost is a proxy hop. The unforgeable value there is `cf-connecting-ip`,
+which Cloudflare sets on every origin request (Render forwards it), so
+`proxy` mode prefers it and falls back to the rightmost `x-forwarded-for`
+entry only for other single-trusted-proxy runtimes. Production deployment on
+Render must set `RR20_PEER_TRUST=proxy` together with a stable
+`RR20_SENDER_KEY_SECRET`.
+
+**Production scheduling is deliberately not wired**: no cron, scheduler or
+Render job is configured anywhere in this repo — the demo policy numbers
+(per-sender 10 per 24h, global anonymous 200 per 24h, hash retention of one
+day, private-text retention of 30 days) and any shared-infrastructure
+scheduling are owner decisions. On Render the cleanup would run as a cron job
+service executing `npm run cleanup` with only `DATABASE_URL` (and the same
+disposable-DB discipline as everything else in this repo) — pending that
+approval.
 
 ## Boundaries
 

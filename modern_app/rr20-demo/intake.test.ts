@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb, insertCompany, insertRecruiter } from '../src/test/db';
 import {
-  INTAKE_KINDS, INTAKE_LIMIT, MESSAGE_MAX, CONTACT_MAX, RETENTION_DAYS,
+  INTAKE_KINDS, INTAKE_LIMIT, INTAKE_GLOBAL_LIMIT, MESSAGE_MAX, CONTACT_MAX, RETENTION_DAYS,
   submitIntake, decideIntake, purgeIntake, applyRetentionCutoff, ownerIntakeQueue, intakeEvents, intakeCounts,
 } from './intake';
 import { directoryEntries, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
@@ -47,6 +47,7 @@ const insertUser = async (role: string): Promise<number> => {
 
 const base = (overrides: Partial<Parameters<typeof submitIntake>[0]> = {}) => ({
   user: null, kind: 'feedback', reference: '', message: 'The site could use a dark mode', contact: '',
+  peer: '198.51.100.100',
   ...overrides,
 });
 
@@ -153,7 +154,7 @@ describe('RR-9 private intake store', () => {
     await expect(submitIntake(base({ user: reviewer, message: 'one too many' }))).rejects.toThrow('Too many requests right now; try again later');
     // Refusals store nothing and consume no slot.
     expect(await intakeRows()).toHaveLength(INTAKE_LIMIT * 2);
-    expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events WHERE bucket = $1', ['anonymous']))[0].count).toBe(INTAKE_LIMIT);
+    expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events WHERE bucket LIKE \'anon:%\''))[0].count).toBe(INTAKE_LIMIT);
   });
 
   it('holds the limit under concurrent submissions on the same bucket', async () => {
@@ -169,7 +170,89 @@ describe('RR-9 private intake store', () => {
       expect(String((result as PromiseRejectedResult).reason)).toContain('Too many requests right now');
     }
     expect(await intakeRows()).toHaveLength(INTAKE_LIMIT);
-    expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events WHERE bucket = $1', ['anonymous']))[0].count).toBe(INTAKE_LIMIT);
+    expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events WHERE bucket LIKE \'anon:%\''))[0].count).toBe(INTAKE_LIMIT);
+  });
+
+  // RR-23: one abusive anonymous sender must not exhaust the intake for every other
+  // visitor. Anonymous buckets are keyed per sender (a hash of the peer address), and a
+  // service-wide anonymous ceiling bounds everything together.
+
+  it('limits anonymous intake per sender, so one sender cannot block another', async () => {
+    const abuser = '203.0.113.10';
+    for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+      await submitIntake(base({ peer: abuser, message: `abusive note ${i}` }));
+    }
+    await expect(submitIntake(base({ peer: abuser, message: 'one too many' }))).rejects.toThrow('Too many requests right now; try again later');
+    // A different sender is untouched, even while the abuser is capped.
+    await submitIntake(base({ peer: '198.51.100.20', message: 'from another visitor' }));
+    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT + 1);
+    // Two distinct anonymous buckets were written, and neither holds the raw address.
+    const buckets = (await rows('SELECT DISTINCT bucket FROM rr9_intake_events')).map(row => String(row.bucket));
+    expect(buckets).toHaveLength(2);
+    for (const bucket of buckets) {
+      expect(bucket).toMatch(/^anon:[0-9a-f]{32}$/);
+      expect(bucket).not.toContain(abuser);
+      expect(bucket).not.toContain('198.51.100.20');
+    }
+  });
+
+  it('never blocks an independent sender under concurrent attack on another sender', async () => {
+    const abuser = '203.0.113.30';
+    const visitor = '198.51.100.40';
+    // Thirty abusive submissions and three from an unrelated visitor, all racing at once.
+    const results = await Promise.allSettled([
+      ...Array.from({ length: 30 }, (_, i) => submitIntake(base({ peer: abuser, message: `abusive note ${i}` }))),
+      ...Array.from({ length: 3 }, (_, i) => submitIntake(base({ peer: visitor, message: `visitor note ${i}` }))),
+    ]);
+    // The attack volume is saturating: the abuser's own bucket caps at INTAKE_LIMIT...
+    expect(results.slice(0, 30).filter(result => result.status === 'fulfilled')).toHaveLength(INTAKE_LIMIT);
+    // ...and the independent visitor is never blocked by any of it.
+    expect(results.slice(30).every(result => result.status === 'fulfilled')).toBe(true);
+    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT + 3);
+  }, 20000);
+
+  it('negative control: the same attack volume does exhaust one shared bucket, the pre-RR-23 behavior', async () => {
+    // Before RR-23 every anonymous sender shared a single bucket, so exactly the volume
+    // used in the independence test above blocked every other visitor (replayed live
+    // against the old revision in the PR description). Pinning that failure here keeps
+    // the independence test honest: if per-sender bucketing ever regresses to one
+    // shared bucket, the independence test starts failing while this one keeps passing.
+    const peer = '203.0.113.50';
+    for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+      await submitIntake(base({ peer, message: `abusive note ${i}` }));
+    }
+    await expect(submitIntake(base({ peer, message: 'from the other visitor' }))).rejects.toThrow('Too many requests right now; try again later');
+    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT);
+  });
+
+  it('bounds total anonymous intake with a global ceiling across all senders', async () => {
+    const senders = Math.ceil(INTAKE_GLOBAL_LIMIT / INTAKE_LIMIT);
+    // Fill the global ceiling with INTAKE_LIMIT submissions from each of many senders.
+    await Promise.all(
+      Array.from({ length: senders }, async (_, sender) => {
+        for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+          await submitIntake(base({ peer: `203.0.113.${sender}`, message: `note ${sender}-${i}` }));
+        }
+      })
+    );
+    // A fresh sender with an empty personal bucket is still refused: the ceiling is service-wide.
+    await expect(submitIntake(base({ peer: '198.51.100.60', message: 'fresh but over the ceiling' })))
+      .rejects.toThrow('Too many requests right now; try again later');
+    expect(await intakeRows()).toHaveLength(INTAKE_GLOBAL_LIMIT);
+    // The ceiling bounds anonymous intake only: a signed-in user is still served.
+    const reviewer = session(await insertUser('candidate'), 'candidate');
+    await submitIntake(base({ user: reviewer, message: 'signed while anonymous is at the ceiling' }));
+    expect(await intakeRows()).toHaveLength(INTAKE_GLOBAL_LIMIT + 1);
+  }, 20000);
+
+  it('shares one fallback bucket when no peer address can be resolved', async () => {
+    for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+      await submitIntake(base({ peer: undefined, message: `no peer ${i}` }));
+    }
+    await expect(submitIntake(base({ peer: undefined, message: 'still no peer' }))).rejects.toThrow('Too many requests right now; try again later');
+    await expect(submitIntake(base({ peer: '', message: 'empty peer' }))).rejects.toThrow('Too many requests right now; try again later');
+    const buckets = (await rows('SELECT DISTINCT bucket FROM rr9_intake_events')).map(row => String(row.bucket));
+    expect(buckets).toEqual(['anon:unknown']);
   });
 
   it('purges stale private text on submission, without any owner queue read', async () => {
@@ -265,6 +348,22 @@ describe('RR-9 private intake store', () => {
     // The retention purge is in the audit trail, recorded as a system action.
     const events = await intakeEvents();
     expect(events.filter(event => event.action === 'purged').map(event => event.actorName)).toEqual(['System', 'System']);
+  });
+
+  it('purges just past the cutoff and keeps what is just inside it', async () => {
+    await submitIntake(base({ message: 'just outside the window' }));
+    await submitIntake(base({ message: 'just inside the window' }));
+    // One second on each side of the RETENTION_DAYS boundary.
+    await pool.query(`UPDATE rr9_private_requests SET submitted_at = clock_timestamp() - make_interval(days => $1) - interval '1 second' WHERE message = 'just outside the window'`, [RETENTION_DAYS]);
+    await pool.query(`UPDATE rr9_private_requests SET submitted_at = clock_timestamp() - make_interval(days => $1) + interval '1 second' WHERE message = 'just inside the window'`, [RETENTION_DAYS]);
+
+    expect(await applyRetentionCutoff()).toBe(1);
+    const stored = await intakeRows();
+    expect(stored[0]).toMatchObject({ message: null, contact: null, purge_reason: 'retention_cutoff' });
+    expect(stored[1]).toMatchObject({ message: 'just inside the window', purged_at: null });
+
+    // Idempotent: a second pass has nothing left to purge.
+    expect(await applyRetentionCutoff()).toBe(0);
   });
 
   it('accepts all three kinds with a target, and feedback about the whole site', async () => {

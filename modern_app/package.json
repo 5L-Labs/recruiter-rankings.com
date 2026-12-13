@@ -9,7 +9,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "db:setup": "bash scripts/db-setup.sh"
+    "db:setup": "bash scripts/db-setup.sh",
+    "cleanup": "tsx scripts/rr20-cleanup-retention.ts"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.5.9",
@@ -28,6 +29,7 @@
     "eslint": "^9",
     "eslint-config-next": "16.2.9",
     "tailwindcss": "^4",
+    "tsx": "4.23.16",
     "typescript": "^5",
     "vitest": "^5.0.5"
   }

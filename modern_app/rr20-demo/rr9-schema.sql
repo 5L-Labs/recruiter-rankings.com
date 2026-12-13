@@ -36,9 +36,11 @@ CREATE TABLE rr9_request_events (
 );
 CREATE INDEX ON rr9_request_events (request_id, id);
 -- Coarse abuse limiter, same rolling-window shape as rr8_submissions: one row per
--- accepted intake, counted per bucket over the last 24 hours. The only buckets are the
--- signed-in user id and one shared anonymous bucket, because submitted values and
--- spoofable proxy headers are never identity.
+-- accepted intake, counted per bucket over the last 24 hours, deleted when older than
+-- a day. The buckets are the signed-in user id and, for anonymous senders, a keyed
+-- hash of the peer address (never the address itself, see rr20-demo/peer.ts), plus a
+-- service-wide anonymous ceiling across all those buckets. Submitted values and
+-- spoofable proxy headers are never identity, only limiter input.
 CREATE TABLE rr9_intake_events (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   bucket text NOT NULL,

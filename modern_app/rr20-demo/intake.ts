@@ -1,5 +1,6 @@
 import pool from '../src/lib/db';
 import { transaction } from '../rr8/reviews';
+import { senderBucket } from './peer';
 import type { SessionUser } from './session';
 
 // RR-9: private feedback, correction and takedown intake with an owner-only queue.
@@ -19,6 +20,11 @@ export const CONTACT_MAX = 254;
 export const RETENTION_DAYS = 30;
 export const INTAKE_LIMIT = 10;
 export const INTAKE_WINDOW_HOURS = 24;
+// RR-23: the global anonymous ceiling for the same 24-hour window, across all anonymous
+// senders together. Per-sender buckets alone would leave intake unbounded against a
+// sender who rotates peer addresses or burns fresh identities; this keeps the total
+// work of processing anonymous intake bounded no matter what.
+export const INTAKE_GLOBAL_LIMIT = 200;
 
 // Strips control characters that add nothing and cannot be stored (Postgres text
 // cannot hold NUL), then enforces the size ceiling by refusing, not truncating.
@@ -37,12 +43,15 @@ export type IntakeSubmission = {
   reference: unknown;
   message: unknown;
   contact: unknown;
+  // Normalized peer address string from the action layer (peer.ts), used only to key the
+  // anonymous rate bucket. Signed-in submissions ignore it.
+  peer?: unknown;
 };
 
 // Accepted intake stores only what the form asked for: the kind, at most one listing
 // reference, the message, an optional contact and, for signed-in users, the server-side
 // identity. Returns nothing the caller could use as a receipt or public reference.
-export async function submitIntake({ user, kind, reference, message, contact }: IntakeSubmission): Promise<void> {
+export async function submitIntake({ user, kind, reference, message, contact, peer }: IntakeSubmission): Promise<void> {
   if (typeof kind !== 'string' || !(INTAKE_KINDS as readonly string[]).includes(kind)) {
     throw new Error('Pick a valid request type');
   }
@@ -76,14 +85,19 @@ export async function submitIntake({ user, kind, reference, message, contact }: 
   // every submission too; stale text must not survive just because no owner read the queue.
   await applyRetentionCutoff();
 
-  // Nothing in-band is trustworthy identity: a signed-in user gets a personal bucket,
-  // everyone else shares one anonymous bucket. Per-IP bucketing would only trust a
-  // spoofable proxy header.
-  const bucket = user ? `user:${user.userId}` : 'anonymous';
+  // Nothing in-band is trustworthy identity: a signed-in user gets a personal bucket, and
+  // an anonymous sender gets a per-sender bucket keyed by a salted hash of the peer
+  // address (RR-23), so one abusive sender can no longer exhaust the intake for every
+  // other visitor. A global anonymous cap bounds intake against rotating senders.
+  const bucket = user ? `user:${user.userId}` : senderBucket(typeof peer === 'string' ? peer : '');
 
   await transaction(async client => {
-    // Serialize the count-then-insert per bucket. Under READ COMMITTED, concurrent
-    // submissions would each read the same sub-limit count and blow past the cap.
+    // Serialize the count-then-insert. Under READ COMMITTED, concurrent submissions
+    // would each read the same sub-limit count and blow past the cap. Anonymous
+    // submissions take the global lock first and then the sender lock, in one fixed
+    // order, so concurrent submissions can never deadlock; signed-in submissions touch
+    // only their own bucket lock.
+    if (!user) await client.query("SELECT pg_advisory_xact_lock(hashtext('rr20-intake-global'))");
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [bucket]);
     let recruiterId: number | null = null;
     let companyId: number | null = null;
@@ -102,6 +116,16 @@ export async function submitIntake({ user, kind, reference, message, contact }: 
       [bucket, INTAKE_WINDOW_HOURS]
     );
     if (rate.rows[0].count >= INTAKE_LIMIT) throw new Error('Too many requests right now; try again later');
+    // The same generic refusal for the global ceiling: which limit tripped is not the
+    // sender's business, and signed-in submissions never reach this check.
+    if (!user) {
+      const global = await client.query(
+        `SELECT count(*)::int AS count FROM rr9_intake_events
+         WHERE bucket LIKE 'anon:%' AND created_at > clock_timestamp() - ($1 || ' hours')::interval`,
+        [INTAKE_WINDOW_HOURS]
+      );
+      if (global.rows[0].count >= INTAKE_GLOBAL_LIMIT) throw new Error('Too many requests right now; try again later');
+    }
 
     const inserted = await client.query(
       `INSERT INTO rr9_private_requests

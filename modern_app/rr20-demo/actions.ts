@@ -1,6 +1,6 @@
 'use server';
 
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import pool from '../src/lib/db';
 import { SESSION_COOKIE, sessionValue, registerDemoUser, ownerSignIn, type DemoRole, type SessionUser } from './session';
@@ -10,6 +10,7 @@ import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/re
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
 import { submitIntake, decideIntake, purgeIntake } from './intake';
+import { peerFromHeaders } from './peer';
 
 // Every action re-resolves the session — demo cookie or Clerk, whichever mode is active —
 // and lets the store enforce roles and invariants. Errors surface as short banners via
@@ -259,6 +260,7 @@ export async function submitIntakeAction(form: FormData) {
   try {
     await submitIntake({
       user,
+      peer: peerFromHeaders(await headers()),
       kind: form.get('kind'),
       reference: form.get('reference'),
       message: form.get('message'),

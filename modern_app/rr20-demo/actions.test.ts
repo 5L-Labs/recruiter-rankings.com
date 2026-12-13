@@ -10,13 +10,13 @@ import {
   liftQuarantineAction, importCsvAction, approveBatchAction, submitReviewAction, registerClerkUserAction,
   submitIntakeAction, decideIntakeAction, purgeIntakeAction,
 } from './actions';
-import { MESSAGE_MAX } from './intake';
+import { INTAKE_LIMIT, MESSAGE_MAX } from './intake';
 
 // RR-22 regression suite for the server-action layer. The store already refuses wrong
 // roles; these tests prove the same at the cookie/action boundary — where a visitor can
 // submit forged forms and tampered cookies — and that only the owner moderator passes.
 
-const { jar, Redirected, clerk } = vi.hoisted(() => {
+const { jar, Redirected, clerk, headerBag } = vi.hoisted(() => {
   class Redirected extends Error {
     constructor(public url: string) { super(url); }
   }
@@ -36,6 +36,8 @@ const { jar, Redirected, clerk } = vi.hoisted(() => {
       },
       getUserError: null as Error | null,
     },
+    // Request headers controlled per test, as the socket would deliver them.
+    headerBag: { 'x-forwarded-for': '203.0.113.5' } as Record<string, string>,
   };
 });
 vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Redirected(url); } }));
@@ -59,6 +61,7 @@ vi.mock('next/headers', () => ({
     set: (name: string, value: string) => { jar.set(name, value); },
     delete: (name: string) => { jar.delete(name); },
   }),
+  headers: async () => new Headers(headerBag),
 }));
 
 beforeAll(async () => {
@@ -70,6 +73,8 @@ beforeAll(async () => {
 });
 beforeEach(async () => {
   jar.clear();
+  Object.keys(headerBag).forEach(key => delete headerBag[key]);
+  headerBag['x-forwarded-for'] = '203.0.113.5';
   process.env.RR20_DEMO_AUTH = 'enabled';
   process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
   process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
@@ -272,6 +277,24 @@ describe('RR-9 intake actions', () => {
     expect(await redirected(submitIntakeAction(filePayload))).toBe(errorUrl('/feedback', 'Invalid submission'));
 
     expect((await pool.query('SELECT count(*)::int AS count FROM rr9_private_requests')).rows[0].count).toBe(1);
+  });
+
+  it('limits anonymous intake per sender at the action layer, and the bucket is never the raw address', async () => {
+    for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+      expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: `note ${i}`, contact: '' })))).toBe('/feedback/thanks');
+    }
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'one too many', contact: '' }))))
+      .toBe(errorUrl('/feedback', 'Too many requests right now; try again later'));
+    // A different sender is not blocked: the cap follows the peer, not everyone.
+    headerBag['x-forwarded-for'] = '198.51.100.42';
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'from another visitor', contact: '' })))).toBe('/feedback/thanks');
+    const buckets = (await pool.query('SELECT DISTINCT bucket FROM rr9_intake_events')).rows.map(row => String(row.bucket));
+    expect(buckets).toHaveLength(2);
+    for (const bucket of buckets) {
+      expect(bucket).toMatch(/^anon:[0-9a-f]{32}$/);
+      expect(bucket).not.toContain('203.0.113.5');
+      expect(bucket).not.toContain('198.51.100.42');
+    }
   });
 
   it('keeps every queue decision and deletion owner-only, then lets the owner act', async () => {
