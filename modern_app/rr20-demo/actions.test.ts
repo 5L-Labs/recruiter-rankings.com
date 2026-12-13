@@ -247,6 +247,13 @@ describe('permitted paths still work for their own roles', () => {
 });
 
 describe('RR-9 intake actions', () => {
+  const originalKeySecret = process.env.RR20_SENDER_KEY_SECRET;
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    if (originalKeySecret === undefined) delete process.env.RR20_SENDER_KEY_SECRET;
+    else process.env.RR20_SENDER_KEY_SECRET = originalKeySecret;
+    vi.restoreAllMocks();
+  });
   beforeEach(async () => {
     await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now())`);
@@ -331,6 +338,25 @@ describe('RR-9 intake actions', () => {
       expect(bucket).not.toMatch(/198\.51\.100\./);
     }
   }, 30000);
+
+  it('hides the production misconfiguration from the visitor, logging the cause server-side', async () => {
+    // Production without RR20_SENDER_KEY_SECRET refuses anonymous intake rather than
+    // silently weakening the limits (peer.ts). The refusal must not teach the visitor
+    // anything about the deployment: the banner stays as generic as any other failure,
+    // and the specific cause — which names the env var — goes only to the server log.
+    delete process.env.RR20_SENDER_KEY_SECRET;
+    vi.stubEnv('NODE_ENV', 'production');
+    const logged: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(...args.map(arg => String(arg))); });
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'no key configured', contact: '' }))))
+      .toBe(errorUrl('/feedback', 'Could not submit the request'));
+    expect(logged.join('\n')).toContain('RR20_SENDER_KEY_SECRET');
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_private_requests')).rows[0].count).toBe(0);
+    // With the stable secret configured, the same production submission is served.
+    process.env.RR20_SENDER_KEY_SECRET = 'stable-action-secret';
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'key configured', contact: '' }))))
+      .toBe('/feedback/thanks');
+  });
 
   it('keeps every queue decision and deletion owner-only, then lets the owner act', async () => {
     await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'note one', contact: '' })));

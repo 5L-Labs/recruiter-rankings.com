@@ -84,13 +84,22 @@ function normalizePeer(entry: string): string {
 // Production refuses to run without the configured secret: a per-process random key
 // would give every instance its own bucket space, multiplying every per-sender limit
 // by the instance count — a silent weakening the owner must not discover in an
-// incident. The refusal fires when an anonymous submission needs a bucket, surfaces
-// as that submission's error message, and never affects signed-in intake.
+// incident. The refusal fires when an anonymous submission needs a bucket (never for
+// signed-in intake); the action layer maps it to a generic public banner and logs the
+// specific cause server-side, so a visitor learns nothing about the configuration.
+// The error itself carries the operator-facing message, which names the env var.
+export class MissingSenderSecretError extends Error {
+  constructor() {
+    super('RR20_SENDER_KEY_SECRET must be set in production so anonymous rate buckets are stable across instances');
+    this.name = 'MissingSenderSecretError';
+  }
+}
+
 let cachedSecret: string | null = null;
 export function serverSenderSecret(): string {
   const configured = process.env.RR20_SENDER_KEY_SECRET;
   if (!configured && process.env.NODE_ENV === 'production') {
-    throw new Error('RR20_SENDER_KEY_SECRET must be set in production so anonymous rate buckets are stable across instances');
+    throw new MissingSenderSecretError();
   }
   cachedSecret ??= configured || randomBytes(32).toString('hex');
   return cachedSecret;

@@ -280,9 +280,9 @@ deployment on Render must set `RR20_PEER_TRUST=proxy` together with a stable
 `RR20_SENDER_KEY_SECRET`, which production now requires: without it the
 per-process HMAC key would differ per instance and silently multiply every
 per-sender limit by the instance count, so `serverSenderSecret()` refuses
-anonymous intake in production (the refusal surfaces as that submission's
-error message; signed-in intake is unaffected) instead of weakening the
-limit.
+anonymous intake in production instead of weakening the limit — the visitor
+sees only the same generic banner as any other failed submission, while
+the specific cause goes to the server log; signed-in intake is unaffected.
 
 **Production scheduling is deliberately not wired**: no cron, scheduler or
 Render job is configured anywhere in this repo — the demo policy numbers

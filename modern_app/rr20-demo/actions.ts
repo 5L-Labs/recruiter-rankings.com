@@ -10,7 +10,7 @@ import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/re
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
 import { submitIntake, decideIntake, purgeIntake } from './intake';
-import { peerFromHeaders } from './peer';
+import { peerFromHeaders, MissingSenderSecretError } from './peer';
 
 // Every action re-resolves the session — demo cookie or Clerk, whichever mode is active —
 // and lets the store enforce roles and invariants. Errors surface as short banners via
@@ -267,6 +267,14 @@ export async function submitIntakeAction(form: FormData) {
       contact: form.get('contact'),
     });
   } catch (error) {
+    // A misconfigured production deployment is for the operator, not the visitor: the
+    // banner stays generic and the specific cause (which names the missing env var)
+    // goes to the server log only. Like the rate-limit refusal, the visitor learns
+    // nothing about which check tripped or how the deployment is configured.
+    if (error instanceof MissingSenderSecretError) {
+      console.error(`anonymous intake refused: ${error.message}`);
+      back(path, 'Could not submit the request');
+    }
     back(path, error instanceof Error ? error.message : 'Could not submit the request');
   }
   redirect('/feedback/thanks');
