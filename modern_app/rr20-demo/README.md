@@ -196,9 +196,10 @@ identity), server-side size and shape validation that refuses rather than
 truncates, files in text fields refused outright, and stored content rendered
 inert. The 30-day retention cutoff (`RETENTION_DAYS` in `rr20-demo/intake.ts`)
 is a provisional synthetic-demo policy, not an approved production or legal
-policy; it runs whenever the owner opens the queue, deleting stale private
-text and recording the purge as a system action. No public page, API route,
-sitemap or aggregate reads the intake tables — `rr20-demo/intake.test.ts`
+policy; it runs on every submission and whenever the owner opens the queue,
+deleting stale private text and recording the purge as a system action. No
+public page, API route, sitemap or aggregate reads the intake tables —
+`rr20-demo/intake.test.ts`
 probes every public surface with unique sentinels and asserts their absence.
 
 ## Boundaries
