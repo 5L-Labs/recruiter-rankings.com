@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it } from 'vitest';
-import { PEER_TRUST_MODES, peerFromForwardedFor, peerFromHeaders, peerTrustMode, senderBucket } from './peer';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { PEER_TRUST_MODES, peerFromForwardedFor, peerFromHeaders, peerTrustMode, senderBucket, serverSenderSecret } from './peer';
 
 // RR-23 unit tests for the anonymous sender identity: how a peer address is chosen
 // from x-forwarded-for under each trust mode, and that the stored limiter bucket is a
@@ -84,7 +84,19 @@ describe('RR-23 header trust modes', () => {
   it('proxy mode falls back to the rightmost forwarded entry without an edge header', () => {
     process.env.RR20_PEER_TRUST = 'proxy';
     expect(peerFromHeaders(headersFrom({ 'x-forwarded-for': '203.0.113.99, 10.0.0.1' }))).toBe('10.0.0.1');
-    expect(peerFromHeaders(headersFrom({ 'true-client-ip': '198.51.100.8' }))).toBe('198.51.100.8');
+  });
+
+  it('proxy mode ignores true-client-ip: a client can control that value', () => {
+    // Cloudflare sets true-client-ip only on Enterprise plans and otherwise passes a
+    // client-supplied value through; the live demo-portal edge forwarded a forged one
+    // untouched. Trusting it would hand the client a per-sender bucket knob, so it is
+    // not a trusted source in any mode.
+    process.env.RR20_PEER_TRUST = 'proxy';
+    expect(peerFromHeaders(headersFrom({ 'true-client-ip': '198.51.100.8' }))).toBe('');
+    expect(peerFromHeaders(headersFrom({ 'true-client-ip': '198.51.100.8', 'x-forwarded-for': '203.0.113.99, 10.0.0.1' }))).toBe('10.0.0.1');
+    // Direct mode never reads it either.
+    process.env.RR20_PEER_TRUST = 'direct';
+    expect(peerFromHeaders(headersFrom({ 'true-client-ip': '198.51.100.8' }))).toBe('');
   });
 
   it('yields the empty peer when nothing usable arrives, and ignores unknown modes', () => {
@@ -94,5 +106,29 @@ describe('RR-23 header trust modes', () => {
     }
     process.env.RR20_PEER_TRUST = 'nonsense';
     expect(peerTrustMode()).toBe('direct');
+  });
+});
+
+describe('RR-23 server sender secret', () => {
+  const originalSecret = process.env.RR20_SENDER_KEY_SECRET;
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    if (originalSecret === undefined) delete process.env.RR20_SENDER_KEY_SECRET;
+    else process.env.RR20_SENDER_KEY_SECRET = originalSecret;
+  });
+
+  it('refuses anonymous limiter keys in production without a configured secret', () => {
+    // A random per-process key would give every production instance its own bucket
+    // space, multiplying each per-sender limit by the instance count. Production
+    // must refuse anonymous intake instead of silently weakening the limit.
+    delete process.env.RR20_SENDER_KEY_SECRET;
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(() => serverSenderSecret()).toThrow(/RR20_SENDER_KEY_SECRET must be set in production/);
+  });
+
+  it('serves the configured secret in production, whatever the memoized cache holds', () => {
+    process.env.RR20_SENDER_KEY_SECRET = 'stable-demo-secret';
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(serverSenderSecret()).toBe('stable-demo-secret');
   });
 });

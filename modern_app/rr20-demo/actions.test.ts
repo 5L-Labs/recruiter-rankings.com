@@ -10,7 +10,7 @@ import {
   liftQuarantineAction, importCsvAction, approveBatchAction, submitReviewAction, registerClerkUserAction,
   submitIntakeAction, decideIntakeAction, purgeIntakeAction,
 } from './actions';
-import { INTAKE_LIMIT, MESSAGE_MAX } from './intake';
+import { INTAKE_LIMIT, INTAKE_GLOBAL_LIMIT, MESSAGE_MAX } from './intake';
 
 // RR-22 regression suite for the server-action layer. The store already refuses wrong
 // roles; these tests prove the same at the cookie/action boundary — where a visitor can
@@ -296,6 +296,41 @@ describe('RR-9 intake actions', () => {
       expect(bucket).not.toContain('198.51.100.42');
     }
   });
+
+  it('pins the direct-mode limit: forged forwarded peers reach the global ceiling, then anonymous intake closes', async () => {
+    // The README states this plainly and the owner decision accepts it: in direct mode
+    // the peer comes from x-forwarded-for, and a client that supplies that header
+    // controls its own entry. A sender forging a fresh address per request therefore
+    // gets a fresh per-sender bucket every time, so nothing distinguishes the rotation
+    // from many honest senders until the service-wide anonymous ceiling is full — at
+    // which point every anonymous sender, honest included, is refused for the window.
+    // This test replays exactly that attack through the action layer. Production does
+    // not have this hole: it runs proxy mode behind Render's edge, which sets
+    // cf-connecting-ip beyond the client's control, and an edge that strips the
+    // header (like the demo portal) leaves no per-request knob at all.
+    const identities = Math.ceil(INTAKE_GLOBAL_LIMIT / INTAKE_LIMIT);
+    for (let identity = 0; identity < identities; identity += 1) {
+      headerBag['x-forwarded-for'] = `198.51.100.${100 + identity}`;
+      for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+        expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: `forged ${identity}-${i}`, contact: '' }))))
+          .toBe('/feedback/thanks');
+      }
+    }
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_private_requests')).rows[0].count).toBe(INTAKE_GLOBAL_LIMIT);
+    // The honest visitor with a clean header and an empty bucket is still refused:
+    // the ceiling is the shared resource the rotation burned.
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'honest visitor, closed window', contact: '' }))))
+      .toBe(errorUrl('/feedback', 'Too many requests right now; try again later'));
+    // The refusal stored nothing and consumed no slot.
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_private_requests')).rows[0].count).toBe(INTAKE_GLOBAL_LIMIT);
+    // Each forged identity got its own hashed bucket; none holds a raw address.
+    const buckets = (await pool.query('SELECT DISTINCT bucket FROM rr9_intake_events')).rows.map(row => String(row.bucket));
+    expect(buckets).toHaveLength(identities);
+    for (const bucket of buckets) {
+      expect(bucket).toMatch(/^anon:[0-9a-f]{32}$/);
+      expect(bucket).not.toMatch(/198\.51\.100\./);
+    }
+  }, 30000);
 
   it('keeps every queue decision and deletion owner-only, then lets the owner act', async () => {
     await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'note one', contact: '' })));

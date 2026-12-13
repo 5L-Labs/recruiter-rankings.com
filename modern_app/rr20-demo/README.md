@@ -219,7 +219,16 @@ Two RR-9 gaps this closes:
    logged or compared anywhere; the hash lives only in the limiter table and is
    deleted with its 24-hour window, and rotating the secret invalidates every
    stored hash. A global anonymous ceiling (200 per 24h, `INTAKE_GLOBAL_LIMIT`)
-   bounds what address rotation and distributed senders can do; signed-in
+   keeps total anonymous intake bounded — but stated plainly, the ceiling is
+   itself a shared resource: in direct mode the peer comes from
+   `x-forwarded-for`, a client that supplies that header controls its own
+   entry, so a sender forging a fresh address per request gets a fresh bucket
+   each time and can fill the ceiling (200 requests), after which **every
+   anonymous sender is refused for the window**. That direct-mode limit is
+   pinned by a test that replays the rotation through the action layer
+   (`actions.test.ts`), is accepted as demo-only by the owner decision in the
+   PR description, and does not exist in production, which runs proxy mode
+   behind Render's edge (`cf-connecting-ip`). Signed-in
    users keep their own personal buckets and are not counted against it.
    Anonymous submissions take the global limiter lock before their sender lock
    in one fixed order, so concurrency cannot deadlock or double-spend a cap.
@@ -243,23 +252,43 @@ Two RR-9 gaps this closes:
 **Peer trust modes** (`RR20_PEER_TRUST`, default `direct`): which forwarded
 header names a sender is a property of the runtime. In `direct` mode the app
 serves direct connections; Next.js fills `x-forwarded-for` from the socket
-address itself when the client sends none, and the first entry is used — a
-client that sends its own header controls its own bucket, and the global cap
-bounds anyone rotating fake addresses. In `proxy` mode the app sits behind an
-edge the client cannot bypass; on Render that edge is Cloudflare plus Render's
-load balancer, which APPENDS to client-supplied `x-forwarded-for` instead of
-replacing it — so the leftmost entry is client-controlled and even the
-rightmost is a proxy hop. The unforgeable value there is `cf-connecting-ip`,
-which Cloudflare sets on every origin request (Render forwards it), so
-`proxy` mode prefers it and falls back to the rightmost `x-forwarded-for`
-entry only for other single-trusted-proxy runtimes. Production deployment on
-Render must set `RR20_PEER_TRUST=proxy` together with a stable
-`RR20_SENDER_KEY_SECRET`.
+address itself when the client sends none, and the first entry is used. The
+limit is stated plainly: a client that sends its own header controls its own
+bucket, so one sender forging a fresh address per request can fill the global
+anonymous ceiling (200 per 24h) and thereby refuse **every** anonymous sender
+for the window — direct mode is for the disposable demo only, and
+`actions.test.ts` pins exactly that behavior. In `proxy` mode the app sits
+behind an edge the client cannot bypass; on Render that edge is Cloudflare
+plus Render's load balancer, which APPENDS to client-supplied
+`x-forwarded-for` instead of replacing it — so the leftmost entry is
+client-controlled and even the rightmost is a proxy hop. The unforgeable
+value there is `cf-connecting-ip`, which Cloudflare sets on every origin
+request (Render forwards it), so `proxy` mode prefers it and falls back to
+the rightmost `x-forwarded-for` entry only for other single-trusted-proxy
+runtimes — proxy mode is exactly as trustworthy as that edge, and must not
+be enabled on an edge that forwards client-supplied `cf-connecting-ip`
+(verified live: the demo portal's edge does exactly that). `true-client-ip`
+is never trusted: Cloudflare sets it only on Enterprise plans and otherwise
+passes a client-supplied value through to the origin, so reading it would
+hand the client a bucket knob. **The demo portal has no per-visitor peer at
+all**, verified live against its real edge: it strips client-supplied
+`x-forwarded-for` and sets no address header of its own, so every anonymous
+portal visitor resolves to the same socket hop and shares one bucket —
+rotation is impossible there, and anonymous portal visitors collectively get
+10 submissions per 24h, which matches what the demo needs. Production
+deployment on Render must set `RR20_PEER_TRUST=proxy` together with a stable
+`RR20_SENDER_KEY_SECRET`, which production now requires: without it the
+per-process HMAC key would differ per instance and silently multiply every
+per-sender limit by the instance count, so `serverSenderSecret()` refuses
+anonymous intake in production (the refusal surfaces as that submission's
+error message; signed-in intake is unaffected) instead of weakening the
+limit.
 
 **Production scheduling is deliberately not wired**: no cron, scheduler or
 Render job is configured anywhere in this repo — the demo policy numbers
 (per-sender 10 per 24h, global anonymous 200 per 24h, hash retention of one
-day, private-text retention of 30 days) and any shared-infrastructure
+day, private-text retention of 30 days), the direct-mode ceiling-exhaustion
+limit accepted as demo-only, and any shared-infrastructure
 scheduling are owner decisions. On Render the cleanup would run as a cron job
 service executing `npm run cleanup` with only `DATABASE_URL` (and the same
 disposable-DB discipline as everything else in this repo) — pending that

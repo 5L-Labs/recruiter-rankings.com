@@ -5,7 +5,10 @@ import { createHmac, randomBytes } from 'node:crypto';
 // is a keyed hash of the peer address, never the address itself: raw addresses are
 // never stored, logged or compared anywhere, and the hash lives only in the limiter
 // table where it is deleted with its 24-hour window. A separate global anonymous cap
-// keeps total intake bounded even against a sender who rotates addresses.
+// keeps total intake bounded even against a sender who rotates addresses. Both caps
+// are honest about what they cannot do: when the global ceiling is full, every
+// anonymous sender is refused for the window, and in direct mode the peer is derived
+// from a header the client can control (README, "Peer trust modes").
 
 export const PEER_TRUST_MODES = ['direct', 'proxy'] as const;
 export type PeerTrustMode = (typeof PEER_TRUST_MODES)[number];
@@ -21,9 +24,14 @@ const UNRESOLVED_PEER = '';
 // - 'direct' (default): the app listens for direct connections, as in the disposable
 //   demo. Next.js fills x-forwarded-for from the socket address itself when the client
 //   sends no such header (verified in next/dist/server/base-server.js), so a header is
-//   present either way and the leftmost entry is the only candidate. A client that
-//   sends its own header controls that entry; the global cap bounds anyone rotating
-//   fake addresses.
+//   present either way and the leftmost entry is the only candidate. Limitation, stated
+//   plainly: a client that sends its own header controls that entry, so a sender who
+//   forges a fresh address per request gets a fresh per-sender bucket each time and can
+//   fill the global anonymous ceiling (200 per 24h), after which every anonymous sender
+//   is refused for the window. Direct mode is for the disposable demo only; production
+//   must run behind a trusted edge in proxy mode. An edge that strips client headers,
+//   like the demo portal, removes the forgery knob but then shares one bucket across
+//   all visitors (no address survives to separate them).
 // - 'proxy': the app sits behind a trusted edge that the client cannot bypass. On
 //   Render (the production runtime), that edge is Cloudflare plus Render's load
 //   balancer, and the edge APPENDS to any client-supplied x-forwarded-for instead of
@@ -31,7 +39,11 @@ const UNRESOLVED_PEER = '';
 //   entry is a proxy hop, not the client. Cloudflare sets cf-connecting-ip to the true
 //   client address on every origin request and the client cannot make the origin see
 //   a chosen value there, so that header is preferred; the rightmost x-forwarded-for
-//   entry is only a fallback for other single-trusted-proxy runtimes.
+//   entry is only a fallback for other single-trusted-proxy runtimes and is exactly as
+//   trustworthy as the edge. true-client-ip is deliberately NOT trusted: Cloudflare
+//   sets it only on Enterprise plans and otherwise passes a client-supplied value
+//   through to the origin (verified live: the demo portal edge forwards a forged
+//   true-client-ip untouched), so trusting it would hand the client a bucket knob.
 export function peerTrustMode(): PeerTrustMode {
   const mode = process.env.RR20_PEER_TRUST ?? 'direct';
   return (PEER_TRUST_MODES as readonly string[]).includes(mode) ? (mode as PeerTrustMode) : 'direct';
@@ -49,7 +61,7 @@ export function peerFromForwardedFor(value: string | null | undefined, mode: Pee
 
 export function peerFromHeaders(requestHeaders: { get(name: string): string | null }): string {
   if (peerTrustMode() === 'proxy') {
-    const edgeClient = requestHeaders.get('cf-connecting-ip') ?? requestHeaders.get('true-client-ip');
+    const edgeClient = requestHeaders.get('cf-connecting-ip');
     if (edgeClient && edgeClient.trim()) return normalizePeer(edgeClient);
   }
   return peerFromForwardedFor(requestHeaders.get('x-forwarded-for'), peerTrustMode());
@@ -69,9 +81,18 @@ function normalizePeer(entry: string): string {
 // The HMAC key. From RR20_SENDER_KEY_SECRET when set, so a stable secret (and rotating
 // it) works across restarts and deployments; otherwise a random per-process value, so
 // hashes from different processes cannot be linked. Never logged or exposed.
+// Production refuses to run without the configured secret: a per-process random key
+// would give every instance its own bucket space, multiplying every per-sender limit
+// by the instance count — a silent weakening the owner must not discover in an
+// incident. The refusal fires when an anonymous submission needs a bucket, surfaces
+// as that submission's error message, and never affects signed-in intake.
 let cachedSecret: string | null = null;
 export function serverSenderSecret(): string {
-  cachedSecret ??= process.env.RR20_SENDER_KEY_SECRET || randomBytes(32).toString('hex');
+  const configured = process.env.RR20_SENDER_KEY_SECRET;
+  if (!configured && process.env.NODE_ENV === 'production') {
+    throw new Error('RR20_SENDER_KEY_SECRET must be set in production so anonymous rate buckets are stable across instances');
+  }
+  cachedSecret ??= configured || randomBytes(32).toString('hex');
   return cachedSecret;
 }
 
