@@ -170,6 +170,37 @@ browsers), but the secret key and owner id never appear in logs or output.
    reviews from public aggregates), and lift the quarantine to restore them.
    Every action lands in the audit feed.
 
+## RR-9 private intake and owner queue
+
+`/feedback` accepts private site feedback, listing corrections and takedown
+requests from anyone — no account needed, anonymous by default, signed-in
+attribution when a session exists. The form collects only the kind, an
+optional listing reference, a message (2000 characters at most) and an
+optional contact (254 characters at most); nothing else is collected, and
+`/feedback/thanks` shows the same generic acknowledgement to everyone — no
+receipt number, no reference, no echo.
+
+The exact private text is readable only by the owner at
+`/moderate/feedback`, gated exactly like every other moderation surface.
+Resolve and Reject record the decision; Delete removes the private text for
+good while keeping the non-content facts (kind, target, who submitted, when)
+as a tombstone — the database CHECK refuses a purge that would leave text
+behind. Deciding on a takedown does not by itself remove a listing; the owner
+still uses the review moderation tools for that. Every request and decision
+lands in an event trail of actions and actors only; no table or log line in
+this flow ever holds private text except the request row itself.
+
+Abuse controls: a rolling 10-per-24h limit per signed-in user and one shared
+anonymous bucket (submitted values and spoofable proxy headers are never
+identity), server-side size and shape validation that refuses rather than
+truncates, files in text fields refused outright, and stored content rendered
+inert. The 30-day retention cutoff (`RETENTION_DAYS` in `rr20-demo/intake.ts`)
+is a provisional synthetic-demo policy, not an approved production or legal
+policy; it runs whenever the owner opens the queue, deleting stale private
+text and recording the purge as a system action. No public page, API route,
+sitemap or aggregate reads the intake tables — `rr20-demo/intake.test.ts`
+probes every public surface with unique sentinels and asserts their absence.
+
 ## Boundaries
 
 The demo walkthrough above runs in demo mode; under real sign-in the same

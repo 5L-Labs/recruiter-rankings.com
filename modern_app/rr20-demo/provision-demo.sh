@@ -41,6 +41,8 @@ pg_restore --no-owner --no-privileges -d "$target" "$dump"
 echo "== applying RR-8 store schema and demo tables =="
 psql "$target" -X -v ON_ERROR_STOP=1 -q -f rr8/schema.sql
 psql "$target" -X -v ON_ERROR_STOP=1 -q -f rr20-demo/demo-schema.sql
+# RR-9: private feedback, correction and takedown intake tables (demo-only, never public).
+psql "$target" -X -v ON_ERROR_STOP=1 -q -f rr20-demo/rr9-schema.sql
 
 echo "== converting legacy rows into RR-8 storage (source $actual_sha) =="
 sed "s/__SOURCE_SHA256__/$actual_sha/" rr8/convert.sql | \

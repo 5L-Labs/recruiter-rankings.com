@@ -37,7 +37,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
       <div>
         <div className="eyebrow muted">MODERATION DASHBOARD · SYNTHETIC</div>
         <h2>Moderation</h2>
-        <p className="hint" style={{ margin: 0 }}>Approve or remove pending reviews, verify ownership claims, quarantine contributors, and <Link href="/moderate/bulk">bulk-import synthetic reviews</Link>.</p>
+        <p className="hint" style={{ margin: 0 }}>Approve or remove pending reviews, verify ownership claims, quarantine contributors, <Link href="/moderate/bulk">bulk-import synthetic reviews</Link>, and <Link href="/moderate/feedback">triage private feedback, corrections and takedowns</Link>.</p>
       </div>
     </div>
     <div className="counts">

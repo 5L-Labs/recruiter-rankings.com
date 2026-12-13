@@ -8,7 +8,9 @@ import { SESSION_COOKIE, sessionValue, registerDemoUser } from './session';
 import {
   signInAction, signOutAction, moderateReviewAction, decideClaimAction, quarantineAction,
   liftQuarantineAction, importCsvAction, approveBatchAction, submitReviewAction, registerClerkUserAction,
+  submitIntakeAction, decideIntakeAction, purgeIntakeAction,
 } from './actions';
+import { MESSAGE_MAX } from './intake';
 
 // RR-22 regression suite for the server-action layer. The store already refuses wrong
 // roles; these tests prove the same at the cookie/action boundary — where a visitor can
@@ -60,9 +62,11 @@ vi.mock('next/headers', () => ({
 }));
 
 beforeAll(async () => {
+  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests CASCADE');
   await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./rr9-schema.sql', import.meta.url), 'utf8'));
 });
 beforeEach(async () => {
   jar.clear();
@@ -70,6 +74,8 @@ beforeEach(async () => {
   process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
   process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
   await resetDb();
+  // The intake limiter holds no foreign keys, so resetDb's CASCADE cannot reach it.
+  await pool.query('DELETE FROM rr9_intake_events');
 });
 afterAll(async () => { await pool.end(); });
 
@@ -235,6 +241,78 @@ describe('permitted paths still work for their own roles', () => {
   });
 });
 
+describe('RR-9 intake actions', () => {
+  beforeEach(async () => {
+    await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now())`);
+  });
+
+  it('acknowledges an anonymous intake generically, storing the private text exactly', async () => {
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'The dark-mode toggle is hard to find', contact: '' }))))
+      .toBe('/feedback/thanks');
+    const row = (await pool.query('SELECT kind, status, message, contact, submitted_by::int AS submitted_by FROM rr9_private_requests')).rows[0];
+    expect(row).toEqual({ kind: 'feedback', status: 'pending', message: 'The dark-mode toggle is hard to find', contact: null, submitted_by: null });
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_request_events')).rows[0].count).toBe(1);
+  });
+
+  it('attributes a signed-in intake, and refuses oversized text and file payloads', async () => {
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    cookie(reviewer);
+    expect(await redirected(submitIntakeAction(form({ kind: 'correction', reference: 'recruiter:aa11bb22', message: 'Region should be US', contact: 'jordan@example.net' }))))
+      .toBe('/feedback/thanks');
+    expect((await pool.query('SELECT submitted_by::int AS submitted_by, contact FROM rr9_private_requests')).rows[0])
+      .toEqual({ submitted_by: reviewer, contact: 'jordan@example.net' });
+
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'x'.repeat(MESSAGE_MAX + 1), contact: '' }))))
+      .toBe(errorUrl('/feedback', 'The message is too long (2000 characters at most)'));
+
+    const filePayload = new FormData();
+    filePayload.append('kind', 'feedback');
+    filePayload.append('message', new File(['nope'], 'payload.bin'));
+    expect(await redirected(submitIntakeAction(filePayload))).toBe(errorUrl('/feedback', 'Invalid submission'));
+
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_private_requests')).rows[0].count).toBe(1);
+  });
+
+  it('keeps every queue decision and deletion owner-only, then lets the owner act', async () => {
+    await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'note one', contact: '' })));
+    await redirected(submitIntakeAction(form({ kind: 'takedown', reference: 'recruiter:aa11bb22', message: 'note two', contact: '' })));
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter');
+    const impostor = await seedModerator('Impostor Moderator', false);
+    const queueActions = {
+      'resolve a request': (id: string) => decideIntakeAction(form({ requestId: id, decision: 'resolve' })),
+      'reject a request': (id: string) => decideIntakeAction(form({ requestId: id, decision: 'reject' })),
+      'delete private content': (id: string) => purgeIntakeAction(form({ requestId: id })),
+    };
+    for (const [name, action] of Object.entries(queueActions)) {
+      jar.clear();
+      expect(await redirected(action('1')), `${name}: no session`).toBe(errorUrl('/moderate/feedback', 'Sign in first'));
+      cookie(reviewer);
+      expect(await redirected(action('1')), `${name}: reviewer`).toBe(errorUrl('/moderate/feedback', 'Only the demo owner can moderate'));
+      jar.clear();
+      cookie(recruiter);
+      expect(await redirected(action('1')), `${name}: recruiter`).toBe(errorUrl('/moderate/feedback', 'Only the demo owner can moderate'));
+      jar.clear();
+      cookie(impostor);
+      expect(await redirected(action('1')), `${name}: role without marker`).toBe(errorUrl('/moderate/feedback', 'Only the demo owner can moderate'));
+    }
+
+    const owner = await seedModerator('Sam Moderator', true);
+    cookie(owner);
+    expect(await redirected(decideIntakeAction(form({ requestId: '1', decision: 'resolve' })))).toBe('/moderate/feedback');
+    expect(await redirected(purgeIntakeAction(form({ requestId: '2' })))).toBe('/moderate/feedback');
+    const stored = (await pool.query('SELECT status, message, contact, purge_reason FROM rr9_private_requests ORDER BY id')).rows;
+    expect(stored[0]).toEqual({ status: 'resolved', message: 'note one', contact: null, purge_reason: null });
+    expect(stored[1]).toEqual({ status: 'pending', message: null, contact: null, purge_reason: 'owner_delete' });
+
+    expect(await redirected(decideIntakeAction(form({ requestId: '1', decision: 'maybe' }))))
+      .toBe(errorUrl('/moderate/feedback', 'Invalid decision'));
+    expect(await redirected(purgeIntakeAction(form({ requestId: '999' }))))
+      .toBe(errorUrl('/moderate/feedback', 'Not found or already purged'));
+  });
+});
+
 describe('clerk mode at the action boundary', () => {
   // RR-7: under real sign-in the Clerk session is the identity. The fake sign-in form is
   // inert, registration needs a server-verified LinkedIn connection, and only the one
@@ -373,6 +451,34 @@ describe('clerk mode at the action boundary', () => {
     clerk.sessionUserId = 'user_stranger'; // unregistered clerk session: signed out, cookie or not
     expect(await redirected(moderateReviewAction(form({ reviewId: '1', decision: 'approve' }))))
       .toBe(errorUrl('/moderate', 'Sign in first'));
+  });
+
+  it('lets only the configured clerk owner resolve and delete an anonymous intake', async () => {
+    enableClerk('user_owner');
+    await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now())`);
+    // Anonymous intake works the same under real sign-in: no Clerk session needed.
+    clerk.sessionUserId = null;
+    expect(await redirected(submitIntakeAction(form({ kind: 'takedown', reference: 'recruiter:aa11bb22', message: 'clerk-mode note', contact: '' }))))
+      .toBe('/feedback/thanks');
+    const requestId = (await pool.query('SELECT id::int AS id FROM rr9_private_requests')).rows[0].id;
+
+    // A registered clerk reviewer is a real non-owner identity, not just a signed-out one.
+    await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+      VALUES ('user_reviewer', 'hmac-reviewer', 'candidate', now(), now())`);
+    clerk.sessionUserId = 'user_reviewer';
+    expect(await redirected(decideIntakeAction(form({ requestId: String(requestId), decision: 'resolve' }))))
+      .toBe(errorUrl('/moderate/feedback', 'Only the configured owner can moderate'));
+    expect(await redirected(purgeIntakeAction(form({ requestId: String(requestId) }))))
+      .toBe(errorUrl('/moderate/feedback', 'Only the configured owner can moderate'));
+
+    clerk.sessionUserId = 'user_owner';
+    expect(await redirected(decideIntakeAction(form({ requestId: String(requestId), decision: 'resolve' }))))
+      .toBe('/moderate/feedback');
+    expect(await redirected(purgeIntakeAction(form({ requestId: String(requestId) }))))
+      .toBe('/moderate/feedback');
+    const row = (await pool.query('SELECT status, message, purge_reason FROM rr9_private_requests')).rows[0];
+    expect(row).toEqual({ status: 'resolved', message: null, purge_reason: 'owner_delete' });
   });
 });
 

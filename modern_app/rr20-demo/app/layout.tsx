@@ -33,7 +33,7 @@ export default async function Layout({ children }: Readonly<{ children: React.Re
       </div>
     </header>
     {children}
-    <footer><span>Recruiter Rankings <b>·</b> 5L Labs LLC</span><Link href="/methodology">Methodology</Link><span>Fictional demo · {clerk ? 'Real Clerk sign-in' : 'Fake sign-in'}</span></footer>
+    <footer><span>Recruiter Rankings <b>·</b> 5L Labs LLC</span><Link href="/methodology">Methodology</Link><Link href="/feedback">Feedback</Link><span>Fictional demo · {clerk ? 'Real Clerk sign-in' : 'Fake sign-in'}</span></footer>
   </>;
   // ClerkProvider mounts only when real sign-in is configured; the demo mode and the
   // unconfigured state render exactly as before.

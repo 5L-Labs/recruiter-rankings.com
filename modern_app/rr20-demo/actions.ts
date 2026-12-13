@@ -9,6 +9,7 @@ import { registerRecruiterListing, decideClaim, REGIONS } from './claims';
 import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/reviews';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
+import { submitIntake, decideIntake, purgeIntake } from './intake';
 
 // Every action re-resolves the session — demo cookie or Clerk, whichever mode is active —
 // and lets the store enforce roles and invariants. Errors surface as short banners via
@@ -247,4 +248,50 @@ export async function approveBatchAction(form: FormData) {
     back(path, error instanceof Error ? error.message : 'Could not approve the batch');
   }
   redirect(`${path}?batch=${batchId}`);
+}
+
+// RR-9: private feedback, correction and takedown intake. Public and anonymous: the
+// form collects only the kind, an optional listing reference, a message and an optional
+// contact, and the acknowledgement is generic for everyone — no receipt, no echo.
+export async function submitIntakeAction(form: FormData) {
+  const path = '/feedback';
+  const user = await currentUser();
+  try {
+    await submitIntake({
+      user,
+      kind: form.get('kind'),
+      reference: form.get('reference'),
+      message: form.get('message'),
+      contact: form.get('contact'),
+    });
+  } catch (error) {
+    back(path, error instanceof Error ? error.message : 'Could not submit the request');
+  }
+  redirect('/feedback/thanks');
+}
+
+// RR-9 queue management, owner-only like every moderation action.
+export async function decideIntakeAction(form: FormData) {
+  const path = '/moderate/feedback';
+  const user = await requireOwnerModerator(path);
+  const decision = String(form.get('decision') ?? '');
+  if (decision !== 'resolve' && decision !== 'reject') back(path, 'Invalid decision');
+  try {
+    await decideIntake(user, numberField(form, 'requestId'), decision);
+  } catch (error) {
+    back(path, error instanceof Error ? error.message : 'Could not decide the request');
+  }
+  back(path);
+}
+
+// RR-9 content deletion: private text goes away, the tombstone facts stay.
+export async function purgeIntakeAction(form: FormData) {
+  const path = '/moderate/feedback';
+  const user = await requireOwnerModerator(path);
+  try {
+    await purgeIntake(user, numberField(form, 'requestId'));
+  } catch (error) {
+    back(path, error instanceof Error ? error.message : 'Could not delete the private content');
+  }
+  back(path);
 }

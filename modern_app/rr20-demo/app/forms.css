@@ -14,8 +14,9 @@
 .panel p.hint{color:#5c6a60;font-size:13px;margin:0 0 18px}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px;max-width:420px}
 .field label{font-size:10px;font-weight:800;letter-spacing:.14em;color:#477856}
-.field input,.field select{font:inherit;font-size:14px;padding:10px 12px;border:1px solid #cfd9cf;border-radius:5px;background:#fff;color:#17251f}
-.field input:focus,.field select:focus{outline:2px solid #8bc367;outline-offset:1px}
+.field input,.field select,.field textarea{font:inherit;font-size:14px;padding:10px 12px;border:1px solid #cfd9cf;border-radius:5px;background:#fff;color:#17251f}
+.field textarea{resize:vertical;line-height:1.5}
+.field input:focus,.field select:focus,.field textarea:focus{outline:2px solid #8bc367;outline-offset:1px}
 .field-row{display:flex;gap:14px;flex-wrap:wrap}
 .field-row .field{flex:1 1 180px}
 .choices{display:flex;flex-direction:column;gap:8px}
@@ -23,7 +24,7 @@
 .choices input{width:auto}
 table.queue{width:100%;border-collapse:collapse;font-size:13px}
 table.queue th{text-align:left;font-size:10px;letter-spacing:.12em;color:#78867c;padding:8px 10px;border-bottom:2px solid #e2e8e0}
-table.queue td{padding:10px;border-bottom:1px solid #edf0eb;vertical-align:top}
+table.queue td{padding:10px;border-bottom:1px solid #edf0eb;vertical-align:top;overflow-wrap:break-word}
 table.queue td.num{font-variant-numeric:tabular-nums}
 .badge{display:inline-block;border-radius:20px;padding:3px 9px;font-size:10px;font-weight:800;letter-spacing:.08em;background:#e7eee3;color:#466e52}
 .badge.verified{background:#dff0dd;color:#285b42}
