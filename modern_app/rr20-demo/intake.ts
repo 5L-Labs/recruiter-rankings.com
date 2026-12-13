@@ -14,7 +14,8 @@ export type IntakeKind = (typeof INTAKE_KINDS)[number];
 export const MESSAGE_MAX = 2000;
 export const CONTACT_MAX = 254;
 // Provisional synthetic-demo policy, not an approved production or legal policy. The
-// owner queue applies it on every read, and the demo records the choice here.
+// store applies it on every submission and every queue read; the demo records the
+// choice here.
 export const RETENTION_DAYS = 30;
 export const INTAKE_LIMIT = 10;
 export const INTAKE_WINDOW_HOURS = 24;
@@ -57,11 +58,23 @@ export async function submitIntake({ user, kind, reference, message, contact }: 
   if (rawReference) {
     const [packedKind, ...rest] = rawReference.split(':');
     targetKey = rest.join(':');
-    if ((packedKind === 'recruiter' || packedKind === 'firm') && targetKey) targetKind = packedKind;
-    else throw new Error('Invalid listing reference');
+    if ((packedKind === 'recruiter' || packedKind === 'firm') && targetKey) {
+      // Firm ids are numeric and in range; refuse anything else here so a malformed
+      // reference can never surface a raw Postgres error, the same way rr8/bulk.ts
+      // validates its rows.
+      if (packedKind === 'firm' &&
+        (!/^\d+$/.test(targetKey) || !Number.isSafeInteger(Number(targetKey)) || Number(targetKey) <= 0)) {
+        throw new Error('Invalid listing reference');
+      }
+      targetKind = packedKind;
+    } else throw new Error('Invalid listing reference');
   } else if (normalizedKind !== 'feedback') {
     throw new Error(`A ${normalizedKind} needs a recruiter or firm to point at`);
   }
+
+  // The public form promises deletion after the retention window, so honor the cutoff on
+  // every submission too; stale text must not survive just because no owner read the queue.
+  await applyRetentionCutoff();
 
   // Nothing in-band is trustworthy identity: a signed-in user gets a personal bucket,
   // everyone else shares one anonymous bucket. Per-IP bucketing would only trust a
@@ -69,6 +82,9 @@ export async function submitIntake({ user, kind, reference, message, contact }: 
   const bucket = user ? `user:${user.userId}` : 'anonymous';
 
   await transaction(async client => {
+    // Serialize the count-then-insert per bucket. Under READ COMMITTED, concurrent
+    // submissions would each read the same sub-limit count and blow past the cap.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [bucket]);
     let recruiterId: number | null = null;
     let companyId: number | null = null;
     if (targetKind === 'recruiter') {
@@ -133,7 +149,8 @@ const REQUEST_SELECT = `
   LEFT JOIN rr20_demo_profiles p ON p.user_id = r.submitted_by`;
 
 // The queue read applies the provisional retention cutoff first, so stale private text
-// is deleted by the mere act of an owner opening the queue.
+// is deleted by the mere act of an owner opening the queue. Callers that also read
+// counts or events must await this before those reads.
 export async function ownerIntakeQueue(): Promise<IntakeRequestRow[]> {
   await applyRetentionCutoff();
   const result = await pool.query(`${REQUEST_SELECT} ORDER BY r.submitted_at DESC, r.id DESC LIMIT 200`);

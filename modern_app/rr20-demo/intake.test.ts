@@ -156,6 +156,44 @@ describe('RR-9 private intake store', () => {
     expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events WHERE bucket = $1', ['anonymous']))[0].count).toBe(INTAKE_LIMIT);
   });
 
+  it('holds the limit under concurrent submissions on the same bucket', async () => {
+    const attempts = 30;
+    const results = await Promise.allSettled(
+      Array.from({ length: attempts }, (_, i) => submitIntake(base({ message: `concurrent note ${i}` })))
+    );
+    const accepted = results.filter(result => result.status === 'fulfilled');
+    const refused = results.filter(result => result.status === 'rejected');
+    expect(accepted).toHaveLength(INTAKE_LIMIT);
+    expect(refused).toHaveLength(attempts - INTAKE_LIMIT);
+    for (const result of refused) {
+      expect(String((result as PromiseRejectedResult).reason)).toContain('Too many requests right now');
+    }
+    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT);
+    expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events WHERE bucket = $1', ['anonymous']))[0].count).toBe(INTAKE_LIMIT);
+  });
+
+  it('purges stale private text on submission, without any owner queue read', async () => {
+    await submitIntake(base({ message: 'stale without an owner read', contact: 'gone@example.net' }));
+    await pool.query(`UPDATE rr9_private_requests SET submitted_at = clock_timestamp() - make_interval(days => $1)`, [RETENTION_DAYS + 15]);
+    // No ownerIntakeQueue call here: the public form promises deletion after the window,
+    // so a fresh submission must apply the cutoff on its own.
+    await submitIntake(base({ message: 'fresh trigger' }));
+    const stored = await intakeRows();
+    expect(stored[0]).toMatchObject({ message: null, contact: null, purge_reason: 'retention_cutoff', purged_by: null });
+    expect(stored[1]).toMatchObject({ message: 'fresh trigger', purged_at: null });
+    const events = await intakeEvents();
+    expect(events.some(event => event.action === 'purged' && event.actorName === 'System')).toBe(true);
+  });
+
+  it('refuses a malformed firm reference without storing anything or surfacing a database error', async () => {
+    for (const reference of ['firm:abc', 'firm:1.5', 'firm:0', 'firm:999999999999999999999999']) {
+      await expect(submitIntake(base({ kind: 'takedown', reference, message: 'bad firm id' })))
+        .rejects.toThrow('Invalid listing reference');
+    }
+    expect(await intakeRows()).toHaveLength(0);
+    expect(await rows('SELECT count(*)::int AS count FROM rr9_intake_events')).toEqual([{ count: 0 }]);
+  });
+
   it('lets only the owner role decide and purge, with audit events and tombstones', async () => {
     const ownerId = await insertUser('moderator');
     const reviewerId = await insertUser('candidate');

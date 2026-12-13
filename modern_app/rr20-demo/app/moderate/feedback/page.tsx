@@ -28,7 +28,10 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
         : <><Link href="/signin">Owner sign-in</Link> is required to read private requests.</>}</p></section>
   </main>;
 
-  const [requests, counts, events] = await Promise.all([ownerIntakeQueue(), intakeCounts(), intakeEvents()]);
+  // The queue read applies the retention cutoff inside ownerIntakeQueue, so await it
+  // first; counts and events must not be read before the cutoff has purged stale text.
+  const requests = await ownerIntakeQueue();
+  const [counts, events] = await Promise.all([intakeCounts(), intakeEvents()]);
   const pending = requests.filter(request => request.status === 'pending' && request.purgedAt === null);
   const decided = requests.filter(request => !(request.status === 'pending' && request.purgedAt === null));
 
