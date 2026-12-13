@@ -1,0 +1,6 @@
+# Historical SHA-256 digest constants in .github/scripts/trufflehog_exceptions.py
+# (commit 020559f, branch rr6/ciphertext-exceptions-20261126). Owner decision 1A,
+# 2026-12-13: digest constants, not secrets. Fingerprint-scoped so any later
+# revision of the file or any other secret remains detectable.
+020559f31172b6bb358bf09ad272566a6fc0faec:.github/scripts/trufflehog_exceptions.py:generic-api-key:14
+020559f31172b6bb358bf09ad272566a6fc0faec:.github/scripts/trufflehog_exceptions.py:generic-api-key:15
