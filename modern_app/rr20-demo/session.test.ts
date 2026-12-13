@@ -1,0 +1,162 @@
+import { readFile } from 'node:fs/promises';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pool, resetDb } from '../src/test/db';
+import { authStatus, parseSessionValue, sessionValue, resolveSession, registerDemoUser, demoAccounts, ownerSignIn, isOwnerModerator, ownerModeratorId, SESSION_COOKIE } from './session';
+
+beforeAll(async () => {
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
+  await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
+  process.env.RR20_DEMO_AUTH = 'enabled';
+  process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+});
+beforeEach(async () => { delete process.env.RR20_DEMO_AUTH; delete process.env.RR20_DEMO_AUTH_SECRET; delete process.env.RR20_DEMO_MODERATOR_TOKEN; await resetDb(); });
+afterAll(async () => { process.env.RR20_DEMO_AUTH = 'enabled'; process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret'; delete process.env.RR20_DEMO_MODERATOR_TOKEN; await pool.end(); });
+
+describe('demo sign-in guard', () => {
+  it('is off without the explicit setting, and refuses without its secret', () => {
+    expect(authStatus()).toEqual({ configured: false, production: false, enabled: false });
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    expect(authStatus().enabled).toBe(false); // setting present, secret missing
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    expect(authStatus().enabled).toBe(true);
+    delete process.env.RR20_DEMO_AUTH_SECRET;
+    vi.stubEnv('NODE_ENV', 'production');
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    expect(authStatus().enabled).toBe(false); // never in production
+    vi.stubEnv('NODE_ENV', 'test');
+  });
+
+  it('registers accounts only while enabled, mapping reviewer to the candidate role', async () => {
+    await expect(registerDemoUser('Jordan Reviewer', 'reviewer')).rejects.toThrow('Sign-in is disabled');
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    // Enabled without its secret still counts as disabled for registration.
+    await expect(registerDemoUser('Jordan Reviewer', 'reviewer')).rejects.toThrow('Sign-in is disabled');
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const recruiterId = await registerDemoUser('Alex Rivera', 'recruiter');
+    await expect(registerDemoUser('   ', 'reviewer')).rejects.toThrow('display name');
+    const roles = (await pool.query('SELECT id, role FROM users WHERE id = ANY($1::bigint[]) ORDER BY id', [[reviewerId, recruiterId]])).rows;
+    expect(roles.map(row => row.role)).toEqual(['candidate', 'recruiter']);
+    const profiles = (await pool.query('SELECT display_name FROM rr20_demo_profiles WHERE user_id = ANY($1::bigint[]) ORDER BY user_id', [[reviewerId, recruiterId]])).rows;
+    expect(profiles.map(row => row.display_name)).toEqual(['Jordan Reviewer', 'Alex Rivera']);
+  });
+
+  it('never registers a moderator, and the account picker never lists moderators', async () => {
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    // A forged client value claims the moderator role; the runtime guard refuses it.
+    await expect(registerDemoUser('Sam Moderator', 'moderator' as unknown as 'reviewer')).rejects.toThrow('reviewer or recruiter only');
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    // A moderator identity can only exist seeded through SQL, never through this surface.
+    await seedModerator('Sam Moderator');
+    const accounts = await demoAccounts();
+    expect(accounts.map(account => account.userId)).toEqual([reviewerId]);
+    expect(accounts.map(account => account.displayName)).toEqual(['Jordan Reviewer']);
+  });
+});
+
+describe('owner moderation (RR-22)', () => {
+  beforeEach(() => { process.env.RR20_DEMO_AUTH = 'enabled'; process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret'; process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1'; });
+
+  it('rejects a wrong, empty, or unset owner token, and a missing marker', async () => {
+    await seedModerator('Sam Moderator');
+    await expect(ownerSignIn('owner-token-1!')).rejects.toThrow('not the owner token');
+    await expect(ownerSignIn('')).rejects.toThrow('not the owner token');
+    delete process.env.RR20_DEMO_MODERATOR_TOKEN;
+    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('not the owner token');
+    process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
+    await pool.query('DELETE FROM rr20_demo_owner_moderator');
+    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('No owner moderator is configured');
+  });
+
+  it('signs the owner in server-side from the token, never from a client-supplied identity', async () => {
+    const moderatorId = await seedModerator('Sam Moderator');
+    expect(await ownerModeratorId()).toBe(moderatorId);
+    const signedIn = await ownerSignIn('owner-token-1');
+    expect(signedIn).toBe(moderatorId);
+  });
+
+  it('authorizes only the marker row: a moderator role alone is not enough', async () => {
+    const moderatorId = await seedModerator('Sam Moderator');
+    const session = await resolveSession(sessionValue(moderatorId));
+    expect(session?.role).toBe('moderator');
+    expect(await isOwnerModerator(session!)).toBe(true);
+    // Strip the marker: the same database role must lose moderation.
+    await pool.query('DELETE FROM rr20_demo_owner_moderator');
+    expect(await isOwnerModerator(session!)).toBe(false);
+    // A plain reviewer with a forged moderator cookie is not the owner either:
+    // the session resolves the role from the database, and there is no marker.
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewer = await resolveSession(sessionValue(reviewerId));
+    expect(await ownerModeratorId()).toBeNull();
+    expect(await isOwnerModerator(reviewer!)).toBe(false);
+  });
+
+  it('refuses the owner path in production or without the demo setting', async () => {
+    await seedModerator('Sam Moderator');
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    delete process.env.RR20_DEMO_AUTH;
+    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('Sign-in is disabled');
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    vi.stubEnv('NODE_ENV', 'production');
+    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('Sign-in is disabled');
+    vi.stubEnv('NODE_ENV', 'test');
+  });
+
+  it('structurally allows at most one owner marker, so the owner can never be ambiguous', async () => {
+    const moderatorId = await seedModerator('Sam Moderator');
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    expect(await ownerModeratorId()).toBe(moderatorId);
+    // A second marker for a different owner is refused by the database itself
+    // (the singleton boolean primary key), not by provisioner convention.
+    await expect(pool.query('INSERT INTO rr20_demo_owner_moderator (user_id) VALUES ($1)', [reviewerId]))
+      .rejects.toMatchObject({ code: '23505' });
+    expect(await ownerModeratorId()).toBe(moderatorId);
+  });
+});
+
+// A moderator identity exists only seeded (the provisioner does this from the approved
+// dump); tests reach for SQL because the public surface can never create one.
+async function seedModerator(displayName: string): Promise<number> {
+  const user = await pool.query(
+    `INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+     VALUES ($1, $2, 'moderator', now(), now()) RETURNING id::int`,
+    [`test-moderator-${displayName}`, `mod-hmac-${displayName}`]);
+  const id = user.rows[0].id;
+  await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name) VALUES ($1, $2)', [id, displayName]);
+  await pool.query('INSERT INTO rr20_demo_owner_moderator (user_id) VALUES ($1)', [id]);
+  return id;
+}
+
+describe('demo session cookie', () => {
+  beforeEach(() => { process.env.RR20_DEMO_AUTH = 'enabled'; process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret'; });
+
+  it('signs and verifies, and rejects tampering, garbage, and missing secrets', async () => {
+    const userId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    expect(parseSessionValue('nonsense')).toBeNull();
+    expect(parseSessionValue('123')).toBeNull();
+    expect(parseSessionValue('.deadbeef')).toBeNull();
+    const value = sessionValue(userId);
+    expect(parseSessionValue(value)).toBe(userId);
+    expect(parseSessionValue(tampered(value))).toBeNull();
+    delete process.env.RR20_DEMO_AUTH_SECRET;
+    expect(parseSessionValue(value)).toBeNull();
+  });
+
+  function tampered(value: string) { return `${value.slice(0, value.indexOf('.'))}.${'f'.repeat(64)}`; }
+
+  it('resolves sessions from the database, re-reading the role, and ignores unknown users', async () => {
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    expect(await resolveSession(undefined)).toBeNull();
+    expect(await resolveSession('999.abc')).toBeNull();
+    const user = await resolveSession(sessionValue(reviewerId));
+    expect(user).toEqual({ userId: reviewerId, role: 'candidate', displayName: 'Jordan Reviewer' });
+    // A role change in the database is what the session reflects, not the cookie.
+    await pool.query("UPDATE users SET role = 'moderator' WHERE id = $1", [reviewerId]);
+    expect((await resolveSession(sessionValue(reviewerId)))?.role).toBe('moderator');
+    expect(await resolveSession(sessionValue(999999))).toBeNull();
+    expect(SESSION_COOKIE).toBe('rr20_demo_session');
+  });
+});
