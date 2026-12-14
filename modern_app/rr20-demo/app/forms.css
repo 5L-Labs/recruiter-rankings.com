@@ -28,9 +28,18 @@
 .choices{display:flex;flex-direction:column;gap:8px}
 .choices label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400}
 .choices input{width:auto}
-/* Fixed layout keeps long cell content from stretching the .split grid columns. */
+/* Fixed layout keeps long cell content from stretching the .split grid columns. The .table-scroll
+   wrappers own the overflow: grid/flex items shrink below their content, and below 1200px the
+   tables keep readable floors (560px for the wide four-column tables, 320px for two-column ones)
+   so columns never crush words. */
 table.queue{width:100%;border-collapse:collapse;table-layout:fixed;font-size:13px}
-table.queue th{text-align:left;font-size:10px;letter-spacing:.12em;color:var(--ink-3);padding:8px 10px;border-bottom:2px solid var(--line);overflow-wrap:anywhere}
+table.queue th{text-align:left;font-size:10px;letter-spacing:.12em;color:var(--ink-3);padding:8px 10px;border-bottom:2px solid var(--line)}
+.table-scroll{overflow-x:auto}
+.split > *, .split .side > *{min-width:0}
+@media (max-width: 1200px) {
+  .table-scroll table.queue{min-width:560px}
+  .table-scroll.sm table.queue{min-width:320px}
+}
 table.queue td{padding:10px;border-bottom:1px solid var(--line);vertical-align:top;overflow-wrap:break-word}
 table.queue td.num{font-variant-numeric:tabular-nums}
 .badge{display:inline-block;border-radius:20px;padding:3px 9px;font-size:10px;font-weight:800;letter-spacing:.08em;background:var(--chip);color:var(--ink-2)}

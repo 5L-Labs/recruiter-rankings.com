@@ -48,72 +48,72 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
     </div>
     <div className="split">
       <div className="side">
-      <section className="panel">
-        <div className="eyebrow muted">QUEUE</div>
-        <h2>Pending reviews</h2>
-        <p className="hint">Approving publishes the aggregate only when the five-distinct-approved threshold is met; removing is permanent for that review.</p>
-        {queue.length === 0 && <p className="empty">No pending reviews.</p>}
-        {queue.length > 0 && <table className="queue">
-          <thead><tr><th>CONTRIBUTOR</th><th>TARGET</th><th>EXPERIENCE</th><th>DECISION</th></tr></thead>
-          <tbody>
-            {queue.map(review => <tr key={review.id}>
-              <td>{review.contributorName}{review.importBatchId && <div><span className="badge pending">BULK #{review.importBatchId}</span></div>}</td>
-              <td>{review.targetKind === 'recruiter' ? 'Recruiter' : 'Firm'}<div><b>{review.targetName}</b></div></td>
-              <td>
-                <span className="score">{review.rating} / 5</span>
-                {review.occurredAt && <div>{review.occurredAt}</div>}
-                {review.outcome && <div>{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</div>}
-                {review.wouldRecommend !== null && <div>{review.wouldRecommend ? 'Would recommend' : 'Would not recommend'}</div>}
-                {Object.keys(review.dimensions).length > 0 && <ul className="dims-list">
-                  {Object.entries(review.dimensions).map(([dimension, score]) =>
-                    <li key={dimension}><b>{score}</b> {DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
-                </ul>}
-              </td>
-              <td>
-                <div className="actions">
-                  <form action={moderateReviewAction}>
-                    <input type="hidden" name="reviewId" value={review.id}/>
-                    <input type="hidden" name="decision" value="approve"/>
-                    <button type="submit">Approve</button>
-                  </form>
+        <section className="panel">
+          <div className="eyebrow muted">QUEUE</div>
+          <h2>Pending reviews</h2>
+          <p className="hint">Approving publishes the aggregate only when the five-distinct-approved threshold is met; removing is permanent for that review.</p>
+          {queue.length === 0 && <p className="empty">No pending reviews.</p>}
+          {queue.length > 0 && <div className="table-scroll"><table className="queue">
+            <thead><tr><th>CONTRIBUTOR</th><th>TARGET</th><th>EXPERIENCE</th><th>DECISION</th></tr></thead>
+            <tbody>
+              {queue.map(review => <tr key={review.id}>
+                <td>{review.contributorName}{review.importBatchId && <div><span className="badge pending">BULK #{review.importBatchId}</span></div>}</td>
+                <td>{review.targetKind === 'recruiter' ? 'Recruiter' : 'Firm'}<div><b>{review.targetName}</b></div></td>
+                <td>
+                  <span className="score">{review.rating} / 5</span>
+                  {review.occurredAt && <div>{review.occurredAt}</div>}
+                  {review.outcome && <div>{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</div>}
+                  {review.wouldRecommend !== null && <div>{review.wouldRecommend ? 'Would recommend' : 'Would not recommend'}</div>}
+                  {Object.keys(review.dimensions).length > 0 && <ul className="dims-list">
+                    {Object.entries(review.dimensions).map(([dimension, score]) =>
+                      <li key={dimension}><b>{score}</b> {DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
+                  </ul>}
+                </td>
+                <td>
+                  <div className="actions">
+                    <form action={moderateReviewAction}>
+                      <input type="hidden" name="reviewId" value={review.id}/>
+                      <input type="hidden" name="decision" value="approve"/>
+                      <button type="submit">Approve</button>
+                    </form>
+                    <form action={moderateReviewAction}>
+                      <input type="hidden" name="reviewId" value={review.id}/>
+                      <input type="hidden" name="decision" value="remove"/>
+                      <button className="button-danger" type="submit">Remove</button>
+                    </form>
+                  </div>
+                </td>
+              </tr>)}
+            </tbody>
+          </table></div>}
+        </section>
+        <section className="panel">
+          <div className="eyebrow muted">PUBLISHED REVIEWS</div>
+          <h2>Take one down</h2>
+          <p className="hint">Removing a published review pulls it out of public aggregates immediately; if the target drops below the five-distinct-contributor threshold, its scores disappear everywhere.</p>
+          {published.length === 0 && <p className="empty">No published reviews.</p>}
+          {published.length > 0 && <div className="table-scroll"><table className="queue">
+            <thead><tr><th>CONTRIBUTOR</th><th>TARGET</th><th>EXPERIENCE</th><th>DECISION</th></tr></thead>
+            <tbody>
+              {published.map(review => <tr key={review.id}>
+                <td>{review.contributorName}{review.importBatchId && <div><span className="badge pending">BULK #{review.importBatchId}</span></div>}</td>
+                <td>{review.targetKind === 'recruiter' ? 'Recruiter' : 'Firm'}<div><b>{review.targetName}</b></div></td>
+                <td>
+                  <span className="score">{review.rating} / 5</span>
+                  {review.occurredAt && <div>{review.occurredAt}</div>}
+                  {review.outcome && <div>{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</div>}
+                </td>
+                <td>
                   <form action={moderateReviewAction}>
                     <input type="hidden" name="reviewId" value={review.id}/>
                     <input type="hidden" name="decision" value="remove"/>
                     <button className="button-danger" type="submit">Remove</button>
                   </form>
-                </div>
-              </td>
-            </tr>)}
-          </tbody>
-        </table>}
-      </section>
-      <section className="panel">
-        <div className="eyebrow muted">PUBLISHED REVIEWS</div>
-        <h2>Take one down</h2>
-        <p className="hint">Removing a published review pulls it out of public aggregates immediately; if the target drops below the five-distinct-contributor threshold, its scores disappear everywhere.</p>
-        {published.length === 0 && <p className="empty">No published reviews.</p>}
-        {published.length > 0 && <table className="queue">
-          <thead><tr><th>CONTRIBUTOR</th><th>TARGET</th><th>EXPERIENCE</th><th>DECISION</th></tr></thead>
-          <tbody>
-            {published.map(review => <tr key={review.id}>
-              <td>{review.contributorName}{review.importBatchId && <div><span className="badge pending">BULK #{review.importBatchId}</span></div>}</td>
-              <td>{review.targetKind === 'recruiter' ? 'Recruiter' : 'Firm'}<div><b>{review.targetName}</b></div></td>
-              <td>
-                <span className="score">{review.rating} / 5</span>
-                {review.occurredAt && <div>{review.occurredAt}</div>}
-                {review.outcome && <div>{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</div>}
-              </td>
-              <td>
-                <form action={moderateReviewAction}>
-                  <input type="hidden" name="reviewId" value={review.id}/>
-                  <input type="hidden" name="decision" value="remove"/>
-                  <button className="button-danger" type="submit">Remove</button>
-                </form>
-              </td>
-            </tr>)}
-          </tbody>
-        </table>}
-      </section>
+                </td>
+              </tr>)}
+            </tbody>
+          </table></div>}
+        </section>
       </div>
       <div className="side">
         <section className="panel">
@@ -157,7 +157,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
             </div>
             <button className="button-danger" type="submit">Quarantine</button>
           </form>
-          <table className="queue">
+          <div className="table-scroll sm"><table className="queue">
             <tbody>
               {contributors.filter(contributor => contributor.quarantined).map(contributor => <tr key={contributor.userId}>
                 <td><span className="badge quarantined">QUARANTINED</span> {contributor.displayName}<div style={{ color: 'var(--danger)' }}>{contributor.reason}</div></td>
@@ -167,7 +167,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
                 </form></td>
               </tr>)}
             </tbody>
-          </table>
+          </table></div>
         </section>
       </div>
     </div>
@@ -176,7 +176,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
         <div className="eyebrow muted">QUARANTINE HISTORY</div>
         <h2>Every quarantine, reversible and logged</h2>
         {quarantines.length === 0 && <p className="empty">No quarantines yet.</p>}
-        {quarantines.length > 0 && <table className="queue">
+        {quarantines.length > 0 && <div className="table-scroll"><table className="queue">
           <thead><tr><th>CONTRIBUTOR</th><th>REASON</th><th>QUARANTINED</th><th>LIFTED</th></tr></thead>
           <tbody>
             {quarantines.map(row => <tr key={`${row.userId}-${row.quarantinedAt.toISOString()}`}>
@@ -186,20 +186,20 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
               <td>{row.liftedAt ? <>{formatDate(row.liftedAt)}<div style={{ color: 'var(--ink-3)' }}>by {row.liftedBy}</div></> : <span className="badge quarantined">ACTIVE</span>}</td>
             </tr>)}
           </tbody>
-        </table>}
+        </table></div>}
       </section>
       <section className="panel">
         <div className="eyebrow muted">AUDIT LOG</div>
         <h2>Recent actions</h2>
         {actions.length === 0 && <p className="empty">Nothing logged yet.</p>}
-        <table className="queue">
+        <div className="table-scroll sm"><table className="queue">
           <tbody>
             {actions.map(entry => <tr key={entry.id}>
               <td className="num">{formatDate(entry.createdAt)}</td>
               <td><b>{entry.action}</b><div style={{ color: 'var(--ink-3)' }}>{entry.actorName} · {entry.subjectType} #{entry.subjectId}</div></td>
             </tr>)}
           </tbody>
-        </table>
+        </table></div>
       </section>
     </div>
   </main>;

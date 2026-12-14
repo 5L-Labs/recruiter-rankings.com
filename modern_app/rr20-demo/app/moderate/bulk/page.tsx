@@ -54,23 +54,23 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
         </p>
         {report?.batch && <div className="report-rejects">
           <h3>Batch #{report.batch.batchId} · {report.batch.acceptedCount} accepted, {report.batch.rejectedCount} rejected</h3>
-          {report.batch.rejectedCount > 0 && <table className="queue">
+          {report.batch.rejectedCount > 0 && <div className="table-scroll sm"><table className="queue">
             <thead><tr><th>CSV LINE</th><th>REASON IT WAS REJECTED</th></tr></thead>
             <tbody>{report.rejectedRows.map(row => <tr key={row.line}>
               <td className="num">{row.line}</td>
               <td className="reason">{row.reason}</td>
             </tr>)}</tbody>
-          </table>}
+          </table></div>}
           {report.rejectedRows.length === 0 && <p className="empty">Nothing was rejected in this batch.</p>}
           {report.lastApproval && <div className="report-rejects" style={{ marginTop: 14 }}>
             <h3>Last approval run · {report.lastApproval.approved} approved, {report.lastApproval.skipped.length} skipped</h3>
-            {report.lastApproval.skipped.length > 0 && <table className="queue">
+            {report.lastApproval.skipped.length > 0 && <div className="table-scroll sm"><table className="queue">
               <thead><tr><th>REVIEW</th><th>REASON IT WAS SKIPPED</th></tr></thead>
               <tbody>{report.lastApproval.skipped.map(row => <tr key={row.reviewId}>
                 <td className="num">#{row.reviewId}</td>
                 <td className="reason">{row.reason}</td>
               </tr>)}</tbody>
-            </table>}
+            </table></div>}
             {report.lastApproval.skipped.length === 0 && <p className="empty">Every pending review in the batch was approved.</p>}
           </div>}
           {report.pendingFromBatch > 0 && <form action={approveBatchAction} style={{ marginTop: 14 }}>
@@ -85,13 +85,13 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
           <div className="eyebrow muted">HISTORY</div>
           <h2>Recent batches</h2>
           {batches.length === 0 && <p className="empty">No imports yet.</p>}
-          <table className="queue">
+          <div className="table-scroll sm"><table className="queue">
             <tbody>{batches.map(batch => <tr key={batch.batchId}>
               <td><b>#{batch.batchId}</b> {batch.filename}
                 <div style={{ color: 'var(--ink-3)' }}>{formatDate(batch.importedAt)} · {batch.acceptedCount} accepted, {batch.rejectedCount} rejected</div></td>
               <td><Link className="badge" href={`/moderate/bulk?batch=${batch.batchId}`}>REPORT</Link></td>
             </tr>)}</tbody>
-          </table>
+          </table></div>
         </section>
       </div>
     </div>

@@ -128,3 +128,10 @@ footer b{color:var(--ink-2)}
   footer{gap:15px;flex-direction:column}
   .notice span{display:block;margin:5px 0 0}
 }
+/* Phones: the signed-in nav drops under the brand instead of overflowing the viewport.
+   Single-row widths are unchanged (min-height keeps the 64px box, padding only adds height
+   once the nav actually wraps). */
+@media(max-width:600px){
+  .header{height:auto;min-height:64px;padding:10px 7%;flex-wrap:wrap;row-gap:8px}
+  .auth-nav{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
+}

@@ -65,7 +65,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
         <div className="eyebrow muted">QUEUE</div>
         <h2>Pending requests</h2>
         {pending.length === 0 && <p className="empty">No pending requests.</p>}
-        {pending.length > 0 && <table className="queue">
+        {pending.length > 0 && <div className="table-scroll"><table className="queue">
           <thead><tr><th>REQUEST</th><th>FROM</th><th>PRIVATE MESSAGE</th><th>DECISION</th></tr></thead>
           <tbody>
             {pending.map(request => <tr key={request.id}>
@@ -92,7 +92,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
               </td>
             </tr>)}
           </tbody>
-        </table>}
+        </table></div>}
       </section>
       <div className="side">
         <section className="panel">
