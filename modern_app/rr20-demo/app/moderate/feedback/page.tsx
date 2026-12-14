@@ -102,10 +102,10 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
           {decided.slice(0, 20).map(request => <div key={request.id} style={{ marginBottom: 14, fontSize: 13 }}>
             <span className={`badge ${request.status === 'resolved' && !request.purgedAt ? 'verified' : 'removed'}`}>{request.purgedAt ? 'DELETED' : STATUS_LABELS[request.status]}</span>{' '}
             <b>{KIND_LABELS[request.kind]}</b>{request.targetKind === 'site' ? ' · the whole site' : ` · ${request.targetName}`}
-            <div style={{ color: '#5c6a60' }}>From {request.submitterName} · {formatDate(request.submittedAt)}
+            <div style={{ color: 'var(--ink-2)' }}>From {request.submitterName} · {formatDate(request.submittedAt)}
               {request.resolvedAt && <> · decided {formatDate(request.resolvedAt)}</>}</div>
             {request.purgedAt
-              ? <div><span className="badge removed">CONTENT DELETED</span> <span style={{ color: '#5c6a60' }}>{request.purgeReason === 'retention_cutoff' ? 'retention cutoff' : 'owner delete'} · {formatDate(request.purgedAt)}</span></div>
+              ? <div><span className="badge removed">CONTENT DELETED</span> <span style={{ color: 'var(--ink-2)' }}>{request.purgeReason === 'retention_cutoff' ? 'retention cutoff' : 'owner delete'} · {formatDate(request.purgedAt)}</span></div>
               : <div style={{ whiteSpace: 'pre-wrap' }}>{request.message}{request.contact && <div><span className="badge">CONTACT: {request.contact}</span></div>}</div>}
           </div>)}
         </section>
@@ -117,7 +117,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
           {events.length > 0 && <div>
             {events.map(event => <div key={event.id} style={{ marginBottom: 12, fontSize: 13 }}>
               <div><span className="badge">{event.action}</span> request #{event.requestId}</div>
-              <div style={{ color: '#5c6a60' }}>{formatDate(event.actedAt)} · {event.actorName}</div>
+              <div style={{ color: 'var(--ink-2)' }}>{formatDate(event.actedAt)} · {event.actorName}</div>
             </div>)}
           </div>}
         </section>

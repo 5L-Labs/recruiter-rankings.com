@@ -62,7 +62,7 @@ export default async function RegisterRecruiter({ searchParams }: { searchParams
           <label htmlFor="linkedinUrl">LINKEDIN PROFILE URL (USED ONLY FOR THE OWNERSHIP CLAIM)</label>
           <input id="linkedinUrl" name="linkedinUrl" type="url" placeholder="https://www.linkedin.com/in/…"/>
         </div>
-        <button type="submit">Register the listing</button>
+        <button className="button-primary" type="submit">Register the listing</button>
       </form>
     </section>
   </main>;

@@ -47,7 +47,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
                   <option value="recruiter">Recruiter</option>
                 </select>
               </div>
-              <button type="submit">Register and continue</button>
+              <button className="button-primary" type="submit">Register and continue</button>
             </form>
           </>}
         </section>
@@ -93,7 +93,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
               <option value="recruiter">Recruiter</option>
             </select>
           </div>
-          <button type="submit">Create account and sign in</button>
+          <button className="button-primary" type="submit">Create account and sign in</button>
         </form>
       </section>
       <div className="side">
@@ -116,7 +116,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
               <label htmlFor="ownerToken">MODERATION TOKEN</label>
               <input id="ownerToken" name="ownerToken" type="password" autoComplete="off" placeholder="From the demo owner's environment"/>
             </div>
-            <button type="submit">Sign in as owner</button>
+            <button className="button-primary" type="submit">Sign in as owner</button>
           </form>
         </section>
       </div>

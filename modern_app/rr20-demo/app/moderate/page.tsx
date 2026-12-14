@@ -119,7 +119,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           <h2>Verify listings</h2>
           <p className="hint">Sign-in alone is not proof of ownership. Approve a claim to mark the listing verified.</p>
           {claims.length === 0 && <p className="empty">No claims waiting.</p>}
-          {claims.map(claim => <div key={claim.claimId} style={{ borderBottom: '1px solid #edf0eb', padding: '10px 0' }}>
+          {claims.map(claim => <div key={claim.claimId} style={{ borderBottom: '1px solid var(--line)', padding: '10px 0' }}>
             <b>{claim.recruiterName}</b> — claimed by {claim.claimantName}
             <div className="actions" style={{ marginTop: 8 }}>
               <form action={decideClaimAction}>
@@ -158,7 +158,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           <table className="queue">
             <tbody>
               {contributors.filter(contributor => contributor.quarantined).map(contributor => <tr key={contributor.userId}>
-                <td><span className="badge quarantined">QUARANTINED</span> {contributor.displayName}<div style={{ color: '#8c2f2f' }}>{contributor.reason}</div></td>
+                <td><span className="badge quarantined">QUARANTINED</span> {contributor.displayName}<div style={{ color: 'var(--danger)' }}>{contributor.reason}</div></td>
                 <td><form action={liftQuarantineAction}>
                   <input type="hidden" name="userId" value={contributor.userId}/>
                   <button className="button-ghost" type="submit">Lift</button>
@@ -179,9 +179,9 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           <tbody>
             {quarantines.map(row => <tr key={`${row.userId}-${row.quarantinedAt.toISOString()}`}>
               <td>{row.userName}</td>
-              <td>{row.reason}<div style={{ color: '#78867c' }}>by {row.quarantinedBy}</div></td>
+              <td>{row.reason}<div style={{ color: 'var(--ink-3)' }}>by {row.quarantinedBy}</div></td>
               <td className="num">{formatDate(row.quarantinedAt)}</td>
-              <td>{row.liftedAt ? <>{formatDate(row.liftedAt)}<div style={{ color: '#78867c' }}>by {row.liftedBy}</div></> : <span className="badge quarantined">ACTIVE</span>}</td>
+              <td>{row.liftedAt ? <>{formatDate(row.liftedAt)}<div style={{ color: 'var(--ink-3)' }}>by {row.liftedBy}</div></> : <span className="badge quarantined">ACTIVE</span>}</td>
             </tr>)}
           </tbody>
         </table>}
@@ -194,7 +194,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           <tbody>
             {actions.map(entry => <tr key={entry.id}>
               <td className="num">{formatDate(entry.createdAt)}</td>
-              <td><b>{entry.action}</b><div style={{ color: '#78867c' }}>{entry.actorName} · {entry.subjectType} #{entry.subjectId}</div></td>
+              <td><b>{entry.action}</b><div style={{ color: 'var(--ink-3)' }}>{entry.actorName} · {entry.subjectType} #{entry.subjectId}</div></td>
             </tr>)}
           </tbody>
         </table>

@@ -55,7 +55,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
             <p style={{ margin: '8px 0 0' }}>
               {entry.kind === 'recruiter' && entry.verified && <span className="badge verified" style={{ marginRight: 6 }}>VERIFIED OWNER</span>}
               {entry.average !== undefined
-                ? <span className="score">{entry.average.toFixed(1)} / 5 <small style={{ color: '#78867c', fontWeight: 400 }}>· {entry.count} contributions</small></span>
+                ? <span className="score">{entry.average.toFixed(1)} / 5 <small style={{ color: 'var(--ink-3)', fontWeight: 400 }}>· {entry.count} contributions</small></span>
                 : <span className="badge">NOT ENOUGH REVIEWS YET</span>}
             </p>
           </div>

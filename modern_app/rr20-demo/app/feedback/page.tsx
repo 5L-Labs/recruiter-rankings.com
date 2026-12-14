@@ -56,7 +56,7 @@ export default async function Feedback({ searchParams }: { searchParams: Promise
             <label htmlFor="contact">HOW TO REACH YOU (OPTIONAL)</label>
             <input id="contact" name="contact" maxLength={CONTACT_MAX} placeholder="An email or handle, if you want a reply"/>
           </div>
-          <button type="submit">Send privately</button>
+          <button className="button-primary" type="submit">Send privately</button>
           <p className="hint" style={{ marginTop: 14 }}>
             {user
               ? <>Submitting as <b>{user.displayName}</b> — your account is recorded for the owner&apos;s review, and nothing is shown publicly.</>

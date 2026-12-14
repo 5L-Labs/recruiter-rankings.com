@@ -47,7 +47,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
             <label htmlFor="csv">CSV FILE</label>
             <input id="csv" name="csv" type="file" accept=".csv,text/csv" required/>
           </div>
-          <button type="submit">Validate and import</button>
+          <button className="button-primary" type="submit">Validate and import</button>
         </form>
         <p className="hint" style={{ marginTop: 14 }}>
           No file handy? <a href="/sample-bulk.csv" download>Download the sample CSV</a> (valid rows plus a few deliberate rejects).
@@ -75,7 +75,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
           </div>}
           {report.pendingFromBatch > 0 && <form action={approveBatchAction} style={{ marginTop: 14 }}>
             <input type="hidden" name="batchId" value={report.batch.batchId}/>
-            <button type="submit">Approve all {report.pendingFromBatch} pending from this batch</button>
+            <button className="button-primary" type="submit">Approve all {report.pendingFromBatch} pending from this batch</button>
           </form>}
           {report.pendingFromBatch === 0 && <p className="hint" style={{ marginTop: 10 }}>No pending reviews left from this batch.</p>}
         </div>}
@@ -88,7 +88,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
           <table className="queue">
             <tbody>{batches.map(batch => <tr key={batch.batchId}>
               <td><b>#{batch.batchId}</b> {batch.filename}
-                <div style={{ color: '#78867c' }}>{formatDate(batch.importedAt)} · {batch.acceptedCount} accepted, {batch.rejectedCount} rejected</div></td>
+                <div style={{ color: 'var(--ink-3)' }}>{formatDate(batch.importedAt)} · {batch.acceptedCount} accepted, {batch.rejectedCount} rejected</div></td>
               <td><Link className="badge" href={`/moderate/bulk?batch=${batch.batchId}`}>REPORT</Link></td>
             </tr>)}</tbody>
           </table>

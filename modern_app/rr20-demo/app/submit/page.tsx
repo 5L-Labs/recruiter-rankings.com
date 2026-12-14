@@ -66,7 +66,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
                 <option key={`${row.kind}-${row.key}`} value={`${row.kind === 'firm' ? 'firm' : 'recruiter'}:${row.key}`}>{row.name} ({row.kind === 'firm' ? 'firm' : 'recruiter'})</option>)}
             </select>
           </div>
-          <button type="submit">Continue</button>
+          <button className="button-primary" type="submit">Continue</button>
         </form>
       </section>
     </main>;
@@ -121,7 +121,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
             </select>
           </div>)}
         </div>
-        <button type="submit">Submit for moderation</button>
+        <button className="button-primary" type="submit">Submit for moderation</button>
       </form>
     </section>
   </main>;
