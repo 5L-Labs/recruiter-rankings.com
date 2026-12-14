@@ -1,9 +1,14 @@
 import { NextResponse } from 'next/server';
-import { directoryEntries } from '../../../listings';
+import { directoryEntries, normalizeDirectoryFilters } from '../../../listings';
 
-// The JSON directory carries the same thresholded data as the HTML directory.
+// The JSON directory carries the same thresholded, filtered and paginated data
+// as the HTML directory, through the same store functions and normalization.
 export async function GET(request: Request) {
-  const q = new URL(request.url).searchParams.get('q') ?? '';
-  const entries = await directoryEntries(q);
-  return NextResponse.json({ entries }, { headers: { 'Cache-Control': 'no-store' } });
+  const params = new URL(request.url).searchParams;
+  const { filters, page } = normalizeDirectoryFilters(Object.fromEntries(params.entries()));
+  const { entries, pageSize, total } = await directoryEntries(filters, page);
+  return NextResponse.json(
+    { entries, page, pageSize, total },
+    { headers: { 'Cache-Control': 'no-store' } }
+  );
 }

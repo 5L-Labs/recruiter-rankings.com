@@ -43,12 +43,21 @@ a:hover{text-decoration:underline}
 .intro h1{font-family:Georgia,serif;font-weight:400;letter-spacing:-.055em;line-height:1.03;font-size:clamp(43px,5.5vw,76px);margin:24px 0}
 .intro h1 em{font-weight:400;color:var(--accent)}
 .intro>p{color:var(--ink-2);line-height:1.7;max-width:510px;font-size:16px}
-.search{position:relative;z-index:1;display:flex;align-items:center;background:var(--surface);border:1px solid var(--line-2);border-radius:8px;max-width:610px;padding:6px;margin:32px 0 28px;box-shadow:0 8px 30px rgba(34,29,43,.06)}
-.search>span{font-size:28px;color:var(--ink-3);padding:0 12px}
-.search input{font:inherit;border:0;outline:0;min-width:0;flex:1;color:var(--ink)}
-.search button{background:var(--accent);border:0;border-radius:5px;color:#fff;font-size:13px;font-weight:700;padding:15px 22px;cursor:pointer}
-.search button:hover{background:var(--accent-ink)}
-.search button span{margin-left:18px}
+.search{position:relative;z-index:1;background:var(--surface);border:1px solid var(--line-2);border-radius:8px;max-width:610px;padding:6px;margin:32px 0 28px;box-shadow:0 8px 30px rgba(34,29,43,.06)}
+.search-row{display:flex;align-items:center}
+.search-row>span{font-size:28px;color:var(--ink-3);padding:0 12px}
+.search-row input{font:inherit;border:0;outline:0;min-width:0;flex:1;color:var(--ink)}
+.search-row button{background:var(--accent);border:0;border-radius:5px;color:#fff;font-size:13px;font-weight:700;padding:15px 22px;cursor:pointer}
+.search-row button:hover{background:var(--accent-ink)}
+.search-row button span{margin-left:18px}
+.filter-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);margin-top:6px;padding:10px 12px 4px}
+.filter-row label{font-size:9px;letter-spacing:.12em;color:var(--ink-3);white-space:nowrap}
+.filter-row select,.filter-row input{background:var(--chip);border:1px solid var(--line);border-radius:5px;color:var(--ink);font:inherit;font-size:12px;padding:7px 8px;max-width:150px;outline:0}
+.filter-row input{flex:1 1 auto;max-width:none}
+.filter-group{display:flex;gap:8px;align-items:center;flex:1 1 100%}
+.chips{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
+.pagination{display:flex;justify-content:space-between;align-items:center;margin-top:26px;font-size:12px}
+.pagination a{color:var(--accent);font-weight:700}
 .intro-foot{color:var(--ink-3);font-size:9px}
 .intro-foot span{padding:0 9px;color:var(--accent)}
 .directory{padding:76px 7%}

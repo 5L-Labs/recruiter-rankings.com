@@ -61,14 +61,14 @@ describe('RR-20 end-to-end synthetic workflow', () => {
       name: 'Alex Rivera', region: 'US', linkedinUrl: 'https://www.linkedin.com/in/alex-rivera-demo/',
     });
     expect(slug).toMatch(/^[0-9a-f]{8}$/);
-    let entry = (await directoryEntries()).find(candidate => candidate.key === slug);
+    let entry = (await directoryEntries()).entries.find(candidate => candidate.key === slug);
     expect(entry).toMatchObject({ kind: 'recruiter', name: 'Alex Rivera', subtitle: 'Independent recruiter', verified: false });
     expect(entry).not.toHaveProperty('average');
     const recruiterId = await recruiterIdFromSlug(slug);
 
     // A moderator verifies ownership; the listing is still unrated.
     await decideClaim(session(moderatorUserId, 'moderator'), claimId, 'approve');
-    entry = (await directoryEntries()).find(candidate => candidate.key === slug);
+    entry = (await directoryEntries()).entries.find(candidate => candidate.key === slug);
     expect(entry?.verified).toBe(true);
     expect(await publicRecruiterProfile(slug)).toMatchObject({ slug, displayName: 'Alex Rivera', meta: { verified: true, region: 'US' } });
     expect(await publicRecruiterProfile(slug)).not.toHaveProperty('count');
@@ -91,7 +91,7 @@ describe('RR-20 end-to-end synthetic workflow', () => {
 
     // (4) Five distinct approved contributors: the aggregate publishes everywhere.
     expect(await publicRecruiterProfile(slug)).toMatchObject({ count: 5, average: 4.2, dimensions: { responsiveness: 4.2 } });
-    expect((await directoryEntries()).find(candidate => candidate.key === slug)).toMatchObject({ average: 4.2, count: 5 });
+    expect((await directoryEntries()).entries.find(candidate => candidate.key === slug)).toMatchObject({ average: 4.2, count: 5 });
 
     // (6) Quarantining the reviewer removes their review from aggregates and blocks new submissions.
     await quarantine(moderator, reviewerUserId, 'reviews look coordinated');

@@ -10,34 +10,113 @@ export type DirectoryEntry = {
   kind: 'recruiter' | 'firm';
   key: string;                 // recruiter slug or firm id as text
   name: string;
-  subtitle: string;            // region/company for recruiters, 'Recruiting firm' for firms
+  subtitle: string;            // company for recruiters, 'Recruiting firm' for firms
+  region?: string;             // recruiter's region, or the firm's own region
+  size?: string;               // the firm's size bucket (the recruiter's company, or the firm itself)
   verified: boolean;           // moderators approved the ownership claim
-  average?: number;            // present only when the threshold is met
+  average?: number;           // present only when the threshold is met
   count?: number;
 };
 
-export async function directoryEntries(query = ''): Promise<DirectoryEntry[]> {
-  const q = query.trim().slice(0, 100);
+// Joined directory filters, matching the legacy directories: name search for
+// both kinds, kind selection, company name, region and firm size bucket.
+export type DirectoryFilters = {
+  q?: string;
+  kind?: '' | 'recruiter' | 'firm';
+  region?: string;
+  company?: string;
+  size?: string;
+};
+type NormalizedFilters = Required<DirectoryFilters>;
+
+export const DIRECTORY_PAGE_SIZE = 24;
+
+export type DirectoryPage = {
+  entries: DirectoryEntry[];
+  page: number;
+  pageSize: number;
+  total: number;               // matching rows across all pages
+};
+
+// One boundary: both the HTML page and the JSON API normalize raw request
+// params here, and directoryEntries() normalizes its own arguments the same way.
+export function normalizeDirectoryFilters(raw: Record<string, unknown>): { filters: NormalizedFilters; page: number } {
+  const text = (value: unknown, max: number): string => {
+    const s = Array.isArray(value) ? String(value[0] ?? '') : typeof value === 'string' ? value : '';
+    return s.trim().slice(0, max);
+  };
+  const kindRaw = text(raw.kind, 10);
+  const pageRaw = Number.parseInt(Array.isArray(raw.page) ? String(raw.page[0]) : String(raw.page ?? '1'), 10);
+  return {
+    filters: {
+      q: text(raw.q, 100),
+      kind: kindRaw === 'recruiter' || kindRaw === 'firm' ? kindRaw : '',
+      region: text(raw.region, 60),
+      company: text(raw.company, 100),
+      size: text(raw.size, 60),
+    },
+    page: Math.min(1000, Math.max(1, Number.isFinite(pageRaw) ? pageRaw : 1)),
+  };
+}
+
+export async function directoryEntries(filters: DirectoryFilters = {}, page = 1): Promise<DirectoryPage> {
+  const { filters: f, page: pageNo } = normalizeDirectoryFilters({ ...filters, page });
   const aggregates = new Map<string, TargetAggregate>([]);
   for (const aggregate of await eligibleAggregates())
     aggregates.set(`${aggregate.kind}:${aggregate.id}`, aggregate);
-  const { rows } = await pool.query(`SELECT 'recruiter' AS kind, r.public_slug AS key, r.name, COALESCE(c.name, 'Independent recruiter') AS subtitle,
-      (r.verified_at IS NOT NULL) AS verified, r.id::int AS id FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id
-      WHERE r.public_slug IS NOT NULL AND position(lower($1) in lower(r.name)) > 0
-    UNION ALL SELECT 'firm' AS kind, c.id::text AS key, c.name, 'Recruiting firm', true, c.id::int FROM companies c
-      WHERE position(lower($1) in lower(c.name)) > 0
-    ORDER BY name LIMIT 100`, [q]);
-  return rows.map((row: Record<string, unknown>) => {
-    const aggregate = aggregates.get(`${row.kind}:${row.id}`);
-    return {
-      kind: row.kind as DirectoryEntry['kind'],
-      key: String(row.key),
-      name: String(row.name),
-      subtitle: String(row.subtitle),
-      verified: Boolean(row.verified),
-      ...(aggregate ? { average: aggregate.average, count: aggregate.count } : {}),
-    };
-  });
+  const matched = `SELECT 'recruiter' AS kind, r.public_slug AS key, r.name, COALESCE(c.name, 'Independent recruiter') AS subtitle,
+      r.region, c.size_bucket AS size, (r.verified_at IS NOT NULL) AS verified, r.id::int AS id
+    FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id
+    WHERE r.public_slug IS NOT NULL
+      AND position(lower($1) in lower(r.name)) > 0
+      AND ($2 = '' OR position(lower($2) in lower(COALESCE(c.name, ''))) > 0)
+      AND ($3 = '' OR position(lower($3) in lower(COALESCE(r.region, ''))) > 0)
+      AND ($4 = '' OR position(lower($4) in lower(COALESCE(c.size_bucket, ''))) > 0)
+      AND $5 IN ('', 'recruiter')
+    UNION ALL
+    SELECT 'firm' AS kind, c.id::text AS key, c.name, 'Recruiting firm', c.region, c.size_bucket, true, c.id::int
+    FROM companies c
+    WHERE position(lower($1) in lower(c.name)) > 0
+      AND ($2 = '' OR position(lower($2) in lower(c.name)) > 0)
+      AND ($3 = '' OR position(lower($3) in lower(COALESCE(c.region, ''))) > 0)
+      AND ($4 = '' OR position(lower($4) in lower(COALESCE(c.size_bucket, ''))) > 0)
+      AND $5 IN ('', 'firm')`;
+  const args = [f.q, f.company, f.region, f.size, f.kind];
+  const count = await pool.query(`SELECT COUNT(*)::int AS total FROM (${matched}) matched`, args);
+  const { rows } = await pool.query(`SELECT * FROM (${matched}) matched ORDER BY name, kind LIMIT $6 OFFSET $7`,
+    [...args, DIRECTORY_PAGE_SIZE, (pageNo - 1) * DIRECTORY_PAGE_SIZE]);
+  return {
+    entries: rows.map((row: Record<string, unknown>) => {
+      const aggregate = aggregates.get(`${row.kind}:${row.id}`);
+      return {
+        kind: row.kind as DirectoryEntry['kind'],
+        key: String(row.key),
+        name: String(row.name),
+        subtitle: String(row.subtitle),
+        ...(row.region ? { region: String(row.region) } : {}),
+        ...(row.size ? { size: String(row.size) } : {}),
+        verified: Boolean(row.verified),
+        ...(aggregate ? { average: aggregate.average, count: aggregate.count } : {}),
+      };
+    }),
+    page: pageNo,
+    pageSize: DIRECTORY_PAGE_SIZE,
+    total: Number(count.rows[0].total),
+  };
+}
+
+// Filter options for the directory form, derived from the data itself.
+export async function directoryFacets(): Promise<{ regions: string[]; sizes: string[] }> {
+  const regions = await pool.query(`SELECT DISTINCT region FROM (
+      SELECT region FROM recruiters WHERE public_slug IS NOT NULL
+      UNION SELECT region FROM companies) t
+    WHERE region IS NOT NULL AND region <> '' ORDER BY 1`);
+  const sizes = await pool.query(`SELECT DISTINCT size_bucket FROM companies
+    WHERE size_bucket IS NOT NULL AND size_bucket <> '' ORDER BY 1`);
+  return {
+    regions: regions.rows.map((row: Record<string, unknown>) => String(row.region)),
+    sizes: sizes.rows.map((row: Record<string, unknown>) => String(row.size_bucket)),
+  };
 }
 
 export type ProfileMeta = { region?: string; verified: boolean; companyName?: string; firmId?: number };

@@ -99,7 +99,7 @@ describe('RR-9 private intake store', () => {
     // Every public surface is built from these data functions; none of them may carry
     // the sentinels.
     const surfaces: [string, unknown][] = [
-      ['directory', await directoryEntries()],
+      ['directory', (await directoryEntries()).entries],
       ['recruiter profile', await publicRecruiterProfile(slug)],
       ['firm profile', await publicFirmProfile(companyId)],
       ['recruiter json', await publicJson('recruiter', slug)],

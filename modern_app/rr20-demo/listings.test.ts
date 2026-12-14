@@ -2,7 +2,8 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
-import { directoryEntries, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
+import { directoryEntries, directoryFacets, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
+import { GET as directoryApi } from './app/api/directory/route';
 
 const SLUG = 'ab12cd34';
 let firmId: number;
@@ -54,9 +55,9 @@ describe('threshold on every public surface', () => {
     expect(await publicJson('recruiter', SLUG)).toEqual(hiddenProfile);
     expect(await publicJson('firm', firmId)).toEqual({ id: firmId, displayName: 'Synthetic Firm' });
     // No directory card, JSON directory entry, sitemap key or firm row leaks a count or average.
-    expect((await directoryEntries()).find(entry => entry.key === SLUG)).toMatchObject({ name: 'Synthetic Name', verified: false });
-    expect((await directoryEntries()).find(entry => entry.key === SLUG)).not.toHaveProperty('average');
-    expect(await directoryEntries('synthetic firm')).toEqual([
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ name: 'Synthetic Name', verified: false });
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).not.toHaveProperty('average');
+    expect((await directoryEntries({ q: 'synthetic firm' })).entries).toEqual([
       { kind: 'firm', key: String(firmId), name: 'Synthetic Firm', subtitle: 'Recruiting firm', verified: true },
     ]);
     expect(await sitemapEntries()).toContainEqual({ kind: 'recruiter', key: SLUG });
@@ -70,7 +71,7 @@ describe('threshold on every public surface', () => {
     expect(await publicJson('recruiter', SLUG)).toMatchObject({ count: 5, average: 4 });
     expect(await publicJson('firm', firmId)).toMatchObject({ count: 5, average: 5 });
     expect(await publicFirmProfile(firmId)).toMatchObject({ count: 5, average: 5 });
-    expect((await directoryEntries()).find(entry => entry.key === SLUG)).toMatchObject({ average: 4, count: 5, verified: false });
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ average: 4, count: 5, verified: false });
   });
 
   it('reflects verification and firm membership in profile metadata', async () => {
@@ -79,5 +80,129 @@ describe('threshold on every public surface', () => {
     expect(profile?.meta).toEqual({ region: 'EU', verified: true, companyName: 'Synthetic Firm', firmId });
     await pool.query('UPDATE recruiters SET verified_at = NULL WHERE public_slug = $1', [SLUG]);
     expect((await publicRecruiterProfile(SLUG))?.meta).toEqual({ region: 'EU', verified: false, companyName: 'Synthetic Firm', firmId });
+  });
+});
+
+// A two-firm, multi-region fixture for the joined filters and pagination:
+// the default Synthetic Name (EU, Synthetic Firm) plus an independent US
+// recruiter, a US enterprise firm and 30 batch recruiters.
+async function seedDirectory() {
+  await pool.query(`UPDATE companies SET region = 'EU', size_bucket = 'Small company' WHERE id = $1`, [firmId]);
+  await pool.query(`UPDATE recruiters SET region = 'EU', company_id = $1 WHERE public_slug = $2`, [firmId, SLUG]);
+  await insertRecruiter({ name: 'Independent Recruiter', slug: 'indep001', region: 'US' });
+  const enterpriseId = await insertCompany('Enterprise Partners');
+  await pool.query(`UPDATE companies SET region = 'US', size_bucket = 'Enterprise' WHERE id = $1`, [enterpriseId]);
+  for (let n = 1; n <= 30; n += 1)
+    await insertRecruiter({ name: `Batch Recruiter ${String(n).padStart(2, '0')}`, slug: `batch${String(n).padStart(2, '0')}`, region: 'US' });
+  return enterpriseId;
+}
+
+// Collects `kind:key` strings for a filter across every page of results, so
+// filter assertions cover the whole result set and exercise pagination.
+async function allKeys(filters: Parameters<typeof directoryEntries>[0]) {
+  const all: string[] = [];
+  for (let page = 1;; page += 1) {
+    const result = await directoryEntries(filters, page);
+    all.push(...result.entries.map(entry => `${entry.kind}:${entry.key}`));
+    if (page * 24 >= result.total) return all.sort();
+  }
+}
+
+describe('directory joined filters and pagination', () => {
+  it('narrows by kind, region, company and firm size, and carries identity fields', async () => {
+    await seedDirectory();
+    expect(await allKeys({ q: '', kind: 'firm', region: '', company: '', size: '' })).toEqual([`firm:${firmId}`, 'firm:2']);
+    expect(await allKeys({ q: '', kind: 'recruiter', region: '', company: '', size: '' })).toHaveLength(32);
+
+    // Region matches the recruiter's own region and the firm's own region, case-insensitively.
+    expect(await allKeys({ q: '', kind: '', region: 'eu', company: '', size: '' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
+    // Company matches the recruiter's firm and the firm's own name.
+    expect(await allKeys({ q: '', kind: '', region: '', company: 'synthetic', size: '' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
+    expect(await allKeys({ q: '', kind: '', region: '', company: 'enterprise', size: '' })).toEqual(['firm:2']);
+    // Firm size matches the firm and the recruiter's company.
+    expect(await allKeys({ q: '', kind: '', region: '', company: '', size: 'small' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
+
+    // The filtered entries expose the same identity fields the cards render.
+    const filtered = (await directoryEntries({ q: '', kind: '', region: 'eu', company: '', size: '' })).entries;
+    expect(filtered.find(entry => entry.key === SLUG)).toMatchObject({ region: 'EU', size: 'Small company', verified: false });
+    expect(filtered.find(entry => entry.kind === 'firm')).toMatchObject({ region: 'EU', size: 'Small company' });
+  });
+
+  it('combines filters and keeps every result matching all of them', async () => {
+    await seedDirectory();
+    expect(await allKeys({ q: 'synthetic', kind: 'firm', region: 'eu', company: '', size: '' })).toEqual([`firm:${firmId}`]);
+    expect(await allKeys({ q: 'synthetic', kind: 'recruiter', region: 'us', company: '', size: '' })).toEqual([]);
+    expect(await allKeys({ q: 'batch', kind: '', region: 'us', company: '', size: '' })).toHaveLength(30);
+    expect(await allKeys({ q: 'batch recruiter', kind: '', region: '', company: '', size: 'enterprise' })).toEqual([]);
+  });
+
+  it('paginates the directory without overlap, honoring filters and bounds', async () => {
+    await seedDirectory();
+    const first = await directoryEntries();
+    const second = await directoryEntries({ q: '', kind: '', region: '', company: '', size: '' }, 2);
+    expect(first).toMatchObject({ page: 1, pageSize: 24, total: 34 });
+    expect(first.entries).toHaveLength(24);
+    expect(second).toMatchObject({ page: 2, total: 34 });
+    expect(second.entries).toHaveLength(10);
+
+    const firstKeys = new Set(first.entries.map(entry => `${entry.kind}:${entry.key}`));
+    for (const entry of second.entries)
+      expect(firstKeys, 'page 2 must not repeat page 1').not.toContain(`${entry.kind}:${entry.key}`);
+    expect(first.entries.length + second.entries.length).toBe(34);
+
+    // Filters paginate their own result set.
+    const recruitersPage2 = await directoryEntries({ q: '', kind: 'recruiter', region: '', company: '', size: '' }, 2);
+    expect(recruitersPage2).toMatchObject({ total: 32 });
+    expect(recruitersPage2.entries).toHaveLength(8);
+
+    // Out-of-range and garbage pages stay safe: page 0 and non-numbers read as 1, far pages are empty.
+    expect((await directoryEntries({ q: '', kind: '', region: '', company: '', size: '' }, 0)).page).toBe(1);
+    expect((await directoryEntries({ q: '', kind: '', region: '', company: '', size: '' }, 'garbage' as unknown as number)).page).toBe(1);
+    const far = await directoryEntries({ q: '', kind: '', region: '', company: '', size: '' }, 999);
+    expect(far).toMatchObject({ entries: [], total: 34 });
+  });
+
+  it('never lets a filter or page surface a below-threshold aggregate', async () => {
+    await approveFirst('recruiter', 4);
+    await seedDirectory();
+    const belowThreshold = await directoryEntries({ q: '', kind: 'recruiter', region: 'eu', company: 'synthetic', size: 'small' }, 1);
+    expect(belowThreshold.total).toBe(1);
+    expect(belowThreshold.entries[0]).not.toHaveProperty('average');
+    expect(belowThreshold.entries[0]).not.toHaveProperty('count');
+
+    const fifth = await submit(candidates[4], await recruiterId(), score(4));
+    await moderate(moderator, fifth, 'approve');
+    const atThreshold = await directoryEntries({ q: '', kind: 'recruiter', region: 'eu', company: 'synthetic', size: 'small' }, 1);
+    expect(atThreshold.entries[0]).toMatchObject({ average: 4, count: 5 });
+  });
+
+  it('normalizes raw request params once for both surfaces', async () => {
+    expect(normalizeDirectoryFilters({ q: '  spaced  ', kind: 'moderator', region: ['EU', 'US'], company: undefined, size: '', page: '-3' }))
+      .toEqual({ filters: { q: 'spaced', kind: '', region: 'EU', company: '', size: '' }, page: 1 });
+    expect(normalizeDirectoryFilters({ kind: 'firm', page: '2' }))
+      .toEqual({ filters: { q: '', kind: 'firm', region: '', company: '', size: '' }, page: 2 });
+    const long = 'x'.repeat(300);
+    expect(normalizeDirectoryFilters({ q: long }).filters.q).toHaveLength(100);
+  });
+
+  it('derives filter options from the data itself', async () => {
+    await seedDirectory();
+    expect(await directoryFacets()).toEqual({ regions: ['EU', 'US'], sizes: ['Enterprise', 'Small company'] });
+  });
+
+  it('serves the same filtered, paginated, thresholded data over the JSON API', async () => {
+    await seedDirectory();
+    await approveFirst('recruiter', 5);
+    const response = await directoryApi(new Request('http://test.local/api/directory?kind=recruiter&region=eu&company=synthetic&page=1'));
+    expect(response.status).toBe(200);
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    const body = await response.json();
+    expect(body).toMatchObject({ page: 1, pageSize: 24, total: 1 });
+    expect(body.entries).toHaveLength(1);
+    expect(body.entries[0]).toMatchObject({ kind: 'recruiter', key: SLUG, average: 4, count: 5 });
+
+    const page2 = await (await directoryApi(new Request('http://test.local/api/directory?page=2'))).json();
+    expect(page2).toMatchObject({ page: 2, total: 34 });
+    expect(page2.entries).toHaveLength(10);
   });
 });
