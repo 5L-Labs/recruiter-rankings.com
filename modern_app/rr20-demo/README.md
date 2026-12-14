@@ -176,11 +176,15 @@ vars, never in git):
   client IPs arrive in `cf-connecting-ip`; this is the production-run-time
   peer-trust mode the rate limits read.
 
-Seed the preview database the same way as locally: provision a disposable
-database from the approved synthetic dump with `rr20-demo/provision-demo.sh`,
-then restore that database into the preview Postgres. Every page is
-`force-dynamic` and `next build` never touches the database, so the same
-branch builds with or without a live database attached.
+The preview database seeds itself at service start: the start command runs
+`rr20-demo/seed/preview-seed.mjs` before `next start`, which applies the
+committed synthetic snapshot (`rr20-demo/seed/preview-seed.sql.gz`, provenance
+in `seed/README.md`) into an empty Postgres, idempotently — an already-seeded
+database skips in one query, and a foreign schema fails the boot instead of
+being touched. `DATABASE_URL` points the service at a dedicated free Render
+Postgres (internal connection), so no external database access is needed.
+Every page is `force-dynamic` and `next build` never touches the database, so
+the same branch builds with or without a live database attached.
 
 ## Demo walkthrough
 
