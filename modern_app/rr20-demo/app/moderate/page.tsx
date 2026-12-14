@@ -47,6 +47,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
       <div className="count"><strong>{counts.activeQuarantines}</strong><span>ACTIVE QUARANTINES</span></div>
     </div>
     <div className="split">
+      <div className="side">
       <section className="panel">
         <div className="eyebrow muted">QUEUE</div>
         <h2>Pending reviews</h2>
@@ -65,7 +66,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
                 {review.wouldRecommend !== null && <div>{review.wouldRecommend ? 'Would recommend' : 'Would not recommend'}</div>}
                 {Object.keys(review.dimensions).length > 0 && <ul className="dims-list">
                   {Object.entries(review.dimensions).map(([dimension, score]) =>
-                    <li key={dimension}><b>{score}</b>{DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
+                    <li key={dimension}><b>{score}</b> {DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
                 </ul>}
               </td>
               <td>
@@ -113,6 +114,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           </tbody>
         </table>}
       </section>
+      </div>
       <div className="side">
         <section className="panel">
           <div className="eyebrow muted">OWNERSHIP CLAIMS</div>
