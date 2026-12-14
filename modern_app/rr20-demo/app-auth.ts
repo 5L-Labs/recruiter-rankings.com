@@ -4,8 +4,8 @@ import { authMode, resolveClerkSession, isClerkOwner, clerkAuth, registerClerkUs
 import { clerkPublishableKey } from './clerk-keys';
 
 // The one seam every page and action uses to ask "who is here?". Exactly one auth mode
-// is active: the fake demo path (never in production) or real Clerk. Fail-closed: with
-// neither configured, everyone is signed out.
+// is active: the fake demo path (production only behind the RR-23 preview switch) or real
+// Clerk. Fail-closed: with neither configured, everyone is signed out.
 
 export type AppAuthStatus = {
   mode: AuthMode;

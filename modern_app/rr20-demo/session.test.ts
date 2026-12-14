@@ -10,7 +10,7 @@ beforeAll(async () => {
   process.env.RR20_DEMO_AUTH = 'enabled';
   process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
 });
-beforeEach(async () => { delete process.env.RR20_DEMO_AUTH; delete process.env.RR20_DEMO_AUTH_SECRET; delete process.env.RR20_DEMO_MODERATOR_TOKEN; await resetDb(); });
+beforeEach(async () => { delete process.env.RR20_DEMO_AUTH; delete process.env.RR20_DEMO_AUTH_SECRET; delete process.env.RR20_DEMO_MODERATOR_TOKEN; delete process.env.RR20_PREVIEW_DEMO_AUTH; delete process.env.RR20_PREVIEW_ORIGIN; await resetDb(); });
 afterAll(async () => { process.env.RR20_DEMO_AUTH = 'enabled'; process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret'; delete process.env.RR20_DEMO_MODERATOR_TOKEN; await pool.end(); });
 
 describe('demo sign-in guard', () => {
@@ -23,8 +23,25 @@ describe('demo sign-in guard', () => {
     delete process.env.RR20_DEMO_AUTH_SECRET;
     vi.stubEnv('NODE_ENV', 'production');
     process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
-    expect(authStatus().enabled).toBe(false); // never in production
+    expect(authStatus().enabled).toBe(false); // never in production by default
     vi.stubEnv('NODE_ENV', 'test');
+  });
+
+  it('turns on in production only behind the hosted-preview switch and a declared origin', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    expect(authStatus().enabled).toBe(false); // origin alone is not the switch
+    process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
+    expect(authStatus().enabled).toBe(false); // switch missing
+    process.env.RR20_PREVIEW_DEMO_AUTH = 'on';
+    expect(authStatus().enabled).toBe(false); // unknown values read as off
+    process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
+    expect(authStatus().enabled).toBe(true); // switch plus origin
+    delete process.env.RR20_PREVIEW_ORIGIN;
+    expect(authStatus().enabled).toBe(false); // origin back off
+    vi.stubEnv('NODE_ENV', 'test');
+    expect(authStatus().enabled).toBe(true); // outside production the switch is not needed
   });
 
   it('registers accounts only while enabled, mapping reviewer to the candidate role', async () => {
@@ -93,7 +110,7 @@ describe('owner moderation (RR-22)', () => {
     expect(await isOwnerModerator(reviewer!)).toBe(false);
   });
 
-  it('refuses the owner path in production or without the demo setting', async () => {
+  it('refuses the owner path in production or without the demo setting, and allows it behind the preview switch', async () => {
     await seedModerator('Sam Moderator');
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
@@ -102,6 +119,11 @@ describe('owner moderation (RR-22)', () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     vi.stubEnv('NODE_ENV', 'production');
     await expect(ownerSignIn('owner-token-1')).rejects.toThrow('Sign-in is disabled');
+    // RR-23: the hosted-preview switch plus the declared origin reopens the owner path.
+    process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
+    process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
+    const moderatorId = await ownerModeratorId();
+    await expect(ownerSignIn('owner-token-1')).resolves.toBe(moderatorId);
     vi.stubEnv('NODE_ENV', 'test');
   });
 

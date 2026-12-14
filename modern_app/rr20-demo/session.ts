@@ -1,10 +1,12 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import pool from '../src/lib/db';
 import { transaction } from '../rr8/reviews';
+import { previewDemoAuthEnabled } from './preview-auth';
 
 // Fake sign-in for the synthetic RR-20 demo. This is deliberately NOT an authentication
-// mechanism: it only turns on with an explicit setting plus a secret, and the app refuses
-// to start in production or without either. Clerk handles real LinkedIn sign-in later.
+// mechanism: it only turns on with an explicit setting plus a secret, refuses production
+// by default, and reaches a production runtime only behind the hosted-preview switch
+// (RR20_PREVIEW_DEMO_AUTH plus the declared preview origin). Clerk handles real sign-in.
 export const SESSION_COOKIE = 'rr20_demo_session';
 // RR-22: public sign-up offers reviewer and recruiter only. The owner is the sole
 // moderator; the one moderator identity is seeded and protected, never registered or
@@ -20,11 +22,14 @@ export const MODERATOR_TOKEN_ENV = 'RR20_DEMO_MODERATOR_TOKEN';
 export function authStatus() {
   const configured = process.env.RR20_DEMO_AUTH === 'enabled';
   const secret = !!process.env.RR20_DEMO_AUTH_SECRET;
+  const production = process.env.NODE_ENV === 'production';
   return {
     configured,
-    production: process.env.NODE_ENV === 'production',
-    // Sign-in works only with the setting, the secret, and a non-production environment.
-    enabled: configured && secret && process.env.NODE_ENV !== 'production',
+    production,
+    // Sign-in works only with the setting and the secret — outside production always,
+    // and in production only behind the hosted-preview switch (RR-23), which the
+    // startup guard also enforces: switch plus declared preview origin.
+    enabled: configured && secret && (!production || previewDemoAuthEnabled()),
   };
 }
 
@@ -95,7 +100,8 @@ export async function isOwnerModerator(user: SessionUser): Promise<boolean> {
 
 // Owner-only sign-in (RR-22): the token resolves server-side to the configured identity;
 // the user id never comes from the client. Same fake-sign-in contract as the public path:
-// it only works outside production with the demo setting, secret and token configured.
+// it works only with the demo setting, secret and token — and in production only behind
+// the hosted-preview switch (RR-23).
 export async function ownerSignIn(token: string): Promise<number> {
   if (!authStatus().enabled) throw new Error('Sign-in is disabled');
   if (!ownerTokenMatches(token)) throw new Error('That is not the owner token for this demo');

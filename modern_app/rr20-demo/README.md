@@ -40,8 +40,11 @@ data or credentials.
   Any Clerk error — stale token, forged cookie, provider outage — resolves
   to signed-out, and a signed-in but unregistered Clerk session is
   signed-out as far as the app is concerned (fail closed). Production
-  refuses the demo setting and refuses to start without the Clerk keys, so
-  a production-build preview is possible with real keys; enabling both
+  refuses the demo setting unless the hosted-preview switch opts in —
+  `RR20_PREVIEW_DEMO_AUTH=enabled` **and** `RR20_PREVIEW_ORIGIN` together,
+  the exact configuration a hosted synthetic preview (RR-23) runs with —
+  and otherwise refuses to start without the Clerk keys, so a
+  production-build preview is possible with real keys; enabling both
   modes at once is a startup error. Key configuration is runtime-only:
   `proxy.ts` passes the publishable key to `clerkMiddleware` explicitly,
   because Clerk's own middleware reads `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`,
@@ -145,6 +148,39 @@ the provider degrades on-page.
 Never print or commit real key values; pass them through a secure channel
 such as Amp secrets. The publishable key is not a secret (it ships to
 browsers), but the secret key and owner id never appear in logs or output.
+
+## Render hosted preview (RR-23)
+
+A hosted preview runs the same production build in demo mode. The fake
+sign-in is opt-in per deployment, never a default: production refuses to
+start with `RR20_DEMO_AUTH=enabled` unless **both**
+`RR20_PREVIEW_DEMO_AUTH=enabled` and `RR20_PREVIEW_ORIGIN` (the public
+preview origin) are set — the switch defaults to absent, and any value other
+than `enabled` is a startup error. Outside production the switch is inert;
+the dev demo path needs only its own setting.
+
+Environment for the hosted preview (names only; values live in Render env
+vars, never in git):
+
+- `DATABASE_URL` — a dedicated, seeded Postgres (e.g. a free Render Postgres
+  for this preview). Never a shared or production database.
+- `RR20_DEMO_AUTH=enabled`, `RR20_DEMO_AUTH_SECRET`, and
+  `RR20_DEMO_MODERATOR_TOKEN` — the demo session secret and the owner
+  moderation token, both random per deployment.
+- `RR20_PREVIEW_DEMO_AUTH=enabled` and `RR20_PREVIEW_ORIGIN=https://<service>.onrender.com`
+  — the hosted-preview switch and the declared origin (also used for
+  canonical URLs and sitemap).
+- `RR20_SENDER_KEY_SECRET` — required in production for stable anonymous
+  rate buckets; a random value per deployment.
+- `RR20_PEER_TRUST=proxy` — behind Render (and Cloudflare in front of it)
+  client IPs arrive in `cf-connecting-ip`; this is the production-run-time
+  peer-trust mode the rate limits read.
+
+Seed the preview database the same way as locally: provision a disposable
+database from the approved synthetic dump with `rr20-demo/provision-demo.sh`,
+then restore that database into the preview Postgres. Every page is
+`force-dynamic` and `next build` never touches the database, so the same
+branch builds with or without a live database attached.
 
 ## Demo walkthrough
 

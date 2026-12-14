@@ -13,8 +13,9 @@ import { clerkConfigured, ownerClerkUserId } from './clerk-keys';
 // server-configured CLERK_OWNER_USER_ID. Every failure path fails closed.
 
 export type AuthMode = 'demo' | 'clerk' | 'off';
-// Exactly one auth mode is active. The demo path can never enable in production
-// (authStatus().enabled is false there), so production is either real Clerk or nothing.
+// Exactly one auth mode is active. Outside production the demo path needs only its own
+// setting; in production it stays off unless the hosted-preview switch (RR-23) opts the
+// deployment in, so an ordinary production run is either real Clerk or nothing.
 export function authMode(): AuthMode {
   if (authStatus().enabled) return 'demo';
   return clerkConfigured() ? 'clerk' : 'off';
