@@ -52,9 +52,12 @@ a:hover{text-decoration:underline}
 .search-row button span{margin-left:18px}
 .filter-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center;border-top:1px solid var(--line);margin-top:6px;padding:10px 12px 4px}
 .filter-row label{font-size:9px;letter-spacing:.12em;color:var(--ink-3);white-space:nowrap}
-.filter-row select,.filter-row input{background:var(--chip);border:1px solid var(--line);border-radius:5px;color:var(--ink);font:inherit;font-size:12px;padding:7px 8px;max-width:150px;outline:0}
-.filter-row input{flex:1 1 auto;max-width:none}
-.filter-group{display:flex;gap:8px;align-items:center;flex:1 1 100%}
+.filter-row select,.filter-row input{background:var(--chip);border:1px solid var(--line);border-radius:5px;color:var(--ink);font:inherit;font-size:12px;padding:7px 8px;outline:0}
+.filter-row select{max-width:150px}
+/* Each label stays with its control when the row wraps on narrow viewports. */
+.filter-group{display:flex;gap:8px;align-items:center}
+.filter-group.wide{flex:1 1 100%}
+.filter-group.wide input{flex:1}
 .chips{display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end}
 .pagination{display:flex;justify-content:space-between;align-items:center;margin-top:26px;font-size:12px}
 .pagination a{color:var(--accent);font-weight:700}

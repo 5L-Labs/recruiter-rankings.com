@@ -114,13 +114,19 @@ describe('directory joined filters and pagination', () => {
     expect(await allKeys({ q: '', kind: 'firm', region: '', company: '', size: '' })).toEqual([`firm:${firmId}`, 'firm:2']);
     expect(await allKeys({ q: '', kind: 'recruiter', region: '', company: '', size: '' })).toHaveLength(32);
 
-    // Region matches the recruiter's own region and the firm's own region, case-insensitively.
+    // Region matches the recruiter's own region and the firm's own region; region
+    // and size match exactly (case-insensitively), like the facet selects do.
     expect(await allKeys({ q: '', kind: '', region: 'eu', company: '', size: '' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
+    // A NUL byte is stripped before it can reach Postgres, which rejects 0x00.
+    expect(await allKeys({ q: '', kind: '', region: 'EU\u0000', company: '', size: '' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
     // Company matches the recruiter's firm and the firm's own name.
     expect(await allKeys({ q: '', kind: '', region: '', company: 'synthetic', size: '' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
     expect(await allKeys({ q: '', kind: '', region: '', company: 'enterprise', size: '' })).toEqual(['firm:2']);
-    // Firm size matches the firm and the recruiter's company.
-    expect(await allKeys({ q: '', kind: '', region: '', company: '', size: 'small' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
+    // Firm size matches the firm and the recruiter's company, case-insensitively.
+    expect(await allKeys({ q: '', kind: '', region: '', company: '', size: 'small company' })).toEqual([`firm:${firmId}`, `recruiter:${SLUG}`]);
+    // Partial facet values no longer match anything, now that region and size are exact.
+    expect(await allKeys({ q: '', kind: '', region: 'E', company: '', size: '' })).toEqual([]);
+    expect(await allKeys({ q: '', kind: '', region: '', company: '', size: 'company' })).toEqual([]);
 
     // The filtered entries expose the same identity fields the cards render.
     const filtered = (await directoryEntries({ q: '', kind: '', region: 'eu', company: '', size: '' })).entries;
@@ -165,14 +171,14 @@ describe('directory joined filters and pagination', () => {
   it('never lets a filter or page surface a below-threshold aggregate', async () => {
     await approveFirst('recruiter', 4);
     await seedDirectory();
-    const belowThreshold = await directoryEntries({ q: '', kind: 'recruiter', region: 'eu', company: 'synthetic', size: 'small' }, 1);
+    const belowThreshold = await directoryEntries({ q: '', kind: 'recruiter', region: 'eu', company: 'synthetic', size: 'Small company' }, 1);
     expect(belowThreshold.total).toBe(1);
     expect(belowThreshold.entries[0]).not.toHaveProperty('average');
     expect(belowThreshold.entries[0]).not.toHaveProperty('count');
 
     const fifth = await submit(candidates[4], await recruiterId(), score(4));
     await moderate(moderator, fifth, 'approve');
-    const atThreshold = await directoryEntries({ q: '', kind: 'recruiter', region: 'eu', company: 'synthetic', size: 'small' }, 1);
+    const atThreshold = await directoryEntries({ q: '', kind: 'recruiter', region: 'eu', company: 'synthetic', size: 'Small company' }, 1);
     expect(atThreshold.entries[0]).toMatchObject({ average: 4, count: 5 });
   });
 
@@ -181,6 +187,9 @@ describe('directory joined filters and pagination', () => {
       .toEqual({ filters: { q: 'spaced', kind: '', region: 'EU', company: '', size: '' }, page: 1 });
     expect(normalizeDirectoryFilters({ kind: 'firm', page: '2' }))
       .toEqual({ filters: { q: '', kind: 'firm', region: '', company: '', size: '' }, page: 2 });
+    // NUL bytes are stripped everywhere, not trimmed into a Postgres error.
+    expect(normalizeDirectoryFilters({ q: 'bad\u0000name', region: 'EU\u0000' }))
+      .toEqual({ filters: { q: 'badname', kind: '', region: 'EU', company: '', size: '' }, page: 1 });
     const long = 'x'.repeat(300);
     expect(normalizeDirectoryFilters({ q: long }).filters.q).toHaveLength(100);
   });
@@ -204,5 +213,15 @@ describe('directory joined filters and pagination', () => {
     const page2 = await (await directoryApi(new Request('http://test.local/api/directory?page=2'))).json();
     expect(page2).toMatchObject({ page: 2, total: 34 });
     expect(page2.entries).toHaveLength(10);
+
+    // A NUL byte in any param is stripped instead of failing with a 500.
+    const nul = await directoryApi(new Request('http://test.local/api/directory?region=%00&q=%00x'));
+    expect(nul.status).toBe(200);
+    expect(await nul.json()).toMatchObject({ page: 1, total: 0, entries: [] });
+
+    // Repeated params keep the FIRST value, matching the HTML page.
+    const repeated = await (await directoryApi(new Request('http://test.local/api/directory?page=1&page=3'))).json();
+    expect(repeated).toMatchObject({ page: 1, total: 34 });
+    expect(repeated.entries).toEqual((await (await directoryApi(new Request('http://test.local/api/directory?page=1'))).json()).entries);
   });
 });

@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import { canonical } from './origin';
 import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, normalizeDirectoryFilters } from '../listings';
 import { resolveAppSession } from '../app-auth';
@@ -23,6 +24,9 @@ export default async function Directory({ searchParams }: { searchParams: Promis
       if (value) qs.set(key, String(value));
     return `/${qs.size ? `?${qs.toString()}` : ''}`;
   };
+  // An out-of-range page has no content: land on the last real page instead of
+  // showing "Page 4 of 3" next to an empty grid. Filters are preserved.
+  if (total > 0 && page > totalPages) redirect(pageHref(totalPages));
   return <main>
     <Banner error={typeof params.error === 'string' ? params.error : undefined} success={params.signedOut === '1' ? 'Signed out.' : undefined} />
     <section className="intro">
@@ -37,23 +41,29 @@ export default async function Directory({ searchParams }: { searchParams: Promis
           <button type="submit">Find a recruiter <span aria-hidden="true">→</span></button>
         </div>
         <div className="filter-row">
-          <label htmlFor="kind">SHOW</label>
-          <select id="kind" name="kind" defaultValue={filters.kind}>
-            <option value="">Everyone</option>
-            <option value="recruiter">Recruiters only</option>
-            <option value="firm">Firms only</option>
-          </select>
-          <label htmlFor="region">REGION</label>
-          <select id="region" name="region" defaultValue={filters.region}>
-            <option value="">All regions</option>
-            {facets.regions.map(region => <option key={region} value={region}>{region}</option>)}
-          </select>
-          <label htmlFor="size">FIRM SIZE</label>
-          <select id="size" name="size" defaultValue={filters.size}>
-            <option value="">Any size</option>
-            {facets.sizes.map(size => <option key={size} value={size}>{size}</option>)}
-          </select>
           <span className="filter-group">
+            <label htmlFor="kind">SHOW</label>
+            <select id="kind" name="kind" defaultValue={filters.kind}>
+              <option value="">Everyone</option>
+              <option value="recruiter">Recruiters only</option>
+              <option value="firm">Firms only</option>
+            </select>
+          </span>
+          <span className="filter-group">
+            <label htmlFor="region">REGION</label>
+            <select id="region" name="region" defaultValue={filters.region}>
+              <option value="">All regions</option>
+              {facets.regions.map(region => <option key={region} value={region}>{region}</option>)}
+            </select>
+          </span>
+          <span className="filter-group">
+            <label htmlFor="size">FIRM SIZE</label>
+            <select id="size" name="size" defaultValue={filters.size}>
+              <option value="">Any size</option>
+              {facets.sizes.map(size => <option key={size} value={size}>{size}</option>)}
+            </select>
+          </span>
+          <span className="filter-group wide">
             <label htmlFor="company">FIRM NAME</label>
             <input id="company" name="company" defaultValue={filters.company} placeholder="e.g. Becker"/>
           </span>

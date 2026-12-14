@@ -20,6 +20,8 @@ export type DirectoryEntry = {
 
 // Joined directory filters, matching the legacy directories: name search for
 // both kinds, kind selection, company name, region and firm size bucket.
+// q and company match as case-insensitive substrings; region and size match
+// exactly (case-insensitively), because the form offers exact facet values.
 export type DirectoryFilters = {
   q?: string;
   kind?: '' | 'recruiter' | 'firm';
@@ -42,7 +44,9 @@ export type DirectoryPage = {
 // params here, and directoryEntries() normalizes its own arguments the same way.
 export function normalizeDirectoryFilters(raw: Record<string, unknown>): { filters: NormalizedFilters; page: number } {
   const text = (value: unknown, max: number): string => {
-    const s = Array.isArray(value) ? String(value[0] ?? '') : typeof value === 'string' ? value : '';
+    // Strip NUL bytes: Postgres rejects 0x00 in text, so a raw %00 in any
+    // param would otherwise turn into a 500 on both surfaces.
+    const s = (Array.isArray(value) ? String(value[0] ?? '') : typeof value === 'string' ? value : '').replace(/\0/g, '');
     return s.trim().slice(0, max);
   };
   const kindRaw = text(raw.kind, 10);
@@ -70,16 +74,16 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
     WHERE r.public_slug IS NOT NULL
       AND position(lower($1) in lower(r.name)) > 0
       AND ($2 = '' OR position(lower($2) in lower(COALESCE(c.name, ''))) > 0)
-      AND ($3 = '' OR position(lower($3) in lower(COALESCE(r.region, ''))) > 0)
-      AND ($4 = '' OR position(lower($4) in lower(COALESCE(c.size_bucket, ''))) > 0)
+      AND ($3 = '' OR lower(COALESCE(r.region, '')) = lower($3))
+      AND ($4 = '' OR lower(COALESCE(c.size_bucket, '')) = lower($4))
       AND $5 IN ('', 'recruiter')
     UNION ALL
     SELECT 'firm' AS kind, c.id::text AS key, c.name, 'Recruiting firm', c.region, c.size_bucket, true, c.id::int
     FROM companies c
     WHERE position(lower($1) in lower(c.name)) > 0
       AND ($2 = '' OR position(lower($2) in lower(c.name)) > 0)
-      AND ($3 = '' OR position(lower($3) in lower(COALESCE(c.region, ''))) > 0)
-      AND ($4 = '' OR position(lower($4) in lower(COALESCE(c.size_bucket, ''))) > 0)
+      AND ($3 = '' OR lower(COALESCE(c.region, '')) = lower($3))
+      AND ($4 = '' OR lower(COALESCE(c.size_bucket, '')) = lower($4))
       AND $5 IN ('', 'firm')`;
   const args = [f.q, f.company, f.region, f.size, f.kind];
   const count = await pool.query(`SELECT COUNT(*)::int AS total FROM (${matched}) matched`, args);
