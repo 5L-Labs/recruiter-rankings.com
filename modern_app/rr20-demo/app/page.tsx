@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { canonical } from './origin';
-import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, normalizeDirectoryFilters } from '../listings';
+import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, directoryHref, normalizeDirectoryFilters } from '../listings';
 import { resolveAppSession } from '../app-auth';
 
 export const dynamic = 'force-dynamic';
@@ -18,12 +18,9 @@ export default async function Directory({ searchParams }: { searchParams: Promis
   const [{ entries, total }, facets, user] = await Promise.all([directoryEntries(filters, page), directoryFacets(), resolveAppSession()]);
   const totalPages = Math.max(1, Math.ceil(total / DIRECTORY_PAGE_SIZE));
   const filtered = Boolean(filters.q || filters.kind || filters.region || filters.company || filters.size);
-  const pageHref = (target: number) => {
-    const qs = new URLSearchParams();
-    for (const [key, value] of Object.entries({ ...filters, page: target }))
-      if (value) qs.set(key, String(value));
-    return `/${qs.size ? `?${qs.toString()}` : ''}`;
-  };
+  // directoryHref drops the page param on page 1, so an over-range redirect on
+  // a single-page filtered result keeps the filters but loses "&page=1".
+  const pageHref = (target: number) => directoryHref(filters, target);
   // An out-of-range page has no content: land on the last real page instead of
   // showing "Page 4 of 3" next to an empty grid. Filters are preserved.
   if (total > 0 && page > totalPages) redirect(pageHref(totalPages));

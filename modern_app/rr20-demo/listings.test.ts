@@ -2,8 +2,10 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
-import { directoryEntries, directoryFacets, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
+import { directoryEntries, directoryFacets, directoryHref, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
 import { GET as directoryApi } from './app/api/directory/route';
+import robots from './app/robots';
+import { origin } from './app/origin';
 
 const SLUG = 'ab12cd34';
 let firmId: number;
@@ -223,5 +225,79 @@ describe('directory joined filters and pagination', () => {
     const repeated = await (await directoryApi(new Request('http://test.local/api/directory?page=1&page=3'))).json();
     expect(repeated).toMatchObject({ page: 1, total: 34 });
     expect(repeated.entries).toEqual((await (await directoryApi(new Request('http://test.local/api/directory?page=1'))).json()).entries);
+  });
+});
+
+describe('directory hrefs', () => {
+  it('drops the page param on page 1 so redirects and Previous links stay clean', () => {
+    expect(directoryHref()).toBe('/');
+    expect(directoryHref({}, 1)).toBe('/');
+    expect(directoryHref({}, 2)).toBe('/?page=2');
+    expect(directoryHref({ region: 'EU' }, 1)).toBe('/?region=EU');
+    expect(directoryHref({ region: 'EU' }, 3)).toBe('/?region=EU&page=3');
+    expect(directoryHref({ kind: 'firm', size: 'Enterprise' }, 5)).toBe('/?kind=firm&size=Enterprise&page=5');
+  });
+
+  it('normalizes and URL-encodes filters like the surfaces do', () => {
+    expect(directoryHref({ region: ' E ' }, 2)).toBe('/?region=E&page=2');
+    expect(directoryHref({ q: 'a & b' }, 1)).toBe('/?q=a+%26+b');
+    expect(directoryHref({ region: 'EU\u0000' }, 2)).toBe('/?region=EU&page=2');
+  });
+
+  it('never emits page=1', () => {
+    for (const page of [1, 0, -3, Number.NaN]) {
+      // Anything that resolves to page 1 keeps the filters and drops the param.
+      expect(directoryHref({ region: 'EU' }, page)).toBe('/?region=EU');
+      expect(directoryHref({ kind: 'firm' }, page)).toBe('/?kind=firm');
+    }
+  });
+});
+
+describe('robots.txt', () => {
+  const PRIVATE = ['/moderate', '/api', '/signin', '/register', '/submit', '/feedback'];
+  const PUBLIC = ['/', '/recruiter', '/firm', '/methodology'];
+
+  // Next types the rule group as `T | T[] | undefined` at every field; flatten it.
+  function rules() {
+    const r = robots();
+    const rule = Array.isArray(r.rules) ? r.rules[0] : r.rules;
+    if (!rule) throw new Error('robots.txt must define one rule group');
+    const list = (value: string | string[] | undefined) => (Array.isArray(value) ? value : value ? [value] : []);
+    return {
+      userAgent: Array.isArray(rule.userAgent) ? rule.userAgent[0] : rule.userAgent,
+      allow: list(rule.allow),
+      disallow: list(rule.disallow),
+      sitemap: r.sitemap,
+    };
+  }
+
+  it('allows only the public surfaces', () => {
+    const rule = rules();
+    expect(rule.userAgent).toBe('*');
+    expect(rule.allow).toEqual(PUBLIC);
+  });
+
+  it('resolves every route by robots precedence: public to Allow, private to Disallow', () => {
+    const { allow, disallow } = rules();
+    const resolve = (path: string) => {
+      // Longest matching rule wins; '/' matches everything.
+      const matching = [
+        ...allow.map(entry => ({ entry, allowed: true })),
+        ...disallow.map(entry => ({ entry, allowed: false })),
+      ].filter(({ entry }) => entry === '/' || path.startsWith(entry));
+      return matching.sort((a, b) => b.entry.length - a.entry.length)[0];
+    };
+    for (const path of PRIVATE) {
+      expect(resolve(path)?.allowed, `${path} must resolve to Disallow`).toBe(false);
+      expect(allow).not.toContain(path);
+    }
+    for (const path of PUBLIC) expect(resolve(path)?.allowed, `${path} must resolve to Allow`).toBe(true);
+  });
+
+  it('points at the sitemap on the configured origin, never a hard-coded host', () => {
+    // The suite runs with no RR20_PREVIEW_ORIGIN, so origin is the localhost
+    // default: only the configured origin can satisfy this, not a baked-in host.
+    expect(rules().sitemap).toBe(`${origin}/sitemap.xml`);
+    expect(rules().sitemap).not.toContain('onrender.com');
   });
 });

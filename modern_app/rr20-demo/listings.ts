@@ -63,6 +63,18 @@ export function normalizeDirectoryFilters(raw: Record<string, unknown>): { filte
   };
 }
 
+// Canonical href for the directory with these filters and page. Page 1 drops
+// the page param entirely, so Previous links and out-of-range redirects on
+// single-page results never carry a redundant page=1.
+export function directoryHref(raw: DirectoryFilters = {}, page = 1): string {
+  const { filters: f, page: pageNo } = normalizeDirectoryFilters({ ...raw, page });
+  const qs = new URLSearchParams();
+  for (const [key, value] of Object.entries(f))
+    if (value) qs.set(key, value);
+  if (pageNo > 1) qs.set('page', String(pageNo));
+  return `/${qs.size ? `?${qs.toString()}` : ''}`;
+}
+
 export async function directoryEntries(filters: DirectoryFilters = {}, page = 1): Promise<DirectoryPage> {
   const { filters: f, page: pageNo } = normalizeDirectoryFilters({ ...filters, page });
   const aggregates = new Map<string, TargetAggregate>([]);
