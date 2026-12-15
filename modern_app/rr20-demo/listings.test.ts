@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
 import { directoryEntries, directoryFacets, directoryHref, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
@@ -296,8 +296,26 @@ describe('robots.txt', () => {
 
   it('points at the sitemap on the configured origin, never a hard-coded host', () => {
     // The suite runs with no RR20_PREVIEW_ORIGIN, so origin is the localhost
-    // default: only the configured origin can satisfy this, not a baked-in host.
+    // fallback: this pins the fallback case. The next test pins that a
+    // configured origin wins, which is what rules out a baked-in host.
     expect(rules().sitemap).toBe(`${origin}/sitemap.xml`);
     expect(rules().sitemap).not.toContain('onrender.com');
+  });
+
+  it('builds the sitemap URL from RR20_PREVIEW_ORIGIN, not a baked-in host', async () => {
+    // `origin` is a module-level constant read at import time, so prove the app
+    // honors the configured origin by re-importing the route with it set: a
+    // hard-coded sitemap host (the localhost fallback included) fails here.
+    const saved = process.env.RR20_PREVIEW_ORIGIN;
+    process.env.RR20_PREVIEW_ORIGIN = 'https://configured-origin.example';
+    try {
+      vi.resetModules();
+      const fresh = (await import('./app/robots')).default;
+      expect(fresh().sitemap).toBe('https://configured-origin.example/sitemap.xml');
+    } finally {
+      if (saved === undefined) delete process.env.RR20_PREVIEW_ORIGIN;
+      else process.env.RR20_PREVIEW_ORIGIN = saved;
+      vi.resetModules();
+    }
   });
 });
