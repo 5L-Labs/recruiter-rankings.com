@@ -378,4 +378,45 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
       .toEqual({ kind: 'firm', id: firm, count: 5, average: 5 });
     expect(aggregates.find(aggregate => aggregate.kind === 'recruiter' && aggregate.id === alice)).toBeUndefined();
   });
+
+  it('never lets a hidden dimension cell leak through the firm cell (audit probe)', async () => {
+    const firm = await insertCompany('Cell Leak Firm');
+    const bob = await insertRecruiter({ name: 'Cell Bob', slug: 'CELL-BOB', companyId: firm });
+    const carol = await insertRecruiter({ name: 'Cell Carol', slug: 'CELL-CAROL', companyId: firm });
+    // Bob publishes overall — five contributors, all rating 5 — but only two of them
+    // score role_clarity, both 1, so that cell stays hidden on his own profile. The
+    // other three score responsiveness only, which also stays below the cell bar.
+    for (const [index, candidate] of candidates.entries()) {
+      const id = await submit(candidate, bob,
+        index < 2 ? { rating: 5, dimensions: { role_clarity: 1 } } : { rating: 5, dimensions: { responsiveness: 5 } });
+      await moderate(moderator, id, 'approve');
+    }
+    expect(await anonymousListing('CELL-BOB')).toEqual({
+      slug: 'CELL-BOB', displayName: 'Cell Bob', count: 5, average: 5, dimensions: published(),
+    });
+    // The firm's cells show nothing yet: Bob's are hidden, and the old code would
+    // have averaged his two role_clarity scores into the firm cell once a published
+    // sibling arrived.
+    expect(await anonymousFirmListing(firm)).toEqual({
+      id: firm, displayName: 'Cell Leak Firm', count: 5, average: 5, dimensions: published(),
+    });
+    // Carol publishes the same dimension on her own: five contributors, all scoring
+    // role_clarity 5. Her profile cell — and only hers — may feed the firm's.
+    for (const candidate of candidates) {
+      const id = await submit(candidate, carol, { rating: 5, dimensions: { role_clarity: 5 } });
+      await moderate(moderator, id, 'approve');
+    }
+    expect(await anonymousListing('CELL-CAROL')).toEqual({
+      slug: 'CELL-CAROL', displayName: 'Cell Carol', count: 5, average: 5,
+      dimensions: published({ role_clarity: 5 }),
+    });
+    // The firm's role_clarity cell equals the published sibling's cell — 5, not the
+    // 3.857 the old cell showed by averaging in Bob's hidden one, which integer
+    // arithmetic would have recovered as exactly 1.0. Responsiveness stays null:
+    // its only cell, Bob's, is hidden, so there is nothing published to roll up.
+    expect(await anonymousFirmListing(firm)).toEqual({
+      id: firm, displayName: 'Cell Leak Firm', count: 10, average: 5,
+      dimensions: published({ role_clarity: 5 }),
+    });
+  });
 });

@@ -171,12 +171,27 @@ async function listing(kind: Target['kind'], identifier: string | number) {
     WHERE r.status = 'approved' AND s.company_id IS NOT NULL
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
     GROUP BY s.company_id HAVING COUNT(DISTINCT s.contributor_id) >= 5
+  ), component_cells AS (
+    -- Audit (RR-10 dimension cells): every dimension has its own threshold, so a
+    -- published recruiter can still hide a single cell — too few of its reviewers
+    -- scored that dimension. A firm's dimension cell may draw only on component
+    -- cells that clear the five-distinct-contributor bar on their own; otherwise
+    -- subtracting a sibling's published cell from the firm's would recover the
+    -- hidden one, exactly, because scores are integers.
+    SELECT s.recruiter_id, s.company_id, m.dimension
+      FROM rr8_slots s
+      JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+      JOIN rr8_metrics m ON m.review_id = r.id
+      WHERE r.status = 'approved'
+        AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+      GROUP BY s.recruiter_id, s.company_id, m.dimension
+      HAVING COUNT(DISTINCT s.contributor_id) >= 5
   ), eligible AS (
     -- RR-10: a firm's aggregate rolls up the approved reviews of its recruiters, not
     -- just the rare reviews addressed to the firm directly. The threshold counts
     -- DISTINCT contributors everywhere: rows multiply when a few people review several
     -- recruiters of the same firm, but distinct people do not.
-    SELECT r.id, r.rating, s.contributor_id FROM rr8_slots s JOIN target t
+    SELECT r.id, r.rating, s.recruiter_id, s.company_id, s.contributor_id FROM rr8_slots s JOIN target t
       ON (($1 = 'recruiter' AND s.recruiter_id = t.id)
         OR ($1 = 'firm' AND (
             (s.company_id = t.id AND t.id IN (SELECT company_id FROM published_direct))
@@ -189,7 +204,17 @@ async function listing(kind: Target['kind'], identifier: string | number) {
   ), overall AS (
     SELECT COUNT(*)::int count, COUNT(DISTINCT contributor_id)::int contributors, AVG(rating)::float average FROM eligible
   ), dimensions AS (SELECT m.dimension, AVG(m.score)::float average FROM rr8_metrics m
-    JOIN eligible e ON e.id = m.review_id GROUP BY m.dimension HAVING COUNT(DISTINCT e.contributor_id) >= 5)
+    JOIN eligible e ON e.id = m.review_id
+    -- A firm's cell draws only on component cells that publish on their own (RR-10
+    -- audit): each dimension carries its own threshold, so the overall fix alone
+    -- would still let a hidden cell shift the firm average and be recovered by
+    -- subtraction. A recruiter's own profile cell needs no such filter — it is the
+    -- component.
+    WHERE $1 = 'recruiter' OR EXISTS (SELECT 1 FROM component_cells c
+      WHERE c.dimension = m.dimension
+        AND ((e.recruiter_id IS NOT NULL AND c.recruiter_id = e.recruiter_id)
+          OR (e.company_id IS NOT NULL AND c.company_id = e.company_id)))
+    GROUP BY m.dimension HAVING COUNT(DISTINCT e.contributor_id) >= 5)
   SELECT t.id, t.name, t.public_slug, o.count, o.contributors, o.average,
     COALESCE((SELECT json_object_agg(dimension, average) FROM dimensions), '{}'::json) dimensions
   FROM target t CROSS JOIN overall o`, [kind, identifier]);
