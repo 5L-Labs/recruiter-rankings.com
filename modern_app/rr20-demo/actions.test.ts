@@ -141,6 +141,25 @@ describe('public sign-in action', () => {
     expect(jar.has(SESSION_COOKIE)).toBe(false);
   });
 
+  it('never resolves an account that registered itself, only seeded fixture personas', async () => {
+    // Self-registered accounts carry the same pickable roles but are not fixtures —
+    // the audit probe: the picker must not hand out their sessions by id.
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter');
+    // A fixture persona as the provisioner seeds it: the only kind the picker offers.
+    const { rows } = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
+      VALUES ('fixture-persona-1', 'candidate', now(), now()) RETURNING id::int AS id`);
+    await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name, fixture) VALUES ($1, $2, true)', [rows[0].id, 'Seed Reviewer 7']);
+    expect(await redirected(signInAction(form({ existingUserId: String(reviewer) }))))
+      .toBe(errorUrl('/signin', 'Unknown account'));
+    expect(await redirected(signInAction(form({ existingUserId: String(recruiter) }))))
+      .toBe(errorUrl('/signin', 'Unknown account'));
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
+    // The seeded persona still resolves and signs in.
+    expect(await redirected(signInAction(form({ existingUserId: String(rows[0].id) })))).toBe('/');
+    expect(jar.get(SESSION_COOKIE)).toBe(sessionValue(rows[0].id));
+  });
+
   it('signs the owner in only with the configured token, never a wrong or empty one', async () => {
     const owner = await seedModerator('Sam Moderator', true);
     expect(await redirected(signInAction(form({ ownerToken: 'wrong' }))))
@@ -457,6 +476,10 @@ describe('clerk mode at the action boundary', () => {
     delete process.env.CLERK_PUBLISHABLE_KEY;
     delete process.env.CLERK_SECRET_KEY;
     delete process.env.CLERK_OWNER_USER_ID;
+    // Tests in this describe may flip the demo picker on to probe it; never leak that.
+    delete process.env.RR20_DEMO_AUTH;
+    delete process.env.RR20_DEMO_AUTH_SECRET;
+    delete process.env.RR20_DEMO_MODERATOR_TOKEN;
   });
 
   it('refuses the fake sign-in form, and never mints a session or account', async () => {
@@ -503,6 +526,13 @@ describe('clerk mode at the action boundary', () => {
     // Registering again resolves to the same account instead of creating a second one.
     expect(await redirected(registerClerkUserAction(form({ role: 'recruiter' })))).toBe('/');
     expect((await pool.query('SELECT count(*)::int AS count FROM users')).rows[0].count).toBe(1);
+    // The audit probe: even with the demo picker switched on, that Clerk-registered
+    // account — a real candidate, not a seeded fixture — is unreachable by id.
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    expect(await redirected(signInAction(form({ existingUserId: String(row.id) }))))
+      .toBe(errorUrl('/signin', 'Unknown account'));
+    expect(jar.has(SESSION_COOKIE)).toBe(false);
   });
 
   it('never lets the configured owner be re-registered as a lesser role', async () => {

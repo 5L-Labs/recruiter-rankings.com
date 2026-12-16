@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { authStatus, parseSessionValue, sessionValue, resolveSession, registerDemoUser, demoAccounts, ownerSignIn, isOwnerModerator, ownerModeratorId, SESSION_COOKIE } from './session';
 
@@ -11,6 +11,17 @@ beforeAll(async () => {
   process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
 });
 beforeEach(async () => { delete process.env.RR20_DEMO_AUTH; delete process.env.RR20_DEMO_AUTH_SECRET; delete process.env.RR20_DEMO_MODERATOR_TOKEN; delete process.env.RR20_PREVIEW_DEMO_AUTH; delete process.env.RR20_PREVIEW_ORIGIN; await resetDb(); });
+// The guard tests stub NODE_ENV and set the hosted-preview switch; clear both after
+// every test so no later test (or file sharing this process) starts from a leftover
+// production or preview-switch configuration.
+afterEach(() => {
+  vi.unstubAllEnvs();
+  delete process.env.RR20_PREVIEW_DEMO_AUTH;
+  delete process.env.RR20_PREVIEW_ORIGIN;
+  delete process.env.RR20_DEMO_AUTH;
+  delete process.env.RR20_DEMO_AUTH_SECRET;
+  delete process.env.RR20_DEMO_MODERATOR_TOKEN;
+});
 afterAll(async () => { process.env.RR20_DEMO_AUTH = 'enabled'; process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret'; delete process.env.RR20_DEMO_MODERATOR_TOKEN; await pool.end(); });
 
 describe('demo sign-in guard', () => {

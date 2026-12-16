@@ -85,9 +85,13 @@ export async function signInAction(form: FormData) {
   if (typeof existing === 'string' && existing !== '') {
     const candidateId = Number(existing);
     if (!Number.isSafeInteger(candidateId) || candidateId <= 0) back(path, 'Unknown account');
-    // Server-side check: only reviewer and recruiter accounts can be picked. The protected
-    // owner moderator is never reachable through account selection or an id (RR-22).
-    const found = await pool.query('SELECT role FROM users WHERE id = $1', [candidateId]);
+    // Server-side check: only a seeded fixture persona with a pickable role can be
+    // picked. A form-registered or Clerk-registered account — same roles, never a
+    // fixture — and the protected owner moderator are all unreachable through account
+    // selection or an id (RR-22, RR-10 audit).
+    const found = await pool.query(
+      `SELECT u.role FROM users u JOIN rr20_demo_profiles p ON p.user_id = u.id
+       WHERE u.id = $1 AND p.fixture`, [candidateId]);
     if (!found.rowCount || !['candidate', 'recruiter'].includes(String(found.rows[0].role))) back(path, 'Unknown account');
     userId = candidateId;
   } else {

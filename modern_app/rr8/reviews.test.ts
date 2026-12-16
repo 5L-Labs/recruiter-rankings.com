@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
-import { anonymousFirmListing, anonymousListing, edit, moderate, permanentlyDelete, submit, submitFirm, DIMENSIONS, type Actor } from './reviews';
+import { anonymousFirmListing, anonymousListing, edit, eligibleAggregates, moderate, permanentlyDelete, submit, submitFirm, DIMENSIONS, type Actor } from './reviews';
 import { quarantine, liftQuarantine } from './quarantine';
 let recruiter: number;
 let candidates: Actor[];
@@ -266,18 +266,28 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
         await moderate(moderator, id, 'approve');
       }
     expect(await anonymousFirmListing(firm)).toEqual({ id: firm, displayName: 'Rollup Firm' });
-    // A fifth distinct contributor is what publishes the firm — and each dimension
-    // still needs five distinct contributors of its own.
+    // A fifth distinct contributor reviewing one recruiter publishes that recruiter — and
+    // only that recruiter's reviews reach the firm, while its hidden siblings stay out.
+    // Each dimension still needs five distinct contributors of its own.
     for (let i = 2; i < 5; i++) {
-      const id = await submit(candidates[i], team[i - 2], { rating: 5, dimensions: { responsiveness: 5 } });
+      const id = await submit(candidates[i], team[0], { rating: 5, dimensions: { responsiveness: 5 } });
       await moderate(moderator, id, 'approve');
     }
     expect(await anonymousFirmListing(firm)).toEqual({
-      id: firm, displayName: 'Rollup Firm', count: 9, average: 5,
+      id: firm, displayName: 'Rollup Firm', count: 5, average: 5,
       dimensions: published({ responsiveness: 5 }),
     });
-    // RR-19: quarantining one contributor pulls the firm back under the threshold and
-    // blocks their new submissions; lifting does not republish (reviews stay pending).
+    // The audit invariant: the firm publishes exactly the published recruiter's numbers,
+    // so subtracting it from the rollup leaves zero residual — the hidden siblings, two
+    // contributors each, cannot be recovered from any public surface.
+    expect(await anonymousListing('ROLLUP-0')).toEqual({
+      slug: 'ROLLUP-0', displayName: 'Rollup Recruiter 0', count: 5, average: 5,
+      dimensions: published({ responsiveness: 5 }),
+    });
+    expect(await anonymousListing('ROLLUP-1')).toEqual({ slug: 'ROLLUP-1', displayName: 'Rollup Recruiter 1' });
+    // RR-19: quarantining one contributor pulls the published recruiter back under the
+    // threshold — and the firm with it — and blocks their new submissions; lifting does
+    // not republish (reviews stay pending).
     await quarantine(moderator, candidates[0].userId, 'synthetic test quarantine');
     expect(await anonymousFirmListing(firm)).toEqual({ id: firm, displayName: 'Rollup Firm' });
     await expect(submit(candidates[0], team[0], score(5))).rejects.toThrow('Quarantined');
@@ -287,7 +297,7 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
       WHERE s.contributor_id = $1 AND r.status = 'pending' ORDER BY r.id`, [candidates[0].userId])).rows;
     for (const row of demoted) await moderate(moderator, row.id, 'approve');
     expect(await anonymousFirmListing(firm)).toEqual({
-      id: firm, displayName: 'Rollup Firm', count: 9, average: 5,
+      id: firm, displayName: 'Rollup Firm', count: 5, average: 5,
       dimensions: published({ responsiveness: 5 }),
     });
   });
@@ -296,25 +306,76 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
     const firm = await insertCompany('Combined Firm');
     const r1 = await insertRecruiter({ name: 'Combined One', slug: 'COMBINED-1', companyId: firm });
     const r2 = await insertRecruiter({ name: 'Combined Two', slug: 'COMBINED-2', companyId: firm });
-    // Four contributors review the firm's recruiters; the firm itself stays hidden.
-    for (let i = 0; i < 4; i++)
-      for (const target of [r1, r2]) {
-        const id = await submit(candidates[i], target, { rating: 4, dimensions: { responsiveness: 4 } });
-        await moderate(moderator, id, 'approve');
-      }
+    // Four contributors review r1: below the threshold, so nothing publishes yet.
+    for (let i = 0; i < 4; i++) {
+      const id = await submit(candidates[i], r1, { rating: 4, dimensions: { responsiveness: 4 } });
+      await moderate(moderator, id, 'approve');
+    }
     expect(await anonymousFirmListing(firm)).toEqual({ id: firm, displayName: 'Combined Firm' });
-    // The fifth contributor reviews the firm directly — the same contributor to the rollup.
-    const direct = await submitFirm(candidates[4], firm, { rating: 4, dimensions: { responsiveness: 4 } });
-    await moderate(moderator, direct, 'approve');
+    // The fifth contributor's review publishes r1 — and the same five review the firm
+    // directly, so the direct group qualifies to publish on its own too.
+    const fifth = await submit(candidates[4], r1, { rating: 4, dimensions: { responsiveness: 4 } });
+    await moderate(moderator, fifth, 'approve');
+    for (const candidate of candidates) {
+      const id = await submitFirm(candidate, firm, { rating: 5, dimensions: { responsiveness: 5 } });
+      await moderate(moderator, id, 'approve');
+    }
+    // Two contributors review r2: below the threshold, so r2 stays out of the rollup —
+    // were it counted, the firm would show count 12 / average 3.83 instead.
+    for (const candidate of candidates.slice(0, 2)) {
+      const id = await submit(candidate, r2, { rating: 1, dimensions: { responsiveness: 1 } });
+      await moderate(moderator, id, 'approve');
+    }
+    expect(await anonymousFirmListing(firm)).toEqual({
+      id: firm, displayName: 'Combined Firm', count: 10, average: 4.5,
+      dimensions: published({ responsiveness: 4.5 }),
+    });
+    expect(await anonymousListing('COMBINED-1')).toEqual({
+      slug: 'COMBINED-1', displayName: 'Combined One', count: 5, average: 4,
+      dimensions: published({ responsiveness: 4 }),
+    });
+    expect(await anonymousListing('COMBINED-2')).toEqual({ slug: 'COMBINED-2', displayName: 'Combined Two' });
     // The same people's reviews of an unrelated independent recruiter stay out of the rollup.
     for (const candidate of candidates) {
       const id = await submit(candidate, recruiter, score(4));
       await moderate(moderator, id, 'approve');
     }
     expect(await anonymousFirmListing(firm)).toEqual({
-      id: firm, displayName: 'Combined Firm', count: 9, average: 4,
-      dimensions: published({ responsiveness: 4 }),
+      id: firm, displayName: 'Combined Firm', count: 10, average: 4.5,
+      dimensions: published({ responsiveness: 4.5 }),
     });
     expect(await anonymousListing('RR-0001')).toEqual({ ...hidden, count: 5, average: 4, dimensions: published({ responsiveness: 4 }) });
+  });
+
+  it('never lets a below-threshold sibling leak through the firm rollup (audit probe)', async () => {
+    const firm = await insertCompany('Subtraction Firm');
+    const bob = await insertRecruiter({ name: 'Published Bob', slug: 'PUBLISHED-BOB', companyId: firm });
+    const alice = await insertRecruiter({ name: 'Hidden Alice', slug: 'HIDDEN-ALICE', companyId: firm });
+    // Bob publishes: five distinct contributors, all rating 5.
+    for (const candidate of candidates) {
+      const id = await submit(candidate, bob, { rating: 5, dimensions: { responsiveness: 5 } });
+      await moderate(moderator, id, 'approve');
+    }
+    const firmBefore = await anonymousFirmListing(firm);
+    // Alice stays below the threshold: four contributors rating 1, 2, 1, 1 — the exact
+    // probe the audit used, whose average (1.25) the old rollup recovered by subtraction.
+    for (const [index, rating] of [1, 2, 1, 1].entries()) {
+      const id = await submit(candidates[index], alice, { rating, dimensions: { responsiveness: rating } });
+      await moderate(moderator, id, 'approve');
+    }
+    expect(await anonymousListing('HIDDEN-ALICE')).toEqual({ slug: 'HIDDEN-ALICE', displayName: 'Hidden Alice' });
+    // The firm's public surface did not move: it shows exactly the published component,
+    // so subtracting Bob leaves zero residual and Alice's scores stay unrecoverable.
+    expect(await anonymousFirmListing(firm)).toEqual(firmBefore);
+    expect(firmBefore).toEqual({
+      id: firm, displayName: 'Subtraction Firm', count: 5, average: 5,
+      dimensions: published({ responsiveness: 5 }),
+    });
+    // The directory's source agrees: the firm row is Bob's published numbers, not the
+    // old count 9 / average 3.33, and Alice has no aggregate row at all.
+    const aggregates = await eligibleAggregates();
+    expect(aggregates.find(aggregate => aggregate.kind === 'firm' && aggregate.id === firm))
+      .toEqual({ kind: 'firm', id: firm, count: 5, average: 5 });
+    expect(aggregates.find(aggregate => aggregate.kind === 'recruiter' && aggregate.id === alice)).toBeUndefined();
   });
 });

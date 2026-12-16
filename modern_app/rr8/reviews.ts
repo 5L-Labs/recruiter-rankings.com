@@ -154,6 +154,23 @@ async function listing(kind: Target['kind'], identifier: string | number) {
     SELECT id, name, public_slug FROM recruiters WHERE $1 = 'recruiter' AND public_slug = $2::text
     UNION ALL
     SELECT id, name, NULL::varchar AS public_slug FROM companies WHERE $1 = 'firm' AND id::text = $2::text
+  ), published_recruiter AS (
+    -- Audit (RR-10 firm rollup): a firm rolls up only components that publish on
+    -- their own — reviews of recruiters whose own profile clears the five-distinct-
+    -- contributor threshold, and firm-direct reviews only when that group clears it
+    -- alone. Otherwise subtracting a published recruiter from the firm total would
+    -- recover a hidden sibling's exact overall and per-dimension scores.
+    SELECT s.recruiter_id FROM rr8_slots s
+    JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+    WHERE r.status = 'approved' AND s.recruiter_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+    GROUP BY s.recruiter_id HAVING COUNT(DISTINCT s.contributor_id) >= 5
+  ), published_direct AS (
+    SELECT s.company_id FROM rr8_slots s
+    JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+    WHERE r.status = 'approved' AND s.company_id IS NOT NULL
+      AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+    GROUP BY s.company_id HAVING COUNT(DISTINCT s.contributor_id) >= 5
   ), eligible AS (
     -- RR-10: a firm's aggregate rolls up the approved reviews of its recruiters, not
     -- just the rare reviews addressed to the firm directly. The threshold counts
@@ -161,8 +178,10 @@ async function listing(kind: Target['kind'], identifier: string | number) {
     -- recruiters of the same firm, but distinct people do not.
     SELECT r.id, r.rating, s.contributor_id FROM rr8_slots s JOIN target t
       ON (($1 = 'recruiter' AND s.recruiter_id = t.id)
-        OR ($1 = 'firm' AND (s.company_id = t.id
-          OR s.recruiter_id IN (SELECT rc.id FROM recruiters rc WHERE rc.company_id = t.id))))
+        OR ($1 = 'firm' AND (
+            (s.company_id = t.id AND t.id IN (SELECT company_id FROM published_direct))
+            OR (s.recruiter_id IN (SELECT rc.id FROM recruiters rc WHERE rc.company_id = t.id)
+              AND s.recruiter_id IN (SELECT recruiter_id FROM published_recruiter)))))
     JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
     WHERE r.status = 'approved'
       -- RR-19: an active quarantine removes every contribution of the quarantined account.
@@ -193,14 +212,27 @@ export async function eligibleAggregates(): Promise<TargetAggregate[]> {
     JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
     WHERE r.status = 'approved'
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+  ), published_recruiter AS (
+    -- Audit (RR-10 firm rollup): only recruiters that publish their own aggregate —
+    -- and firm-direct groups that publish alone — enter a firm rollup, so no hidden
+    -- group can be recovered by subtracting published siblings from the firm total.
+    SELECT e.recruiter_id FROM eligible e WHERE e.recruiter_id IS NOT NULL
+    GROUP BY e.recruiter_id HAVING COUNT(DISTINCT e.contributor_id) >= 5
+  ), published_direct AS (
+    SELECT e.company_id FROM eligible e WHERE e.company_id IS NOT NULL
+    GROUP BY e.company_id HAVING COUNT(DISTINCT e.contributor_id) >= 5
   ), firm_rollup AS (
-    -- listing('firm') aggregates direct firm reviews plus the reviews of the firm's
-    -- recruiters; the directory card must show exactly the same number.
+    -- listing('firm') aggregates the firm's published recruiters plus its direct
+    -- reviews when that group publishes alone; the directory card must show exactly
+    -- the same number.
     SELECT firm_id, COUNT(*)::int AS count, AVG(rating)::float AS average FROM (
-      SELECT e.company_id AS firm_id, e.contributor_id, e.rating FROM eligible e WHERE e.company_id IS NOT NULL
+      SELECT e.company_id AS firm_id, e.contributor_id, e.rating FROM eligible e
+        JOIN published_direct d ON d.company_id = e.company_id
       UNION ALL
       SELECT rc.company_id AS firm_id, e.contributor_id, e.rating FROM eligible e
-        JOIN recruiters rc ON rc.id = e.recruiter_id WHERE rc.company_id IS NOT NULL
+        JOIN recruiters rc ON rc.id = e.recruiter_id
+        JOIN published_recruiter p ON p.recruiter_id = e.recruiter_id
+      WHERE rc.company_id IS NOT NULL
     ) rolled GROUP BY firm_id HAVING COUNT(DISTINCT contributor_id) >= 5
   )
   SELECT 'recruiter' AS kind, e.recruiter_id::int AS id, COUNT(*)::int AS count, AVG(e.rating)::float AS average
