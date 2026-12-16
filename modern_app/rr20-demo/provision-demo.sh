@@ -53,6 +53,8 @@ echo "== seeding demo display names and protecting the owner moderator =="
 # moderator role from the legacy data is demoted before the marker is written,
 # and the account picker can never offer it. The owner signs in with the token
 # from RR20_DEMO_MODERATOR_TOKEN, never through public sign-up or the picker.
+# RR-10 item 1: every seeded persona is marked fixture, so the account picker lists
+# only the fixture — accounts created through the sign-up UI are never offered.
 psql "$target" -X -v ON_ERROR_STOP=1 -q <<'SQL'
 UPDATE users SET role = 'candidate'
 WHERE role = 'moderator' AND id <> (SELECT min(id) FROM users WHERE role = 'moderator');
@@ -60,18 +62,28 @@ INSERT INTO rr20_demo_owner_moderator (user_id)
 SELECT min(id) FROM users WHERE role = 'moderator'
 HAVING min(id) IS NOT NULL
 ON CONFLICT (user_id) DO NOTHING;
-INSERT INTO rr20_demo_profiles (user_id, display_name)
-SELECT id, 'Demo Moderator' FROM users WHERE role = 'moderator';
-INSERT INTO rr20_demo_profiles (user_id, display_name)
-SELECT id, 'Seed Reviewer ' || lpad(row_number() OVER (ORDER BY id)::text, 2, '0')
+INSERT INTO rr20_demo_profiles (user_id, display_name, fixture)
+SELECT id, 'Demo Moderator', true FROM users WHERE role = 'moderator';
+INSERT INTO rr20_demo_profiles (user_id, display_name, fixture)
+SELECT id, 'Seed Reviewer ' || lpad(row_number() OVER (ORDER BY id)::text, 2, '0'), true
 FROM users WHERE role = 'candidate'
 ON CONFLICT (user_id) DO NOTHING;
 SQL
+
+echo "== RR-10 item 3: dimension-coverage supplement for F7BCFF75 (Cornelius Welch) =="
+# Six fixture personas with one approved review each, all eight dimensions, varied
+# dates/ratings/outcomes — brings the demo profile's every dimension over the
+# five-distinct-contributor threshold without touching converted legacy rows.
+psql "$target" -X -1 -v ON_ERROR_STOP=1 -q -f rr20-demo/seed-supplement.sql
 
 echo "== conversion marker =="
 psql "$target" -X -c "SELECT * FROM rr8_conversion"
 echo "== owner moderator (marker + role) =="
 psql "$target" -X -c "SELECT m.user_id, u.role FROM rr20_demo_owner_moderator m JOIN users u ON u.id = m.user_id"
+echo "== fixture personas =="
+psql "$target" -X -c "SELECT count(*) AS fixture_personas FROM rr20_demo_profiles WHERE fixture"
+echo "== F7BCFF75 dimensions over the threshold =="
+psql "$target" -X -c "SELECT m.dimension, count(DISTINCT s.contributor_id) AS contributors FROM rr8_metrics m JOIN rr8_reviews r ON r.id = m.review_id JOIN rr8_slots s ON s.id = r.slot_id WHERE s.recruiter_id = (SELECT id FROM recruiters WHERE public_slug = 'F7BCFF75') AND r.status = 'approved' GROUP BY m.dimension ORDER BY m.dimension"
 echo "== store counts =="
 psql "$target" -X -c \
   "SELECT (SELECT count(*) FROM rr8_slots) AS slots, (SELECT count(*) FROM rr8_reviews) AS reviews, (SELECT count(*) FROM rr8_metrics) AS metrics"

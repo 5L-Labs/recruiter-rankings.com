@@ -15,8 +15,8 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
   const query = await searchParams;
   const auth = appAuthStatus();
   const user = await resolveAppSession();
-  const denial = auth.mode === 'clerk'
-    ? <>Sign in with the one configured owner Clerk account to open the moderation dashboard; everyone else is refused.</>
+  const denial = auth.clerk
+    ? <>Sign in with the one configured owner Clerk account to open the moderation dashboard{auth.demo ? '; the demo owner can also use the moderation token' : ''}. Everyone else is refused.</>
     : <><Link href="/signin">Owner sign-in</Link> (moderation token) is required to open the moderation dashboard.</>;
   if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>

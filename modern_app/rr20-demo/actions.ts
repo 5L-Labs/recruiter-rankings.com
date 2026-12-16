@@ -3,18 +3,21 @@
 import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import pool from '../src/lib/db';
-import { SESSION_COOKIE, sessionValue, registerDemoUser, ownerSignIn, type DemoRole, type SessionUser } from './session';
-import { resolveAppSession, isAppOwnerModerator, authMode, registerClerkUser } from './app-auth';
+import { SESSION_COOKIE, sessionValue, registerDemoUser, ownerSignIn, authStatus, type DemoRole, type SessionUser } from './session';
+import { resolveAppSession, isAppOwnerModerator, registerClerkUser } from './app-auth';
+import { clerkConfigured } from './clerk-keys';
 import { registerRecruiterListing, decideClaim, REGIONS } from './claims';
 import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/reviews';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
 import { submitIntake, decideIntake, purgeIntake } from './intake';
 import { peerFromHeaders, MissingSenderSecretError } from './peer';
+import { safeNextPath } from './app/origin';
 
-// Every action re-resolves the session — demo cookie or Clerk, whichever mode is active —
-// and lets the store enforce roles and invariants. Errors surface as short banners via
-// ?error=; redirect() throws and the never-returning back() keeps the flow readable.
+// Every action re-resolves the session — Clerk first, then the demo cookie, whichever
+// path is live — and lets the store enforce roles and invariants. Errors surface as
+// short banners via ?error=; redirect() throws and the never-returning back() keeps the
+// flow readable.
 
 async function currentUser(): Promise<SessionUser | null> {
   return resolveAppSession();
@@ -28,6 +31,11 @@ function back(path: string, error?: string): never {
   redirect(error ? `${path}${path.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : path);
 }
 
+// Where to send the visitor after sign-in: same-site paths only (see safeNextPath).
+function safeNext(raw: FormDataEntryValue | null): string {
+  return safeNextPath(typeof raw === 'string' ? raw : null);
+}
+
 async function requireUser(path: string, roles?: string[]): Promise<SessionUser> {
   const user = await currentUser();
   if (!user) back(path, 'Sign in first');
@@ -35,14 +43,13 @@ async function requireUser(path: string, roles?: string[]): Promise<SessionUser>
   return user;
 }
 
-// RR-22/RR-7: moderation is owner-only. Demo mode authorizes the seeded owner identity;
-// clerk mode authorizes the one configured owner Clerk account. A database moderator
-// role without the owner gate is not enough in either mode.
+// RR-22/RR-7: moderation is owner-only. Either sign-in path can authorize the owner: the
+// seeded demo marker identity, or the one configured owner Clerk account. A database
+// moderator role without the owner gate is not enough on either path.
 async function requireOwnerModerator(path: string): Promise<SessionUser> {
   const user = await currentUser();
   if (!user) back(path, 'Sign in first');
-  if (!(await isAppOwnerModerator(user)))
-    back(path, authMode() === 'demo' ? 'Only the demo owner can moderate' : 'Only the configured owner can moderate');
+  if (!(await isAppOwnerModerator(user))) back(path, 'Only the owner can moderate');
   return user;
 }
 
@@ -53,10 +60,13 @@ function numberField(form: FormData, name: string): number {
 }
 
 export async function signInAction(form: FormData) {
-  const path = '/signin';
-  // The fake sign-in form exists only in demo mode. Under real Clerk sign-in this action
-  // is inert, so a forged POST can never mint a demo session or pick a seeded account.
-  if (authMode() !== 'demo') back(path, 'Demo sign-in is disabled; use Clerk sign-in');
+  const next = safeNext(form.get('next'));
+  // Error banners return to the sign-in page with the destination preserved for a retry.
+  const path = next ? `/signin?next=${encodeURIComponent(next)}` : '/signin';
+  // The fake sign-in form exists only on the demo path. Under real Clerk-only sign-in
+  // this action is inert, so a forged POST can never mint a demo session or pick a
+  // seeded account.
+  if (!authStatus().enabled) back(path, 'Demo sign-in is disabled; use Clerk sign-in');
   // Owner-only access (RR-22): the token resolves server-side to the configured identity.
   // It never accepts an account id, a role or a name from the client.
   const ownerToken = form.get('ownerToken');
@@ -68,7 +78,7 @@ export async function signInAction(form: FormData) {
       back(path, error instanceof Error ? error.message : 'Owner sign-in failed');
     }
     (await cookies()).set(SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: 'lax', path: '/' });
-    redirect('/');
+    redirect(next || '/');
   }
   const existing = form.get('existingUserId');
   let userId: number;
@@ -91,14 +101,13 @@ export async function signInAction(form: FormData) {
     }
   }
   (await cookies()).set(SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: 'lax', path: '/' });
-  redirect('/');
+  redirect(next || '/');
 }
 
 export async function signOutAction() {
-  // Demo mode signs out by dropping the demo cookie. In clerk mode the header renders
-  // Clerk's SignOutButton, which clears the Clerk session client-side; this action
-  // touching anything there would be a no-op, so it only redirects.
-  if (authMode() === 'demo') (await cookies()).delete(SESSION_COOKIE);
+  // Drops the demo cookie (a Clerk session is cleared by Clerk's own SignOutButton,
+  // which the header renders for Clerk-signed-in users; this action never touches it).
+  (await cookies()).delete(SESSION_COOKIE);
   redirect('/');
 }
 
@@ -106,15 +115,16 @@ export async function signOutAction() {
 // contributes only the reviewer/recruiter choice. LinkedIn eligibility is verified
 // server-side against Clerk before any account row is created.
 export async function registerClerkUserAction(form: FormData) {
-  const path = '/signin';
-  if (authMode() !== 'clerk') back(path, 'Clerk sign-in is not active in this mode');
+  const next = safeNext(form.get('next'));
+  const path = next ? `/signin?next=${encodeURIComponent(next)}` : '/signin';
+  if (!clerkConfigured()) back(path, 'Clerk sign-in is not configured in this environment');
   const role = String(form.get('role') ?? '') as DemoRole;
   try {
     await registerClerkUser(role);
   } catch (error) {
     back(path, error instanceof Error ? error.message : 'Could not register the account');
   }
-  redirect('/');
+  redirect(next || '/');
 }
 
 export async function registerRecruiterAction(form: FormData) {

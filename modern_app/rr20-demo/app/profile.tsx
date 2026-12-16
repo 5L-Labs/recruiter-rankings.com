@@ -1,10 +1,13 @@
 import Link from 'next/link';
 import { DIMENSION_LABELS } from '../labels';
+import { DIMENSIONS } from '../../rr8/reviews';
 import type { PublicProfile } from '../listings';
 import type { SessionUser } from '../session';
 
 // Renders the public profile: identity always; the overall score, count and per-category
 // cells only when the store has already applied the five-distinct-approved threshold.
+// Below-threshold categories render as "not enough reviews yet" instead of disappearing,
+// so qualifying profiles always show the full eight-category picture.
 export default function ProfileView({ profile, kind, url, user, submitKey }: {
   profile: PublicProfile;
   kind: 'Recruiter' | 'Firm';
@@ -16,6 +19,8 @@ export default function ProfileView({ profile, kind, url, user, submitKey }: {
   const submitHref = kind === 'Firm'
     ? `/submit?kind=firm&key=${encodeURIComponent(submitKey)}`
     : `/submit?kind=recruiter&key=${encodeURIComponent(submitKey)}`;
+  // Signed-out visitors land on sign-in and come straight back to the review form.
+  const reviewHref = user ? submitHref : `/signin?next=${encodeURIComponent(submitHref)}`;
   const data = { '@context': 'https://schema.org', '@type': kind === 'Firm' ? 'Organization' : 'Person', name: profile.displayName, url,
     ...(profile.average !== undefined && profile.count !== undefined
       ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: profile.average, ratingCount: profile.count, bestRating: 5, worstRating: 1 } }
@@ -53,15 +58,20 @@ export default function ProfileView({ profile, kind, url, user, submitKey }: {
             </div>
             <div className="divider"/>
             <h3 className="breakdown-title">By category</h3>
-            {Object.keys(profile.dimensions ?? {}).length
-              ? <dl className="dimensions">{Object.entries(profile.dimensions ?? {}).map(([name, avg]) =>
-                  <div key={name}><dt>{DIMENSION_LABELS[name as keyof typeof DIMENSION_LABELS] ?? name}</dt><dd>{avg.toFixed(1)} <small>/ 5</small></dd></div>)}</dl>
-              : <p>Category scores are not available yet.</p>}
+            <dl className="dimensions">{DIMENSIONS.map(dimension => {
+              const average = profile.dimensions?.[dimension];
+              return average === null || average === undefined
+                ? <div key={dimension}><dt>{DIMENSION_LABELS[dimension]}</dt><dd className="pending">Not enough reviews yet</dd></div>
+                : <div key={dimension}><dt>{DIMENSION_LABELS[dimension]}</dt><dd>{average.toFixed(1)} <small>/ 5</small></dd></div>;
+            })}</dl>
           </>}
-        {kind === 'Recruiter' && user?.role === 'candidate'
-          ? <p style={{ marginTop: 20 }}><Link className="badge" href={submitHref}>SHARE YOUR EXPERIENCE →</Link></p>
-          : null}
-        {!user && <p style={{ marginTop: 20 }}><Link className="badge" href="/signin">SIGN IN TO SHARE YOUR EXPERIENCE →</Link></p>}
+        {/* The prominent review call to action: reviewers go straight to the form;
+            everyone else signs in first and lands back on the same form. */}
+        {user?.role === 'candidate'
+          ? <p style={{ marginTop: 20 }}><Link className="button-primary" href={submitHref}>Review this {kind.toLowerCase()} →</Link></p>
+          : !user
+            ? <p style={{ marginTop: 20 }}><Link className="button-primary" href={reviewHref}>Review this {kind.toLowerCase()} →</Link></p>
+            : null}
       </section>
       <aside className="aside">
         <div className="aside-icon">⌁</div>

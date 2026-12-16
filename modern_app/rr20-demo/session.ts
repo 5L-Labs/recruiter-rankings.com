@@ -111,13 +111,15 @@ export async function ownerSignIn(token: string): Promise<number> {
 }
 
 export type DemoAccount = { userId: number; displayName: string; role: string };
-// Accounts that can be picked on the sign-in page for the demo walkthrough. Only reviewer
-// and recruiter accounts are ever listed: the owner moderator is not selectable (RR-22).
+// Fixture personas for the demo walkthrough. Only rows the provisioner (or the reseed
+// script) marked as fixture are listed: an account created through the sign-up form
+// belongs to whoever made it and never appears in the picker. Only reviewer and
+// recruiter accounts are ever listed: the owner moderator is not selectable (RR-22).
 export async function demoAccounts(): Promise<DemoAccount[]> {
   if (!authStatus().enabled) return [];
   const result = await pool.query(`SELECT u.id::int AS user_id, u.role, p.display_name
     FROM users u JOIN rr20_demo_profiles p ON p.user_id = u.id
-    WHERE u.role IN ('candidate', 'recruiter') ORDER BY u.role, u.id LIMIT 50`);
+    WHERE p.fixture AND u.role IN ('candidate', 'recruiter') ORDER BY u.role, u.id LIMIT 50`);
   return result.rows.map((row: { user_id: number; role: string; display_name: string }) =>
     ({ userId: row.user_id, role: row.role, displayName: row.display_name }));
 }

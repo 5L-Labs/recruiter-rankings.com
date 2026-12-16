@@ -23,7 +23,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel"><div className="eyebrow muted">PRIVATE REQUESTS</div>
       <h2>Owner moderation only</h2>
-      <p className="hint">{auth.mode === 'clerk'
+      <p className="hint">{auth.clerk
         ? <>Sign in with the one configured owner Clerk account to read private requests.</>
         : <><Link href="/signin">Owner sign-in</Link> is required to read private requests.</>}</p></section>
   </main>;

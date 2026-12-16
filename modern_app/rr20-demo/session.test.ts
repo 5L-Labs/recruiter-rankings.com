@@ -59,17 +59,30 @@ describe('demo sign-in guard', () => {
     expect(profiles.map(row => row.display_name)).toEqual(['Jordan Reviewer', 'Alex Rivera']);
   });
 
-  it('never registers a moderator, and the account picker never lists moderators', async () => {
+  it('never registers a moderator, and the account picker lists only seeded fixture personas', async () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
     // A forged client value claims the moderator role; the runtime guard refuses it.
     await expect(registerDemoUser('Sam Moderator', 'moderator' as unknown as 'reviewer')).rejects.toThrow('reviewer or recruiter only');
+    // A form-registered reviewer is a real account, but it is nobody's fixture persona (RR-10).
     const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
     // A moderator identity can only exist seeded through SQL, never through this surface.
     await seedModerator('Sam Moderator');
+    const fixtureId = await seedFixturePersona('Seed Reviewer 7', 'candidate');
     const accounts = await demoAccounts();
-    expect(accounts.map(account => account.userId)).toEqual([reviewerId]);
-    expect(accounts.map(account => account.displayName)).toEqual(['Jordan Reviewer']);
+    expect(accounts.map(account => account.userId)).toEqual([fixtureId]);
+    expect(accounts.map(account => account.displayName)).toEqual(['Seed Reviewer 7']);
+    expect(accounts.find(account => account.userId === reviewerId)).toBeUndefined();
+    // The picker is a demo surface: with the demo path off it lists nothing, even fixtures.
+    delete process.env.RR20_DEMO_AUTH;
+    expect(await demoAccounts()).toEqual([]);
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(await demoAccounts()).toEqual([]); // production refuses the demo path without the switch
+    process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
+    process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
+    expect((await demoAccounts()).map(account => account.userId)).toEqual([fixtureId]);
+    vi.stubEnv('NODE_ENV', 'test');
   });
 });
 
@@ -138,6 +151,18 @@ describe('owner moderation (RR-22)', () => {
     expect(await ownerModeratorId()).toBe(moderatorId);
   });
 });
+
+// A fixture persona as the provisioner seeds it (fixture=true): the only kind of account
+// the sign-in picker ever offers.
+async function seedFixturePersona(displayName: string, role: 'candidate' | 'recruiter'): Promise<number> {
+  const user = await pool.query(
+    `INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+     VALUES ($1, $2, $3, now(), now()) RETURNING id::int`,
+    [`test-fixture-${displayName}`, `fixture-hmac-${displayName}`, role]);
+  const id = user.rows[0].id;
+  await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name, fixture) VALUES ($1, $2, true)', [id, displayName]);
+  return id;
+}
 
 // A moderator identity exists only seeded (the provisioner does this from the approved
 // dump); tests reach for SQL because the public surface can never create one.

@@ -105,7 +105,7 @@ footer b{color:var(--ink-2)}
 .breakdown-title{font:20px Georgia,serif}
 .dimensions>div{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--line)}
 .dimensions dt{text-transform:capitalize;color:var(--ink-2);font-size:14px}
-.dimensions dd{margin:0;font-weight:bold;color:var(--accent)}
+.dimensions dd{margin:0;font-weight:bold;color:var(--accent);white-space:nowrap}
 .dimensions small{color:var(--ink-3);font-weight:normal}
 .aside{align-self:start}
 .aside-icon{font-size:30px;color:var(--accent);margin-bottom:30px}
@@ -147,3 +147,8 @@ footer b{color:var(--ink-2)}
   .header{height:auto;min-height:64px;padding:10px 7%;flex-wrap:wrap;row-gap:8px}
   .auth-nav{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
 }
+.dimensions dd.pending{color:var(--ink-3);font-weight:400;font-size:13px;white-space:normal}
+.empty-state{border:1px dashed var(--line-2);border-radius:6px;padding:22px;margin-top:4px}
+.empty-state .empty{margin:0}
+.empty-state .empty+.empty{margin-top:10px}
+.empty-state a{color:var(--accent);font-weight:700}

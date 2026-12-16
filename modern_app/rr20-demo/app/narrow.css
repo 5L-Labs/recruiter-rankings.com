@@ -2,5 +2,6 @@
   .search-row { flex-wrap: wrap; }
   .search-row input { flex: 1 1 calc(100% - 55px); }
   .search-row button { flex: 1 0 100%; margin-top: 6px; }
+  .search-row .search-cta { flex: 1 0 100%; margin-top: 6px; text-align: center; }
   .intro-foot { line-height: 1.6; }
 }

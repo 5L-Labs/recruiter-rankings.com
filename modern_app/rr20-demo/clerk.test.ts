@@ -4,7 +4,7 @@ import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } 
 import { pool, resetDb } from '../src/test/db';
 import { SESSION_COOKIE, sessionValue, type SessionUser } from './session';
 import { appAuthStatus, resolveAppSession, isAppOwnerModerator } from './app-auth';
-import { authMode, clerkAuth, resolveClerkSession, isClerkOwner, registerClerkUser } from './clerk';
+import { clerkAuth, resolveClerkSession, isClerkOwner, registerClerkUser } from './clerk';
 
 // RR-7 suite: real Clerk sign-in behind a mocked SDK. The store, the users table and the
 // owner mapping are real; Clerk's auth() and clerkClient() are fakes we control per test.
@@ -70,6 +70,8 @@ function clearAuthEnv() {
   delete process.env.RR20_DEMO_AUTH;
   delete process.env.RR20_DEMO_AUTH_SECRET;
   delete process.env.RR20_DEMO_MODERATOR_TOKEN;
+  delete process.env.RR20_PREVIEW_DEMO_AUTH;
+  delete process.env.RR20_PREVIEW_ORIGIN;
   delete process.env.CLERK_PUBLISHABLE_KEY;
   delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   delete process.env.CLERK_SECRET_KEY;
@@ -96,6 +98,15 @@ function enableDemo() {
   process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
 }
 
+// Both sign-in paths live at once (RR-10 coexistence). Each single-path helper clears the
+// other path's variables, so coexistence cases set the pair together.
+function enableBoth() {
+  enableClerk();
+  process.env.RR20_DEMO_AUTH = 'enabled';
+  process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+  process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
+}
+
 async function seedClerkUser(clerkId: string, role: 'candidate' | 'recruiter' | 'moderator', displayName: string): Promise<SessionUser> {
   const { rows } = await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
     VALUES ($1, $2, $3, now(), now()) RETURNING id::int AS id`, [clerkId, `hmac-${clerkId}`, role]);
@@ -103,34 +114,38 @@ async function seedClerkUser(clerkId: string, role: 'candidate' | 'recruiter' | 
   return { userId: rows[0].id, role, displayName, clerkUserId: clerkId };
 }
 
-describe('auth mode', () => {
-  it('is off without configuration, demo with the explicit setting, clerk with keys', () => {
-    expect(authMode()).toBe('off');
-    expect(appAuthStatus()).toEqual({ mode: 'off', signInAvailable: false, publishableKey: null });
+describe('auth capabilities', () => {
+  it('reports each sign-in path independently, and both at once (RR-10 coexistence)', () => {
+    expect(appAuthStatus()).toEqual({ demo: false, clerk: false, signInAvailable: false, publishableKey: null });
     enableDemo();
-    expect(authMode()).toBe('demo');
+    expect(appAuthStatus()).toEqual({ demo: true, clerk: false, signInAvailable: true, publishableKey: null });
+    enableBoth();
+    expect(appAuthStatus()).toEqual({ demo: true, clerk: true, signInAvailable: true, publishableKey: 'pk_test_rr7_slice' });
+    clearAuthEnv();
     enableClerk();
-    expect(authMode()).toBe('clerk');
-    expect(appAuthStatus()).toEqual({ mode: 'clerk', signInAvailable: true, publishableKey: 'pk_test_rr7_slice' });
+    expect(appAuthStatus()).toEqual({ demo: false, clerk: true, signInAvailable: true, publishableKey: 'pk_test_rr7_slice' });
   });
 
   it('accepts either publishable key name, and never activates on a partial configuration', () => {
     clearAuthEnv();
     process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY = 'pk_test_rr7_slice';
-    expect(authMode()).toBe('off');
-    process.env.CLERK_SECRET_KEY = 'sk_test_rr7_slice';
-    expect(authMode()).toBe('clerk');
+    expect(appAuthStatus().clerk).toBe(false);
+        process.env.CLERK_SECRET_KEY = 'sk_test_rr7_slice';
+    expect(appAuthStatus().clerk).toBe(true);
     expect(appAuthStatus().publishableKey).toBe('pk_test_rr7_slice');
   });
 
-  it('never offers the demo mode in production, even with every demo variable set', () => {
-    enableDemo();
-    enableClerk();
+  it('never offers the demo path in production without the preview switch, even with every demo variable set', () => {
+    enableBoth();
     vi.stubEnv('NODE_ENV', 'production');
-    expect(authMode()).toBe('clerk'); // demo disabled by production; real sign-in active
+    expect(appAuthStatus()).toMatchObject({ demo: false, clerk: true }); // demo disabled by production
+    // RR-23: only the hosted-preview switch plus the declared origin reopen the demo path.
+    process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
+    process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
+    expect(appAuthStatus().demo).toBe(true);
     clearAuthEnv();
     vi.stubEnv('NODE_ENV', 'production');
-    expect(authMode()).toBe('off');
+    expect(appAuthStatus()).toEqual({ demo: false, clerk: false, signInAvailable: false, publishableKey: null });
   });
 });
 
@@ -246,14 +261,20 @@ describe('registration under real sign-in', () => {
     expect((await resolveClerkSession())!.role).toBe('candidate');
   });
 
-  it('refuses without a session, outside clerk mode, or with a forged moderator role', async () => {
+  it('refuses without a session, without the Clerk configuration, or with a forged moderator role', async () => {
     enableClerk();
     clerk.sessionUserId = null;
     await expect(registerClerkUser('reviewer')).rejects.toThrow('Sign in with Clerk first');
     clerk.sessionUserId = 'user_jordan';
     await expect(registerClerkUser('moderator' as unknown as 'reviewer')).rejects.toThrow('reviewer or recruiter only');
-    enableDemo();
-    await expect(registerClerkUser('reviewer')).rejects.toThrow('not active in this mode');
+    // Coexistence (RR-10): the demo path being live does not close Clerk registration.
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    await expect(registerClerkUser('reviewer')).resolves.toBeGreaterThan(0);
+    // Without the Clerk configuration the Clerk registration is refused outright, demo or not.
+    delete process.env.CLERK_PUBLISHABLE_KEY;
+    delete process.env.CLERK_SECRET_KEY;
+    await expect(registerClerkUser('recruiter')).rejects.toThrow('Clerk sign-in is not configured');
   });
 
   it('refuses the configured owner: registration can never touch or create the owner identity', async () => {
@@ -365,9 +386,9 @@ describe('registration under real sign-in', () => {
 });
 
 describe('the session seam across modes', () => {
-  it('in clerk mode a demo cookie is never consulted', async () => {
+  it('without the demo switch even a validly minted demo cookie is inert', async () => {
     enableClerk();
-    // Mint a *valid* demo cookie (the secret alone does not enable the demo mode).
+    // Mint a *valid* demo cookie (the secret alone does not enable the demo path).
     process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
     const seeded = await seedClerkUser('user_jordan', 'candidate', 'Jordan Reviewer');
     jar.set(SESSION_COOKIE, sessionValue(seeded.userId));
@@ -376,6 +397,23 @@ describe('the session seam across modes', () => {
     // The same Clerk session resolves through the clerk branch instead.
     clerk.sessionUserId = 'user_jordan';
     expect(await resolveAppSession()).toEqual(seeded);
+  });
+
+  it('coexistence: without a Clerk session the demo cookie is the fallback; with one, Clerk wins', async () => {
+    enableClerk();
+    // Both sign-in paths live at once: the fake demo cookie plus real Clerk sessions.
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+    const { registerDemoUser } = await import('./session');
+    const demoId = await registerDemoUser('Demo Persona', 'reviewer');
+    const seeded = await seedClerkUser('user_jordan', 'candidate', 'Jordan Reviewer');
+    jar.set(SESSION_COOKIE, sessionValue(demoId));
+    clerk.sessionUserId = null;
+    expect(await resolveAppSession()).toEqual({ userId: demoId, role: 'candidate', displayName: 'Demo Persona' });
+    clerk.sessionUserId = 'user_jordan';
+    expect(await resolveAppSession()).toEqual(seeded);
+    clerk.sessionUserId = null;
+    expect(await resolveAppSession()).toEqual({ userId: demoId, role: 'candidate', displayName: 'Demo Persona' });
   });
 
   it('in production a demo cookie and demo env can never produce a session', async () => {

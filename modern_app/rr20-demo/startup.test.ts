@@ -1,10 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { register } from './instrumentation';
 
-// RR-7 startup guard: exactly one sign-in mode per environment. Production runs real
-// Clerk only and refuses the demo path outright; development accepts the demo path (as
-// before) or Clerk, never both, never neither. RR-23 hosted preview: production may run
-// the demo personas only behind RR20_PREVIEW_DEMO_AUTH plus the declared preview origin.
+// RR-7/RR-10 startup guard: the two sign-in paths coexist. Production accepts real Clerk,
+// and the demo personas only behind RR20_PREVIEW_DEMO_AUTH plus the declared preview
+// origin (RR-23); development accepts either path or both, never neither. Production
+// still refuses the demo path on the strength of Clerk keys alone, and always needs
+// its database.
 
 const REAL_DATABASE_URL = process.env.DATABASE_URL;
 
@@ -55,25 +56,29 @@ describe('startup guard', () => {
     expect(register()).toBeUndefined();
   });
 
-  it('refuses an ambiguous configuration: demo and clerk at once', () => {
+  it('accepts both sign-in paths at once (RR-10 coexistence)', () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
     process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
     enableClerk();
-    expect(() => register()).toThrow('both configured');
+    expect(register()).toBeUndefined();
   });
 
   it('refuses to start with no sign-in mode at all', () => {
     expect(() => register()).toThrow('refuses to start without a sign-in mode');
   });
 
-  it('in production: requires the clerk keys and refuses the demo setting without the preview switch', () => {
+  it('in production: refuses no sign-in mode, and the demo setting without the preview switch — even with Clerk keys present', () => {
     vi.stubEnv('NODE_ENV', 'production');
-    expect(() => register()).toThrow('Production requires real Clerk sign-in');
+    expect(() => register()).toThrow('refuses to start without a sign-in mode');
+    enableClerk();
     process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 's';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
     expect(() => register()).toThrow('needs the hosted-preview switch');
     delete process.env.RR20_DEMO_AUTH;
-    enableClerk();
+    delete process.env.RR20_DEMO_AUTH_SECRET;
+    delete process.env.RR20_DEMO_MODERATOR_TOKEN;
     expect(register()).toBeUndefined();
   });
 
@@ -88,6 +93,18 @@ describe('startup guard', () => {
     enableClerk();
     delete process.env.DATABASE_URL;
     expect(() => register()).toThrow('Production requires DATABASE_URL');
+  });
+
+  it('outside production still requires a database for either sign-in path', () => {
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 's';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    delete process.env.DATABASE_URL;
+    expect(() => register()).toThrow('A sign-in mode requires a disposable DATABASE_URL');
+    process.env.DATABASE_URL = REAL_DATABASE_URL;
+    enableClerk();
+    delete process.env.DATABASE_URL;
+    expect(() => register()).toThrow('A sign-in mode requires a disposable DATABASE_URL');
   });
 });
 
@@ -131,18 +148,18 @@ describe('startup guard: hosted-preview switch (RR-23)', () => {
     expect(() => register()).toThrow('Production requires DATABASE_URL');
   });
 
-  it('refuses an unknown switch value everywhere, and still refuses demo plus clerk in production', () => {
+  it('refuses an unknown switch value everywhere', () => {
     process.env.RR20_PREVIEW_DEMO_AUTH = 'on';
     expect(() => register()).toThrow("RR20_PREVIEW_DEMO_AUTH must be 'enabled' or unset");
     vi.stubEnv('NODE_ENV', 'production');
     expect(() => register()).toThrow("RR20_PREVIEW_DEMO_AUTH must be 'enabled' or unset");
-    process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
-    process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
-    process.env.RR20_DEMO_AUTH = 'enabled';
-    process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+  });
+
+  it('runs both sign-in paths at once in production behind the preview switch (RR-10 coexistence)', () => {
+    vi.stubEnv('NODE_ENV', 'production');
+    enablePreviewDemo();
     enableClerk();
-    expect(() => register()).toThrow('both configured');
+    expect(register()).toBeUndefined();
   });
 
   it('is inert outside the demo path: clerk mode and the dev demo path run unchanged', () => {

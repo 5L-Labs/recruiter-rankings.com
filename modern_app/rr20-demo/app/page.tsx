@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import { canonical } from './origin';
-import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, directoryHref, normalizeDirectoryFilters } from '../listings';
+import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters } from '../listings';
 import { resolveAppSession } from '../app-auth';
 
 export const dynamic = 'force-dynamic';
@@ -18,6 +18,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
   const [{ entries, total }, facets, user] = await Promise.all([directoryEntries(filters, page), directoryFacets(), resolveAppSession()]);
   const totalPages = Math.max(1, Math.ceil(total / DIRECTORY_PAGE_SIZE));
   const filtered = Boolean(filters.q || filters.kind || filters.region || filters.company || filters.size);
+  const suggestion = total === 0 ? firmFilterSuggestion(filters) : null;
   // directoryHref drops the page param on page 1, so an over-range redirect on
   // a single-page filtered result keeps the filters but loses "&page=1".
   const pageHref = (target: number) => directoryHref(filters, target);
@@ -36,6 +37,13 @@ export default async function Directory({ searchParams }: { searchParams: Promis
           <label className="sr-only" htmlFor="q">Search recruiters and firms</label>
           <input id="q" name="q" defaultValue={filters.q} placeholder="Search recruiters or firms"/>
           <button type="submit">Find a recruiter <span aria-hidden="true">→</span></button>
+          {/* The prominent review CTA: reviewers go straight to the form; a signed-out
+              visitor signs in and lands back on the same form. */}
+          {user?.role === 'candidate'
+            ? <Link className="button-primary search-cta" href="/submit">Submit a review</Link>
+            : !user
+              ? <Link className="button-primary search-cta" href="/signin?next=%2Fsubmit">Submit a review</Link>
+              : null}
         </div>
         <div className="filter-row">
           <span className="filter-group">
@@ -62,14 +70,12 @@ export default async function Directory({ searchParams }: { searchParams: Promis
           </span>
           <span className="filter-group wide">
             <label htmlFor="company">FIRM NAME</label>
-            <input id="company" name="company" defaultValue={filters.company} placeholder="e.g. Becker"/>
+            <input id="company" name="company" defaultValue={filters.company} placeholder="Filter by recruiting firm, e.g. Becker"/>
           </span>
         </div>
       </form>
       <div className="intro-foot">
         BROWSE FICTIONAL PROFILES <span>✦</span>
-        {user?.role === 'candidate' && <Link href="/submit">SHARE AN EXPERIENCE →</Link>}
-        {!user && <Link href="/signin">SIGN IN TO SHARE AN EXPERIENCE →</Link>}
       </div>
     </section>
     <section className="directory">
@@ -104,7 +110,14 @@ export default async function Directory({ searchParams }: { searchParams: Promis
           <div className="card-bottom">View profile <span>↗</span></div>
         </Link>)}
       </div>
-      {entries.length === 0 && <p className="empty">No fictional listings match those filters. Try another name or clear a filter.</p>}
+      {entries.length === 0 && <div className="empty-state">
+        <p className="empty">No fictional listings match those filters. Try another name or clear a filter.</p>
+        {/* The firm filter matches companies only; when its text is the whole query,
+            offer the same text as a name search — that is where person names live. */}
+        {suggestion && <p className="empty">
+          Looking for a person? <Link href={suggestion.href}>Search “{suggestion.name}” by name instead →</Link>
+        </p>}
+      </div>}
       {totalPages > 1 && <nav className="pagination" aria-label="Directory pages">
         {page > 1 ? <Link href={pageHref(page - 1)}>← Previous</Link> : <span/>}
         <span className="muted">Page {page} of {totalPages}</span>

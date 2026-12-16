@@ -68,3 +68,6 @@ table.queue td.num{font-variant-numeric:tabular-nums}
   .split{grid-template-columns:1fr}
   .counts{grid-template-columns:repeat(2,1fr)}
 }
+/* Anchors styled as buttons (the review CTAs) need anchor defaults reset. */
+a.button-primary{display:inline-block;text-decoration:none}
+a.button-ghost{display:inline-block;text-decoration:none}

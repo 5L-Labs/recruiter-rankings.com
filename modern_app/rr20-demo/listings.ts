@@ -75,6 +75,15 @@ export function directoryHref(raw: DirectoryFilters = {}, page = 1): string {
   return `/${qs.size ? `?${qs.toString()}` : ''}`;
 }
 
+// The firm-name filter matches only companies, so a person's name in it returns zero
+// results. When that is the whole query, suggest the same text as a name search; the
+// directory page renders the link in its empty state.
+export function firmFilterSuggestion(filters: DirectoryFilters): { href: string; name: string } | null {
+  const { filters: f } = normalizeDirectoryFilters(filters);
+  if (!f.company || f.q) return null;
+  return { href: directoryHref({ ...f, q: f.company, company: '' }), name: f.company };
+}
+
 export async function directoryEntries(filters: DirectoryFilters = {}, page = 1): Promise<DirectoryPage> {
   const { filters: f, page: pageNo } = normalizeDirectoryFilters({ ...filters, page });
   const aggregates = new Map<string, TargetAggregate>([]);
@@ -152,7 +161,8 @@ export type PublicProfile = {
   displayName: string;
   count?: number;                 // present only when the threshold is met
   average?: number;
-  dimensions?: Record<string, number>;
+  // All eight dimensions, null where below the five-distinct-contributor threshold.
+  dimensions?: Record<string, number | null>;
   meta?: ProfileMeta;
 };
 export async function publicRecruiterProfile(slug: string): Promise<PublicProfile | null> {

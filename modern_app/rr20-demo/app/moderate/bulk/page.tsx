@@ -22,7 +22,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel"><div className="eyebrow muted">BULK IMPORT</div>
       <h2>Owner moderation only</h2>
-      <p className="hint">{auth.mode === 'clerk'
+      <p className="hint">{auth.clerk
         ? <>Sign in with the one configured owner Clerk account to bulk-import synthetic reviews.</>
         : <><Link href="/signin">Owner sign-in</Link> is required to bulk-import synthetic reviews.</>}</p></section>
   </main>;

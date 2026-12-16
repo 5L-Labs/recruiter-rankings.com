@@ -9,6 +9,11 @@ let candidates: Actor[];
 let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n } });
 const hidden = { slug: 'RR-0003', displayName: 'Synthetic Name' };
+// The public aggregate always exposes all eight dimension keys, null where a dimension
+// is below the five-contributor threshold. Spelled out literally so a store change that
+// drops a key fails here instead of silently passing.
+const nullDims = { candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
+  job_match_quality: null, professionalism_respect: null, role_clarity: null, timeline_management: null };
 beforeAll(async () => {
   await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
@@ -45,7 +50,7 @@ describe('RR-19 quarantine', () => {
       const firmId = await submitFirm(candidate, firm, score(5));
       await moderate(moderator, firmId, 'approve');
     }
-    expect(await anonymousListing('RR-0003')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
+    expect(await anonymousListing('RR-0003')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { ...nullDims, responsiveness: 4 } });
     const reviewIds = (await pool.query('SELECT r.id FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id WHERE s.contributor_id = $1 ORDER BY r.id', [candidates[0].userId])).rows.map(row => Number(row.id));
     expect(reviewIds).toHaveLength(2);
     await quarantine(moderator, candidates[0].userId, 'reviews look coordinated');
@@ -68,7 +73,7 @@ describe('RR-19 quarantine', () => {
       const id = await submit(candidate, recruiter, score(4));
       await moderate(moderator, id, 'approve');
     }
-    expect(await anonymousListing('RR-0003')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
+    expect(await anonymousListing('RR-0003')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { ...nullDims, responsiveness: 4 } });
     await quarantine(moderator, candidates[0].userId, 'spam wave');
     expect(await anonymousListing('RR-0003')).toEqual(hidden);
     await expect(submitFirm(candidates[0], firm, score(3))).rejects.toThrow('Quarantined');
@@ -80,7 +85,7 @@ describe('RR-19 quarantine', () => {
     const restored = (await pool.query(`SELECT r.id::int FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id
       WHERE s.contributor_id = $1 AND s.recruiter_id = $2`, [candidates[0].userId, recruiter])).rows[0].id;
     await moderate(moderator, restored, 'approve');
-    expect(await anonymousListing('RR-0003')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
+    expect(await anonymousListing('RR-0003')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { ...nullDims, responsiveness: 4 } });
     const history = await pool.query('SELECT user_id::int, reason, quarantined_by::int, lifted_at, lifted_by::int FROM rr8_quarantines ORDER BY id');
     expect(history.rows).toHaveLength(1);
     expect(history.rows[0]).toMatchObject({ user_id: candidates[0].userId, reason: 'spam wave', quarantined_by: moderator.userId, lifted_by: moderator.userId });

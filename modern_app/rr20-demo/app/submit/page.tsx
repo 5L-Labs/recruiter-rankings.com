@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import pool from '../../../src/lib/db';
-import { appAuthStatus, resolveAppSession } from '../../app-auth';
+import { resolveAppSession } from '../../app-auth';
 import { DIMENSIONS, OUTCOMES } from '../../../rr8/reviews';
 import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
 import { submitReviewAction } from '../../actions';
@@ -15,14 +15,19 @@ type Target = { kind: 'recruiter' | 'firm'; key: string; name: string; id: numbe
 // a date and an outcome. No free-text field exists anywhere in the flow.
 export default async function Submit({ searchParams }: { searchParams: Promise<{ kind?: string; key?: string; error?: string }> }) {
   const query = await searchParams;
-  const auth = appAuthStatus();
   const user = await resolveAppSession();
-  const signInHint = auth.mode === 'clerk' ? 'Sign in with your Clerk account (with a LinkedIn connection) to share an experience.'
-    : 'Sign in with a reviewer demo account to share an experience.';
+  // The sign-in target sends the visitor straight back to this review form (RR-10
+  // item 6), keeping whatever kind/key they arrived with.
+  const nextParams = new URLSearchParams();
+  if (query.kind) nextParams.set('kind', query.kind);
+  if (query.key) nextParams.set('key', query.key);
+  const submitHref = nextParams.size ? `/submit?${nextParams.toString()}` : '/submit';
+  const signInHref = `/signin?next=${encodeURIComponent(submitHref)}`;
+  const signInHint = 'Sign in with a reviewer account to share an experience.';
   if (!user) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     <section className="panel"><div className="eyebrow muted">SHARE AN EXPERIENCE</div>
-      <h2>Sign in first</h2><p className="hint"><Link href="/signin">{signInHint}</Link></p></section>
+      <h2>Sign in first</h2><p className="hint"><Link href={signInHref}>{signInHint}</Link></p></section>
   </main>;
   if (user.role !== 'candidate') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>

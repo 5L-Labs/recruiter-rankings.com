@@ -140,43 +140,75 @@ export async function anonymousFirmListing(companyId: number) {
   return listing('firm', companyId);
 }
 
+// The published aggregate: all eight dimension keys, null where a dimension is below
+// the five-distinct-contributor threshold. Nulls disclose nothing but "not enough
+// reviews yet"; the suppressed averages never leave this function.
+export type PublishedAggregate = {
+  count: number;
+  average: number;
+  dimensions: Record<(typeof DIMENSIONS)[number], number | null>;
+};
+
 async function listing(kind: Target['kind'], identifier: string | number) {
   const result = await pool.query(`WITH target AS (
     SELECT id, name, public_slug FROM recruiters WHERE $1 = 'recruiter' AND public_slug = $2::text
     UNION ALL
     SELECT id, name, NULL::varchar AS public_slug FROM companies WHERE $1 = 'firm' AND id::text = $2::text
   ), eligible AS (
-    SELECT r.id, r.rating FROM rr8_slots s JOIN target t
-      ON (($1 = 'recruiter' AND s.recruiter_id = t.id) OR ($1 = 'firm' AND s.company_id = t.id))
+    -- RR-10: a firm's aggregate rolls up the approved reviews of its recruiters, not
+    -- just the rare reviews addressed to the firm directly. The threshold counts
+    -- DISTINCT contributors everywhere: rows multiply when a few people review several
+    -- recruiters of the same firm, but distinct people do not.
+    SELECT r.id, r.rating, s.contributor_id FROM rr8_slots s JOIN target t
+      ON (($1 = 'recruiter' AND s.recruiter_id = t.id)
+        OR ($1 = 'firm' AND (s.company_id = t.id
+          OR s.recruiter_id IN (SELECT rc.id FROM recruiters rc WHERE rc.company_id = t.id))))
     JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
     WHERE r.status = 'approved'
       -- RR-19: an active quarantine removes every contribution of the quarantined account.
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
-  ), overall AS (SELECT COUNT(*)::int count, AVG(rating)::float average FROM eligible),
-  dimensions AS (SELECT m.dimension, AVG(m.score)::float average FROM rr8_metrics m
-    JOIN eligible e ON e.id = m.review_id GROUP BY m.dimension HAVING COUNT(*) >= 5)
-  SELECT t.id, t.name, t.public_slug, o.count, o.average,
+  ), overall AS (
+    SELECT COUNT(*)::int count, COUNT(DISTINCT contributor_id)::int contributors, AVG(rating)::float average FROM eligible
+  ), dimensions AS (SELECT m.dimension, AVG(m.score)::float average FROM rr8_metrics m
+    JOIN eligible e ON e.id = m.review_id GROUP BY m.dimension HAVING COUNT(DISTINCT e.contributor_id) >= 5)
+  SELECT t.id, t.name, t.public_slug, o.count, o.contributors, o.average,
     COALESCE((SELECT json_object_agg(dimension, average) FROM dimensions), '{}'::json) dimensions
   FROM target t CROSS JOIN overall o`, [kind, identifier]);
   const row = result.rows[0];
   if (!row) return null;
   const identity = kind === 'recruiter' ? { slug: row.public_slug, displayName: row.name } : { id: Number(row.id), displayName: row.name };
-  return row.count >= 5 ? { ...identity, count: row.count, average: row.average, dimensions: row.dimensions } : identity;
+  return row.contributors >= 5
+    ? { ...identity, count: row.count, average: row.average,
+        dimensions: Object.fromEntries(DIMENSIONS.map(dimension => [dimension, row.dimensions[dimension] ?? null])) as PublishedAggregate['dimensions'] }
+    : identity;
 }
 
 // Public aggregates for every eligible target, used by directory, sitemap and JSON surfaces.
-// Same eligibility as listing(): approved, current, not quarantined, at least 5 distinct contributors.
+// Same eligibility as listing(): approved, current, not quarantined, at least 5 distinct
+// contributors — and for firms, the same rollup over the firm's recruiters.
 export type TargetAggregate = { kind: 'recruiter' | 'firm'; id: number; count: number; average: number };
 export async function eligibleAggregates(): Promise<TargetAggregate[]> {
   const result = await pool.query(`WITH eligible AS (
-    SELECT s.recruiter_id, s.company_id, r.rating FROM rr8_slots s
+    SELECT s.recruiter_id, s.company_id, s.contributor_id, r.rating FROM rr8_slots s
     JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
     WHERE r.status = 'approved'
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+  ), firm_rollup AS (
+    -- listing('firm') aggregates direct firm reviews plus the reviews of the firm's
+    -- recruiters; the directory card must show exactly the same number.
+    SELECT firm_id, COUNT(*)::int AS count, AVG(rating)::float AS average FROM (
+      SELECT e.company_id AS firm_id, e.contributor_id, e.rating FROM eligible e WHERE e.company_id IS NOT NULL
+      UNION ALL
+      SELECT rc.company_id AS firm_id, e.contributor_id, e.rating FROM eligible e
+        JOIN recruiters rc ON rc.id = e.recruiter_id WHERE rc.company_id IS NOT NULL
+    ) rolled GROUP BY firm_id HAVING COUNT(DISTINCT contributor_id) >= 5
   )
-  SELECT recruiter_id, company_id, count(*)::int AS count, avg(rating)::float AS average
-  FROM eligible GROUP BY recruiter_id, company_id HAVING count(*) >= 5`);
-  return result.rows.map((row: { recruiter_id: string | null; company_id: string | null; count: number; average: number }) =>
-    row.recruiter_id ? { kind: 'recruiter' as const, id: Number(row.recruiter_id), count: row.count, average: row.average }
-      : { kind: 'firm' as const, id: Number(row.company_id), count: row.count, average: row.average });
+  SELECT 'recruiter' AS kind, e.recruiter_id::int AS id, COUNT(*)::int AS count, AVG(e.rating)::float AS average
+    FROM eligible e WHERE e.recruiter_id IS NOT NULL
+    GROUP BY e.recruiter_id HAVING COUNT(DISTINCT e.contributor_id) >= 5
+  UNION ALL
+  SELECT 'firm' AS kind, f.firm_id::int AS id, f.count, f.average FROM firm_rollup f
+  ORDER BY kind DESC, id`);
+  return result.rows.map((row: { kind: string; id: number; count: number; average: number }) =>
+    ({ kind: row.kind as TargetAggregate['kind'], id: Number(row.id), count: row.count, average: row.average }));
 }

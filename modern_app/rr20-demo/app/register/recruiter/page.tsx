@@ -1,6 +1,6 @@
 import Link from 'next/link';
 import pool from '../../../../src/lib/db';
-import { appAuthStatus, resolveAppSession } from '../../../app-auth';
+import { resolveAppSession } from '../../../app-auth';
 import { REGIONS } from '../../../claims';
 import { registerRecruiterAction } from '../../../actions';
 import { canonical } from '../../origin';
@@ -12,14 +12,13 @@ export const metadata = { title: 'Register a listing · Synthetic Workflow Demo'
 // and files an ownership claim; only a moderator's approval marks the listing verified.
 export default async function RegisterRecruiter({ searchParams }: { searchParams: Promise<{ error?: string }> }) {
   const query = await searchParams;
-  const auth = appAuthStatus();
   const user = await resolveAppSession();
-  const signInHint = auth.mode === 'clerk' ? 'Sign in with your Clerk recruiter account to register a listing.'
-    : 'Sign in with a recruiter-role demo account to register a listing.';
+  const signInHint = 'Sign in with a recruiter account to register a listing.';
+  const signInHref = `/signin?next=${encodeURIComponent('/register/recruiter')}`;
   if (!user) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     <section className="panel"><div className="eyebrow muted">RECRUITER REGISTRATION</div>
-      <h2>Sign in first</h2><p className="hint"><Link href="/signin">{signInHint}</Link></p></section>
+      <h2>Sign in first</h2><p className="hint"><Link href={signInHref}>{signInHint}</Link></p></section>
   </main>;
   if (user.role !== 'recruiter') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>

@@ -19,7 +19,7 @@ import { gunzipSync } from 'node:zlib';
 import pg from 'pg';
 
 const SOURCE_DUMP_SHA256 = '9d0a4efc315ef867f17d66197d9e6579afc85f2c443e0c587f055f7afd09231f';
-const SNAPSHOT_SHA256 = '5dddd0e87e3284938efa0625466f69c5ff4e98434555ae997abfeeb67e84a2ee';
+const SNAPSHOT_SHA256 = '0ce1905009c6e31ef85c27bf5a24bd93b732516c6f8383b2b6c7f8f137bcc4a6';
 
 async function main() {
   const client = new pg.Client({ connectionString: process.env.DATABASE_URL });

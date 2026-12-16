@@ -9,6 +9,11 @@ let candidates: Actor[];
 let moderator: Actor;
 const hmacs = (count: number) => Array.from({ length: count }, (_, index) => `rr20-bulk-${index + 1}`);
 const hidden = { slug: 'RR-0004', displayName: 'Synthetic Name' };
+// The public aggregate always exposes all eight dimension keys, null where a dimension
+// is below the five-contributor threshold. Spelled out literally so a store change that
+// drops a key fails here instead of silently passing.
+const nullDims = { candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
+  job_match_quality: null, professionalism_respect: null, role_clarity: null, timeline_management: null };
 beforeAll(async () => {
   await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
@@ -178,7 +183,7 @@ describe('RR-18 bulk import', () => {
     expect(await anonymousListing('RR-0004')).toEqual(hidden);
     const result = await approveAllFromBatch(moderator, report.batchId);
     expect(result).toEqual({ approved: 5, skipped: [] });
-    expect(await anonymousListing('RR-0004')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
+    expect(await anonymousListing('RR-0004')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { ...nullDims, responsiveness: 4 } });
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_moderation_decisions')).rows[0].count).toBe(5);
     const second = await approveAllFromBatch(moderator, report.batchId);
     expect(second).toEqual({ approved: 0, skipped: [] });
@@ -186,7 +191,7 @@ describe('RR-18 bulk import', () => {
     // below the threshold suppresses it again on every surface.
     const outside = await submit(candidates[6], recruiter, { rating: 1, dimensions: { responsiveness: 1 } });
     await moderate(moderator, outside, 'approve');
-    expect(await anonymousListing('RR-0004')).toEqual({ ...hidden, count: 6, average: 3.5, dimensions: { responsiveness: 3.5 } });
+    expect(await anonymousListing('RR-0004')).toEqual({ ...hidden, count: 6, average: 3.5, dimensions: { ...nullDims, responsiveness: 3.5 } });
     const batchReviews = (await pool.query('SELECT id::int FROM rr8_reviews WHERE import_batch_id = $1 ORDER BY id', [report.batchId])).rows.map(row => row.id);
     await moderate(moderator, batchReviews[0], 'remove');
     await moderate(moderator, batchReviews[1], 'remove');

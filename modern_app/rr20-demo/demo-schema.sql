@@ -1,8 +1,11 @@
 -- Display names for the synthetic sign-in demo. The legacy users table has no name column,
 -- and reviewer identities are never public: only moderators see these names, in their queues.
+-- The fixture flag marks the seeded personas: the account picker lists only fixture rows, so
+-- accounts created through the sign-up form are never offered to other visitors (RR-10).
 CREATE TABLE rr20_demo_profiles (
   user_id bigint PRIMARY KEY REFERENCES users(id),
-  display_name text NOT NULL
+  display_name text NOT NULL,
+  fixture boolean NOT NULL DEFAULT false
 );
 -- RR-22: the one configured owner-moderator identity. Server-side only: public sign-in can
 -- never create, select or name this row, and moderator authorization requires it. The demo

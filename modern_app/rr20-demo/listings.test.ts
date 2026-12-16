@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
-import { directoryEntries, directoryFacets, directoryHref, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
+import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
 import { GET as directoryApi } from './app/api/directory/route';
 import robots from './app/robots';
 import { origin } from './app/origin';
@@ -250,6 +250,72 @@ describe('directory hrefs', () => {
       expect(directoryHref({ region: 'EU' }, page)).toBe('/?region=EU');
       expect(directoryHref({ kind: 'firm' }, page)).toBe('/?kind=firm');
     }
+  });
+});
+
+describe('the firm-name filter and its empty state (RR-10)', () => {
+  it('returns zero results for a person’s name, and suggests the same text as a name search', async () => {
+    await insertRecruiter({ name: 'Alexis Rivera', slug: 'alexis-rivera' });
+    // The firm filter matches only company names: a person's name in it finds nothing.
+    const companyFilter = await directoryEntries({ company: 'alexis' });
+    expect(companyFilter.total).toBe(0);
+    expect(companyFilter.entries).toEqual([]);
+    // The empty state suggests that text as a name search — which does find her.
+    expect(firmFilterSuggestion({ company: 'alexis' })).toEqual({ href: '/?q=alexis', name: 'alexis' });
+    const nameSearch = await directoryEntries({ q: 'alexis' });
+    expect(nameSearch.total).toBe(1);
+    expect(nameSearch.entries[0]).toMatchObject({ kind: 'recruiter', name: 'Alexis Rivera' });
+    // No firm filter, or a name search already present: nothing to suggest.
+    expect(firmFilterSuggestion({})).toBeNull();
+    expect(firmFilterSuggestion({ company: 'alexis', q: 'alex' })).toBeNull();
+    // Other filters ride along on the suggested name search.
+    expect(firmFilterSuggestion({ company: 'alexis', region: 'EU' })).toEqual({ href: '/?q=alexis&region=EU', name: 'alexis' });
+  });
+});
+
+describe('firm rollup aggregates in the directory (RR-10)', () => {
+  it('publishes a firm card from its recruiters\u2019 reviews, with count and average matching the store', async () => {
+    const rollupFirm = await insertCompany('Rollup Firm');
+    const recruiters = [
+      await insertRecruiter({ name: 'Rollup One', slug: 'rollup-one', companyId: rollupFirm }),
+      await insertRecruiter({ name: 'Rollup Two', slug: 'rollup-two', companyId: rollupFirm }),
+      await insertRecruiter({ name: 'Rollup Three', slug: 'rollup-three', companyId: rollupFirm }),
+    ];
+    // Five distinct contributors review each recruiter; the firm itself gets no direct review.
+    for (const recruiter of recruiters)
+      for (const candidate of candidates.slice(0, 5)) {
+        const id = await submit(candidate, recruiter, score(4));
+        await moderate(moderator, id, 'approve');
+      }
+    const firms = await directoryEntries({ kind: 'firm' });
+    const card = firms.entries.find(entry => entry.name === 'Rollup Firm');
+    expect(card).toBeDefined();
+    expect(card).toMatchObject({ kind: 'firm', average: 4, count: 15 });
+    // The firm profile and JSON surfaces agree with the directory card.
+    const profile = await publicFirmProfile(rollupFirm);
+    expect(profile).toMatchObject({ average: 4, count: 15 });
+    expect(await publicJson('firm', rollupFirm)).toMatchObject({ average: 4, count: 15 });
+  });
+
+  it('never publishes a firm rollup from fewer than five distinct contributors, however many reviews', async () => {
+    const sparseFirm = await insertCompany('Sparse Firm');
+    const recruiters = [
+      await insertRecruiter({ name: 'Sparse One', slug: 'sparse-one', companyId: sparseFirm }),
+      await insertRecruiter({ name: 'Sparse Two', slug: 'sparse-two', companyId: sparseFirm }),
+      await insertRecruiter({ name: 'Sparse Three', slug: 'sparse-three', companyId: sparseFirm }),
+    ];
+    // The same two contributors review all three recruiters: six review rows, two contributors.
+    for (const recruiter of recruiters)
+      for (const candidate of candidates.slice(0, 2)) {
+        const id = await submit(candidate, recruiter, score(5));
+        await moderate(moderator, id, 'approve');
+      }
+    const firms = await directoryEntries({ kind: 'firm' });
+    const card = firms.entries.find(entry => entry.name === 'Sparse Firm');
+    expect(card).toBeDefined();               // the firm is listed...
+    expect(card!.average).toBeUndefined();    // ...but its rollup stays private
+    expect(card!.count).toBeUndefined();
+    expect(await publicFirmProfile(sparseFirm)).not.toHaveProperty('average');
   });
 });
 

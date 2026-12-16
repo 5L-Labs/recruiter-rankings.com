@@ -9,6 +9,11 @@ let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n } });
 const hidden = { slug: 'RR-0002', displayName: 'Synthetic Name' };
 const firmHidden = (id: number) => ({ id, displayName: 'Synthetic Firm' });
+// The public aggregate always exposes all eight dimension keys, null where a dimension
+// is below the five-contributor threshold. Spelled out literally so a store change that
+// drops a key fails here instead of silently passing.
+const nullDims = { candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
+  job_match_quality: null, professionalism_respect: null, role_clarity: null, timeline_management: null };
 beforeAll(async () => {
   await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
@@ -70,7 +75,7 @@ describe('RR-8 submission context carried into the store', () => {
     expect(stored.rows.map(row => row.outcome)).toEqual(['hired', 'declined_offer', 'ghosted', 'still_interviewing', null]);
     expect(stored.rows.map(row => row.occurred_at)).toEqual([null, null, null, null, null]);
     expect(stored.rows.map(row => row.would_recommend)).toEqual([null, null, null, null, null]);
-    expect(await anonymousFirmListing(firm)).toEqual({ ...firmHidden(firm), count: 5, average: 5, dimensions: { responsiveness: 5 } });
+    expect(await anonymousFirmListing(firm)).toEqual({ ...firmHidden(firm), count: 5, average: 5, dimensions: { ...nullDims, responsiveness: 5 } });
   });
 });
 
@@ -83,7 +88,7 @@ describe('RR-19 quarantine effect on the public store', () => {
   });
 
   it('removes every contribution of a quarantined account from all public surfaces', async () => {
-    expect(await anonymousListing('RR-0002')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
+    expect(await anonymousListing('RR-0002')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { ...nullDims, responsiveness: 4 } });
     expect(await eligibleAggregates()).toEqual([{ kind: 'recruiter', id: recruiter, count: 5, average: 4 }]);
     await pool.query(`INSERT INTO rr8_quarantines (user_id, reason, quarantined_by) VALUES ($1, 'test quarantine', $2)`,
       [candidates[0].userId, moderator.userId]);
@@ -111,7 +116,7 @@ describe('RR-19 quarantine effect on the public store', () => {
     expect(await anonymousListing('RR-0002')).toEqual(hidden);
     expect(await eligibleAggregates()).toEqual([]);
     await pool.query(`UPDATE rr8_quarantines SET lifted_at = clock_timestamp(), lifted_by = $1 WHERE user_id = $2`, [moderator.userId, candidates[0].userId]);
-    expect(await anonymousListing('RR-0002')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { responsiveness: 4 } });
+    expect(await anonymousListing('RR-0002')).toEqual({ ...hidden, count: 5, average: 4, dimensions: { ...nullDims, responsiveness: 4 } });
     expect(await eligibleAggregates()).toEqual([{ kind: 'recruiter', id: recruiter, count: 5, average: 4 }]);
   });
 });

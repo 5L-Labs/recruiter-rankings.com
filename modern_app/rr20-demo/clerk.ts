@@ -2,24 +2,16 @@ import { createHash } from 'node:crypto';
 import pool from '../src/lib/db';
 import { transaction } from '../rr8/reviews';
 import { auth, clerkClient } from '@clerk/nextjs/server';
-import { authStatus, DB_ROLE, type DemoRole, type SessionUser } from './session';
+import { DB_ROLE, type DemoRole, type SessionUser } from './session';
 import { clerkConfigured, ownerClerkUserId } from './clerk-keys';
-
 // RR-7: real Clerk sign-in beside the fake demo path. Clerk is the only source of
 // identity: the session is validated server-side by auth() (clerkMiddleware), the
 // LinkedIn eligibility comes from Clerk's Backend API, and the internal account is a
 // stable users row keyed by the unique clerk_user_id. Nothing client-supplied — role,
 // email, user id or demo token — can reach the moderator identity: the owner is the one
 // server-configured CLERK_OWNER_USER_ID. Every failure path fails closed.
-
-export type AuthMode = 'demo' | 'clerk' | 'off';
-// Exactly one auth mode is active. Outside production the demo path needs only its own
-// setting; in production it stays off unless the hosted-preview switch (RR-23) opts the
-// deployment in, so an ordinary production run is either real Clerk or nothing.
-export function authMode(): AuthMode {
-  if (authStatus().enabled) return 'demo';
-  return clerkConfigured() ? 'clerk' : 'off';
-}
+// RR-10: the demo path and Clerk coexist (each panel on the sign-in page), so these
+// helpers gate on the Clerk configuration alone, never on a single active mode.
 
 // Read the Clerk session, trusting only what Clerk verified. Any Clerk error — a stale
 // or forged token, provider outage, misconfigured middleware — resolves to signed-out.
@@ -72,7 +64,7 @@ async function ensureOwnerRow(clerkUserId: string): Promise<void> {
 // under the wrong role — a reviewer registration from before the owner id was configured —
 // fails loudly instead of silently locking the owner out of the owner gate.
 export async function resolveClerkSession(): Promise<SessionUser | null> {
-  if (authMode() !== 'clerk') return null;
+  if (!clerkConfigured()) return null;
   const { userId } = await clerkAuth();
   if (!userId) return null;
   if (userId === ownerClerkUserId()) {
@@ -85,7 +77,7 @@ export async function resolveClerkSession(): Promise<SessionUser | null> {
 // Owner gate under real sign-in: the session's Clerk id must equal the configured owner,
 // and the mapped row must still hold the moderator role. Missing configuration denies.
 export function isClerkOwner(user: SessionUser): boolean {
-  if (authMode() !== 'clerk') return false;
+  if (!clerkConfigured()) return false;
   const owner = ownerClerkUserId();
   return !!owner && user.clerkUserId === owner && user.role === 'moderator';
 }
@@ -108,7 +100,7 @@ function isVerifiedLinkedInAccount(account: ClerkExternalAccount): boolean {
 // require a LinkedIn connection on the Clerk account, verified server-side; a provider
 // failure refuses registration instead of skipping the check.
 export async function registerClerkUser(role: DemoRole): Promise<number> {
-  if (authMode() !== 'clerk') throw new Error('Clerk sign-in is not active in this mode');
+  if (!clerkConfigured()) throw new Error('Clerk sign-in is not configured in this environment');
   const { userId } = await clerkAuth();
   if (!userId) throw new Error('Sign in with Clerk first');
   // The public registration path can never create or touch the owner identity: the
