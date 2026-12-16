@@ -166,6 +166,19 @@ export async function decideClaimAction(form: FormData) {
   back(path);
 }
 
+// RR-24: a blank "Would you recommend?" means the reviewer skipped the question, so it
+// is stored unanswered (null) — never as "No". Only yes/no are answers; any other value
+// is a tampered form and is rejected server-side before it reaches the store.
+function wouldRecommendFrom(form: FormData): boolean | undefined {
+  const value = form.get('wouldRecommend');
+  if (value === null) return undefined;
+  if (typeof value !== 'string') throw new Error('Invalid recommendation');
+  if (value === '') return undefined;
+  if (value === 'yes') return true;
+  if (value === 'no') return false;
+  throw new Error('Invalid recommendation');
+}
+
 function ratingFrom(form: FormData): Rating {
   const dimensions: Record<string, number> = {};
   for (const [key, value] of form.entries())
@@ -176,7 +189,7 @@ function ratingFrom(form: FormData): Rating {
     dimensions,
     occurredAt: String(form.get('occurredAt') ?? '') || undefined,
     outcome: String(form.get('outcome') ?? '') || undefined,
-    wouldRecommend: form.get('wouldRecommend') === null ? undefined : form.get('wouldRecommend') === 'yes',
+    wouldRecommend: wouldRecommendFrom(form),
   };
 }
 

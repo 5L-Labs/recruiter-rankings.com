@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
-import { submit } from '../rr8/reviews';
+import { submit, anonymousListing } from '../rr8/reviews';
 import { COLUMNS } from '../rr8/bulk';
 import { SESSION_COOKIE, sessionValue, registerDemoUser } from './session';
 import {
@@ -295,6 +295,84 @@ describe('permitted paths still work for their own roles', () => {
       rating: '5', dimension_responsiveness: '5', wouldRecommend: 'yes',
     })))).toBe('/recruiter/aa11bb22?submitted=1');
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
+  });
+});
+
+// RR-24: the form's "Prefer not to say" is a skipped question, not "No". These pin the
+// stored answer per value and the effect on the published aggregate.
+describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
+  let targetId: number;
+  beforeEach(async () => {
+    const { rows } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    targetId = rows[0].id;
+  });
+
+  it('stores a blank answer as unanswered (null), not as No', async () => {
+    const contributor = await registerDemoUser('Skipped Question', 'reviewer');
+    cookie(contributor);
+    expect(await redirected(submitReviewAction(form({
+      kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
+      rating: '4', dimension_responsiveness: '4', wouldRecommend: '',
+    })))).toBe('/recruiter/aa11bb22?submitted=1');
+    expect((await pool.query('SELECT would_recommend FROM rr8_reviews')).rows[0].would_recommend).toBeNull();
+  });
+
+  it('stores yes and no as true and false', async () => {
+    for (const [name, answer, expected] of [['Yes Reviewer', 'yes', true], ['No Reviewer', 'no', false]] as const) {
+      const contributor = await registerDemoUser(name, 'reviewer');
+      cookie(contributor);
+      expect(await redirected(submitReviewAction(form({
+        kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
+        rating: '4', dimension_responsiveness: '4', wouldRecommend: answer,
+      })))).toBe('/recruiter/aa11bb22?submitted=1');
+      expect((await pool.query('SELECT would_recommend FROM rr8_reviews ORDER BY id DESC LIMIT 1')).rows[0].would_recommend).toBe(expected);
+    }
+  });
+
+  it('rejects any other value server-side and stores nothing', async () => {
+    const contributor = await registerDemoUser('Tampered Form', 'reviewer');
+    cookie(contributor);
+    for (const answer of ['maybe', 'YES', 'true']) {
+      expect(await redirected(submitReviewAction(form({
+        kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
+        rating: '4', dimension_responsiveness: '4', wouldRecommend: answer,
+      })))).toBe('/submit?kind=recruiter&key=aa11bb22&error=Invalid%20recommendation');
+    }
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(0);
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_slots')).rows[0].count).toBe(0);
+  });
+
+  it('counts unanswered reviews toward the published aggregate like any other', async () => {
+    const owner = await seedModerator('Sam Moderator', true);
+    const submissions = [
+      ['One Reviewer', '3', 'yes'],
+      ['Two Reviewer', '4', 'no'],
+      ['Three Reviewer', '4', ''],
+      ['Four Reviewer', '5', 'yes'],
+      ['Five Reviewer', '4', ''],
+    ] as const;
+    for (const [name, rating, answer] of submissions) {
+      const contributor = await registerDemoUser(name, 'reviewer');
+      cookie(contributor);
+      expect(await redirected(submitReviewAction(form({
+        kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
+        rating, dimension_responsiveness: rating, wouldRecommend: answer,
+      })))).toBe('/recruiter/aa11bb22?submitted=1');
+    }
+    expect((await pool.query('SELECT would_recommend FROM rr8_reviews ORDER BY id')).rows
+      .map(row => row.would_recommend)).toEqual([true, false, null, true, null]);
+    cookie(owner);
+    for (const { id } of (await pool.query('SELECT id::int AS id FROM rr8_reviews ORDER BY id')).rows)
+      expect(await redirected(moderateReviewAction(form({ reviewId: String(id), decision: 'approve' })))).toBe('/moderate');
+    expect(await anonymousListing('aa11bb22')).toEqual({
+      slug: 'aa11bb22', displayName: 'Target Recruiter', count: 5, average: 4,
+      dimensions: {
+        candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
+        job_match_quality: null, professionalism_respect: null, responsiveness: 4,
+        role_clarity: null, timeline_management: null,
+      },
+    });
   });
 });
 
