@@ -21,6 +21,14 @@ every statement in one transaction, and refuses to touch a database that holds
 any other schema or conversion marker. It needs only `DATABASE_URL` and the `pg`
 driver from `node_modules` — no psql in the image.
 
+`quarterly-trend-supplement.sql` adds the RR-10 quarterly-trend demo data on top
+of the snapshot (never inside it): fifteen pre-approved synthetic reviews that
+give 654C7B3D and its firm two publishing quarters, and 0D990498 one hidden
+quarter so the subtraction rule withholds its series. It is applied with
+`psql -1` after `preview-seed.mjs` (skip when its `rr10-trend-%` users already
+exist), refuses a second run and any pre-conversion database, and re-applies
+after a `preview-reseed.mjs` reset.
+
 `preview-reseed.mjs` resets a dirtied preview database back to this exact
 snapshot — the sign-up form accumulates non-fixture accounts during a
 walkthrough, and this is the only supported way back to the committed fixture.

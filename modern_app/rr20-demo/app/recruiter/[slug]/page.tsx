@@ -1,5 +1,6 @@
 import { notFound } from 'next/navigation';
 import { publicRecruiterProfile } from '../../../listings';
+import { quarterlyTrend } from '../../../../rr8/trends';
 import { resolveAppSession } from '../../../app-auth';
 import ProfileView from '../../profile';
 import { canonical } from '../../origin';
@@ -15,11 +16,12 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const query = await searchParams;
   const profile = await publicRecruiterProfile(slug);
   if (!profile) notFound();
+  const trend = await quarterlyTrend('recruiter', slug);
   const user = await resolveAppSession();
   return <>
     {query.error && <div className="banner error">{query.error}</div>}
     {query.submitted === '1' && !query.error && <div className="banner success">Thanks — your review is pending moderation.</div>}
     {query.registered === '1' && !query.error && <div className="banner success">Listing registered — a moderator now verifies ownership before it shows as verified.</div>}
-    <ProfileView profile={profile} kind="Recruiter" url={canonical(`/recruiter/${encodeURIComponent(slug)}`)} user={user} submitKey={slug} />
+    <ProfileView profile={profile} trend={trend} kind="Recruiter" url={canonical(`/recruiter/${encodeURIComponent(slug)}`)} user={user} submitKey={slug} />
   </>;
 }

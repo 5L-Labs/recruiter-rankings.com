@@ -1,15 +1,20 @@
 import Link from 'next/link';
 import { DIMENSION_LABELS } from '../labels';
 import { DIMENSIONS } from '../../rr8/reviews';
+import type { QuarterlyTrend } from '../../rr8/trends';
 import type { PublicProfile } from '../listings';
 import type { SessionUser } from '../session';
 
 // Renders the public profile: identity always; the overall score, count and per-category
 // cells only when the store has already applied the five-distinct-approved threshold.
 // Below-threshold categories render as "not enough reviews yet" instead of disappearing,
-// so qualifying profiles always show the full eight-category picture.
-export default function ProfileView({ profile, kind, url, user, submitKey }: {
+// so qualifying profiles always show the full eight-category picture. The quarterly
+// trend follows the same standard per quarter cell, and the store withholds the whole
+// series when publishing it would leave exactly one hidden group recoverable by
+// subtraction — the profile then says so without revealing anything.
+export default function ProfileView({ profile, trend, kind, url, user, submitKey }: {
   profile: PublicProfile;
+  trend: QuarterlyTrend;
   kind: 'Recruiter' | 'Firm';
   url: string;
   user: SessionUser | null;
@@ -64,6 +69,14 @@ export default function ProfileView({ profile, kind, url, user, submitKey }: {
                 ? <div key={dimension}><dt>{DIMENSION_LABELS[dimension]}</dt><dd className="pending">Not enough reviews yet</dd></div>
                 : <div key={dimension}><dt>{DIMENSION_LABELS[dimension]}</dt><dd>{average.toFixed(1)} <small>/ 5</small></dd></div>;
             })}</dl>
+            <div className="divider"/>
+            <h3 className="breakdown-title">By quarter</h3>
+            {trend === null
+              ? <p style={{ color: 'var(--ink-2)', fontSize: 14, margin: '14px 0 0' }}>Not enough published quarters to show a trend yet.</p>
+              : <dl className="dimensions">{trend.cells.map(cell =>
+                  cell.average === null || cell.contributors === null
+                    ? <div key={cell.label}><dt>{cell.label}</dt><dd className="pending">Not enough reviews yet</dd></div>
+                    : <div key={cell.label}><dt>{cell.label}</dt><dd>{cell.average.toFixed(1)} <small>/ 5 · {cell.contributors} contributions</small></dd></div>)}</dl>}
           </>}
         {/* The prominent review call to action: reviewers go straight to the form;
             everyone else signs in first and lands back on the same form. */}
