@@ -63,22 +63,52 @@ describe('RR-10 quarterly trends', () => {
     ]);
   });
 
-  it('counts undated reviews as one hidden group that never leaks into a quarter cell', async () => {
+  it('withholds the series when the pooled residual of hidden quarters is below the threshold', async () => {
+    // Auditor probe (RR-10): Q1 publishes on its own while Q2 and Q3 each hold one
+    // rating of 1. Two hidden groups used to pool "ambiguously", but overall minus Q1
+    // leaves exactly two reviews summing to 2 — both recovered. The pooled residual,
+    // not the group count, must clear the five-distinct threshold.
+    for (let i = 0; i < 8; i++) await approve(await submit(candidates[i], recruiter, dated(4, '2026-01-0' + (i + 1))));
+    await approve(await submit(candidates[8], recruiter, dated(1, '2026-04-01')));
+    await approve(await submit(candidates[9], recruiter, dated(1, '2026-07-01')));
+    expect(await anonymousListing('TREND-0')).toEqual(expect.objectContaining({ slug: 'TREND-0', count: 10, average: 3.4 }));
+    expect(await quarterlyTrend('recruiter', 'TREND-0')).toBeNull();
+    // Three more contributors in a fourth below-threshold quarter grow the pooled
+    // residual to five distinct contributors, so the series publishes; every hidden
+    // quarter stays a label without a value.
+    for (let i = 0; i < 3; i++) await approve(await submit(candidates[10 + i], recruiter, dated(1, '2026-10-0' + (i + 1))));
+    expect((await quarterlyTrend('recruiter', 'TREND-0'))?.cells).toEqual([
+      { label: 'Q1 2026', contributors: 8, average: 4 },
+      { label: 'Q2 2026', contributors: null, average: null },
+      { label: 'Q3 2026', contributors: null, average: null },
+      { label: 'Q4 2026', contributors: null, average: null },
+    ]);
+  });
+
+  it('keeps undated reviews out of quarter cells and pools them into the residual', async () => {
     for (let i = 0; i < 5; i++) await approve(await submit(candidates[i], recruiter, dated(5, '2026-01-0' + (i + 1))));
     await approve(await submit(candidates[5], recruiter, { rating: 1, dimensions: { responsiveness: 1 } }));
-    // Only the undated group is hidden: overall minus Q1 would recover it exactly.
+    // The undated review is the whole residual: overall minus Q1 would recover it exactly.
     expect(await anonymousListing('TREND-0')).toEqual(expect.objectContaining({ slug: 'TREND-0', count: 6 }));
     expect(await quarterlyTrend('recruiter', 'TREND-0')).toBeNull();
-    // A below-threshold quarter joins it: two hidden groups pool ambiguously, so the
-    // series publishes, and the undated rating of 1 stays out of the Q1 average.
+    // A below-threshold quarter joins it, and the pooled residual grows to five
+    // distinct contributors: the series publishes, and the undated rating of 1 stays
+    // out of the Q1 average.
     for (let i = 0; i < 4; i++) await approve(await submit(candidates[6 + i], recruiter, dated(2, '2026-04-0' + (i + 1))));
     expect((await quarterlyTrend('recruiter', 'TREND-0'))?.cells).toEqual([
       { label: 'Q1 2026', contributors: 5, average: 5 },
       { label: 'Q2 2026', contributors: null, average: null },
     ]);
-    // Once Q2 publishes too, the undated review is the single hidden group again.
+    // Once Q2 publishes too, the undated review is the whole residual again.
     await approve(await submit(candidates[10], recruiter, dated(2, '2026-04-05')));
     expect(await quarterlyTrend('recruiter', 'TREND-0')).toBeNull();
+    // Five undated contributors pool into a residual that clears the threshold on its
+    // own, so the series publishes while the undated reviews still belong to no cell.
+    for (let i = 0; i < 4; i++) await approve(await submit(candidates[11 + i], recruiter, { rating: 1, dimensions: { responsiveness: 1 } }));
+    expect((await quarterlyTrend('recruiter', 'TREND-0'))?.cells).toEqual([
+      { label: 'Q1 2026', contributors: 5, average: 5 },
+      { label: 'Q2 2026', contributors: 5, average: 2 },
+    ]);
   });
 
   it('drops a quarter when its contributor is quarantined and restores it after approval', async () => {
@@ -132,6 +162,35 @@ describe('RR-10 quarterly trends', () => {
     expect((await quarterlyTrend('firm', firm))?.cells).toEqual([
       { label: 'Q1 2026', contributors: null, average: null },
       { label: 'Q2 2026', contributors: null, average: null },
+    ]);
+  });
+
+  it('subtracts public component overalls before gating the firm residual', async () => {
+    // Auditor probe (RR-10): a component's overall is public even while its series is
+    // suppressed, so it adds no protection. Firm total minus that overall minus the
+    // published Q1 cell left exactly one hidden direct review, which the old hidden-
+    // group count published. The firm residual must remove every public component total
+    // and gate what remains — the direct group's hidden quarters — on the threshold.
+    const firm = await insertCompany('Residual Firm');
+    const component = await insertRecruiter({ name: 'Residual Component', slug: 'RESID-C', companyId: firm });
+    for (let i = 0; i < 6; i++) await approve(await submit(candidates[i], component, dated(4, '2026-01-0' + (i + 1))));
+    await approve(await submit(candidates[6], component, dated(2, '2026-04-01')));
+    for (let i = 0; i < 5; i++) await approve(await submitFirm(candidates[7 + i], firm, dated(5, '2026-01-0' + (i + 1))));
+    await approve(await submitFirm(candidates[12], firm, dated(1, '2026-04-01')));
+    // The component's overall stays public while its series is suppressed, and the
+    // firm's overall publishes over all thirteen reviews — but the trend withholds.
+    expect(await anonymousListing('RESID-C')).toEqual(expect.objectContaining({ slug: 'RESID-C', count: 7 }));
+    expect(await quarterlyTrend('recruiter', 'RESID-C')).toBeNull();
+    expect(await anonymousFirmListing(firm)).toEqual(expect.objectContaining({ id: firm, count: 13, average: 4 }));
+    expect(await quarterlyTrend('firm', firm)).toBeNull();
+    // Four more direct contributors in Q3 grow the direct residual to five distinct
+    // contributors, so the firm series publishes; the suppressed component still never
+    // feeds a firm cell.
+    for (let i = 0; i < 4; i++) await approve(await submitFirm(candidates[13 + i], firm, dated(1, '2026-07-0' + (i + 1))));
+    expect((await quarterlyTrend('firm', firm))?.cells).toEqual([
+      { label: 'Q1 2026', contributors: 5, average: 5 },
+      { label: 'Q2 2026', contributors: null, average: null },
+      { label: 'Q3 2026', contributors: null, average: null },
     ]);
   });
 

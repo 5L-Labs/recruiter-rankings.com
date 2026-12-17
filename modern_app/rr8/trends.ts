@@ -8,14 +8,17 @@ import type { Target } from './reviews';
 // a finer slice than the profile's own overall, so slicing can never re-identify a
 // cohort that the overall already protects.
 //
-// Subtraction rule: the overall score is already public, so publishing quarter cells
-// must not leave exactly one hidden group behind — otherwise overall minus the
-// published quarters recovers that group's exact count and average. A hidden group is
-// any quarter on the axis whose cell does not publish, plus the undated reviews,
-// which feed the overall but belong to no quarter. The series publishes only when the
-// overall publishes and the hidden groups number zero or at least two; with two or
-// more, their pooled residual is ambiguous. With exactly one, the caller shows
-// nothing and says so.
+// Subtraction rule: the overall score is already public, so overall minus the published
+// quarter cells recovers the hidden reviews' exact pooled count and average. The series
+// therefore publishes only when the overall publishes and that pooled residual — every
+// eligible review no published cell covers: below-threshold quarters plus the undated —
+// is empty or spans at least five distinct contributors, the threshold an aggregate must
+// clear on its own. Counting hidden groups is not enough: two one-person quarters pool
+// into a residual subtraction recovers exactly. A firm's residual first subtracts every
+// component total that is public anyway — each recruiter in its base publishes its own
+// overall, whether or not its series is shown — so what remains is the direct group's
+// hidden quarters plus its undated reviews, gated the same way. When the series
+// withholds, the caller shows nothing and says so.
 
 export type TrendCell = {
   label: string;
@@ -36,29 +39,32 @@ export async function quarterlyTrend(kind: Target['kind'], identifier: string | 
       -- RR-19: an active quarantine removes every contribution of the quarantined account.
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
   ), recruiter_state AS (
-    SELECT recruiter_id,
-      COUNT(DISTINCT contributor_id)::int AS contributors,
-      COUNT(*) FILTER (WHERE occurred_at IS NULL)::int AS undated
+    SELECT recruiter_id, COUNT(DISTINCT contributor_id)::int AS contributors
     FROM eligible WHERE recruiter_id IS NOT NULL GROUP BY recruiter_id
   ), recruiter_quarter AS (
     SELECT recruiter_id, EXTRACT(year FROM occurred_at)::int AS year, EXTRACT(quarter FROM occurred_at)::int AS quarter,
       COUNT(DISTINCT contributor_id)::int AS contributors, AVG(rating)::float AS average
     FROM eligible WHERE recruiter_id IS NOT NULL AND occurred_at IS NOT NULL
     GROUP BY recruiter_id, EXTRACT(year FROM occurred_at), EXTRACT(quarter FROM occurred_at)
-  ), recruiter_hidden AS (
-    -- A recruiter's hidden groups: its below-threshold quarter cells, plus one group
-    -- when any eligible review carries no date (it feeds the overall but no quarter).
-    SELECT rs.recruiter_id,
-      (SELECT COUNT(*)::int FROM recruiter_quarter rq
-        WHERE rq.recruiter_id = rs.recruiter_id AND rq.contributors < 5)
-        + (CASE WHEN rs.undated > 0 THEN 1 ELSE 0 END) AS hidden
-    FROM recruiter_state rs
+  ), recruiter_residual AS (
+    -- The reviews no published cell covers: undated reviews, which feed the overall but
+    -- no quarter, plus reviews in quarters below the threshold.
+    SELECT e.recruiter_id, COUNT(*)::int AS reviews, COUNT(DISTINCT e.contributor_id)::int AS contributors
+    FROM eligible e
+    LEFT JOIN recruiter_quarter rq ON rq.recruiter_id = e.recruiter_id
+      AND rq.year = EXTRACT(year FROM e.occurred_at)::int
+      AND rq.quarter = EXTRACT(quarter FROM e.occurred_at)::int
+    WHERE e.recruiter_id IS NOT NULL AND (e.occurred_at IS NULL OR rq.contributors < 5)
+    GROUP BY e.recruiter_id
   ), recruiter_series AS (
     -- Audit (RR-10 subtraction): the series publishes only when the recruiter's own
-    -- overall publishes and the hidden groups number zero or at least two. With
-    -- exactly one hidden group, overall minus the published quarters would recover it.
-    SELECT rs.recruiter_id, rs.contributors >= 5 AND (rh.hidden = 0 OR rh.hidden >= 2) AS shown
-    FROM recruiter_state rs JOIN recruiter_hidden rh ON rh.recruiter_id = rs.recruiter_id
+    -- overall publishes and the pooled residual of its hidden reviews is empty or spans
+    -- at least five distinct contributors. Overall minus the published cells recovers
+    -- that residual exactly, so it must clear the threshold an aggregate must clear on
+    -- its own; a headcount of hidden groups protects nothing.
+    SELECT rs.recruiter_id,
+      rs.contributors >= 5 AND (COALESCE(rr.reviews, 0) = 0 OR COALESCE(rr.contributors, 0) >= 5) AS shown
+    FROM recruiter_state rs LEFT JOIN recruiter_residual rr ON rr.recruiter_id = rs.recruiter_id
   ), recruiter_cell AS (
     -- Audit (RR-10 firm rollup): a firm quarter cell may draw only on a component
     -- cell that publishes on its own — five distinct contributors in that quarter AND
@@ -115,20 +121,6 @@ export async function quarterlyTrend(kind: Target['kind'], identifier: string | 
     FROM firm_base WHERE feeds GROUP BY year, quarter
   ), firm_axis AS (
     SELECT DISTINCT year, quarter FROM firm_base WHERE occurred_at IS NOT NULL
-  ), firm_hidden AS (
-    -- A firm's hidden groups: every non-feeding component cell on its axis — a
-    -- recruiter's below-threshold quarter, or any quarter of a component whose whole
-    -- series is suppressed — plus the direct group's below-threshold quarters, plus
-    -- the undated reviews as one group.
-    SELECT
-      (SELECT COUNT(*) FROM (
-        SELECT DISTINCT recruiter_id, year, quarter FROM firm_base
-        WHERE occurred_at IS NOT NULL AND recruiter_id IS NOT NULL AND NOT feeds) c)
-      + (SELECT COUNT(*) FROM (
-        SELECT DISTINCT year, quarter FROM firm_base
-        WHERE occurred_at IS NOT NULL AND recruiter_id IS NULL AND NOT feeds) d)
-      + (SELECT CASE WHEN EXISTS (SELECT 1 FROM firm_base WHERE occurred_at IS NULL)
-        THEN 1 ELSE 0 END) AS hidden
   ), own_cells AS (
     SELECT rq.year, rq.quarter, rq.contributors, rq.average
     FROM recruiter_quarter rq JOIN target t ON $1 = 'recruiter' AND rq.recruiter_id = t.id
@@ -144,20 +136,34 @@ export async function quarterlyTrend(kind: Target['kind'], identifier: string | 
     FROM firm_axis a LEFT JOIN firm_quarter q ON q.year = a.year AND q.quarter = a.quarter
   ), state AS (
     SELECT CASE WHEN $1 = 'recruiter' THEN oo.contributors ELSE fo.contributors END AS contributors,
-      CASE WHEN $1 = 'recruiter' THEN oh.hidden ELSE fh.hidden END AS hidden
+      CASE WHEN $1 = 'recruiter'
+        THEN COALESCE(orv.reviews, 0) = 0 OR COALESCE(orv.contributors, 0) >= 5
+        ELSE COALESCE(fr.reviews, 0) = 0 OR COALESCE(fr.contributors, 0) >= 5
+      END AS residual_ok
     FROM (SELECT 1) x
     LEFT JOIN (SELECT rs.contributors FROM recruiter_state rs JOIN target t ON rs.recruiter_id = t.id) oo ON $1 = 'recruiter'
-    LEFT JOIN (SELECT rh.hidden FROM recruiter_hidden rh JOIN target t ON rh.recruiter_id = t.id) oh ON $1 = 'recruiter'
+    LEFT JOIN (SELECT rr.reviews, rr.contributors FROM recruiter_residual rr JOIN target t ON rr.recruiter_id = t.id) orv ON $1 = 'recruiter'
     LEFT JOIN (SELECT COUNT(DISTINCT contributor_id)::int AS contributors FROM firm_base) fo ON $1 = 'firm'
-    LEFT JOIN (SELECT hidden FROM firm_hidden) fh ON $1 = 'firm'
+    LEFT JOIN (
+      -- Audit (RR-10 firm rollup): the firm's residual must subtract every component
+      -- total that is public anyway. Each recruiter in the base publishes its own
+      -- overall, so its reviews are already known in aggregate and add no protection;
+      -- what remains is the direct group's below-threshold quarters plus its undated
+      -- reviews, and it must be empty or clear the same five-distinct threshold.
+      SELECT COUNT(*)::int AS reviews, COUNT(DISTINCT contributor_id)::int AS contributors
+      FROM firm_base WHERE recruiter_id IS NULL AND NOT COALESCE(feeds, false)
+    ) fr ON $1 = 'firm'
   )
-  SELECT s.contributors >= 5 AND (s.hidden = 0 OR s.hidden >= 2) AS shown,
+  SELECT s.contributors >= 5 AND s.residual_ok AS shown,
     COALESCE((SELECT json_agg(row_to_json(c) ORDER BY c.year, c.quarter) FROM cells c), '[]'::json) AS cells
-  FROM state s`, [kind, String(identifier)]);
+    FROM state s`, [kind, String(identifier)]);
   const row = result.rows[0];
-  if (!row || !row.shown) return null;
+  const cells = (row?.cells ?? []) as Array<{ label: string; contributors: number | null; average: number | null }>;
+  // A series over no dated reviews has no quarters to show even when the overall and
+  // its residual both publish; withhold it rather than render an empty chart.
+  if (!row || !row.shown || cells.length === 0) return null;
   return {
-    cells: (row.cells as Array<{ label: string; contributors: number | null; average: number | null }>).map(cell => ({
+    cells: cells.map(cell => ({
       label: String(cell.label),
       contributors: cell.contributors === null || cell.contributors === undefined ? null : Number(cell.contributors),
       average: cell.average === null || cell.average === undefined ? null : Number(cell.average),
