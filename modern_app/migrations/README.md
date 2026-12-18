@@ -23,6 +23,9 @@ Every migration carries a `-- verify: <sql>` comment whose SQL returns a single
 recording a migration as already applied, so it can never silently skip a database
 that still needs the real migration — a migration without a verify line, or one
 whose check is false, refuses to be baselined. Plain `migrate` never runs it.
+Baseline is not one transaction: if a later migration's check fails, the earlier
+ones stay recorded. That is harmless — their effects were verified present — and
+a rerun resumes at the failure.
 
 The full procedure — verify, backup, restore, deletion replay, rollback and
 forward recovery — is in `docs/BACKUP-RESTORE.md`.

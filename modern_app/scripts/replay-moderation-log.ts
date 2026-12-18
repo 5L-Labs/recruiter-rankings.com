@@ -9,10 +9,13 @@
 //      the live one; the id sequences are advanced past the inserted ids.
 //   2. the logged data effects are re-applied in the order they happened:
 //      permanent_delete tombstones delete the review (same cascades as the store's
-//      permanentlyDelete), quarantine rows demote the user's approved reviews to
-//      pending (same as the store's quarantine side effect), and decisions set the
-//      review to its decided status. Net states, not per-store-call transitions:
-//      a review that was approved and later demoted ends pending, like the live one.
+//      permanentlyDelete), quarantines that started after the capture's --since
+//      demote the user's approved reviews to pending (same as the store's
+//      quarantine side effect; a quarantine captured only for its post-backup lift
+//      predates the backup, so its demotion is already inside the copy and only
+//      the lift replays), and decisions set the review to its decided status. Net
+//      states, not per-store-call transitions: a review that was approved and
+//      later demoted ends pending, like the live one.
 //   3. one rr8_audit_actions row (action 'restore_replay') records the log's sha256,
 //      so re-running with the same log refuses instead of re-applying effects.
 //   4. any rr_restore_pending rows that restore.sh stamped are cleared, so the
@@ -130,18 +133,28 @@ export async function replayLog(logPath: string, actorId?: number): Promise<Repl
       });
     }
     for (const quarantine of capture.rows.quarantines) {
-      events.push({
-        at: Date.parse(quarantine.quarantinedAt), rank: 1, id: quarantine.id,
-        // Same demotion the store applies in quarantine(): a quarantined user's
-        // approved reviews leave the public aggregates (return to pending).
-        apply: () => client.query(
-          `UPDATE rr8_reviews SET status = 'pending'
-             WHERE status = 'approved' AND id IN (
-               SELECT s.current_review_id FROM rr8_slots s
-               WHERE s.contributor_id = $1 AND s.current_review_id IS NOT NULL)`,
-          [quarantine.userId],
-        ).then(result => result.rowCount ?? 0),
-      });
+      // The demotion re-runs only when the quarantine started after the backup:
+      // a row captured solely for its lift started before the backup, so its
+      // demotion is already inside the restored copy, and anything the
+      // moderator approved between that quarantine and the backup is inside the
+      // copy too but not in the capture — replaying the old demotion would wipe
+      // that approval out (audited finding: re-approvals under an active
+      // quarantine were reverted on replay). Such rows contribute only the
+      // lifted_at/lifted_by upsert above.
+      if (Date.parse(quarantine.quarantinedAt) > Date.parse(capture.since)) {
+        events.push({
+          at: Date.parse(quarantine.quarantinedAt), rank: 1, id: quarantine.id,
+          // Same demotion the store applies in quarantine(): a quarantined user's
+          // approved reviews leave the public aggregates (return to pending).
+          apply: () => client.query(
+            `UPDATE rr8_reviews SET status = 'pending'
+               WHERE status = 'approved' AND id IN (
+                 SELECT s.current_review_id FROM rr8_slots s
+                 WHERE s.contributor_id = $1 AND s.current_review_id IS NOT NULL)`,
+            [quarantine.userId],
+          ).then(result => result.rowCount ?? 0),
+        });
+      }
     }
     for (const action of capture.rows.auditActions) {
       if (action.action !== 'permanent_delete') continue;

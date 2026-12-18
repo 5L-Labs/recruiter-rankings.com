@@ -30,7 +30,9 @@ DATABASE_URL=<database> npm run migrate -- --dir <dir>  # migrations live elsewh
   a `-- verify:` line whose SQL returns `true` on that database (see
   `migrations/README.md`), and a migration whose check fails — or that has no
   check — refuses to be baselined, so an older database is migrated for real
-  instead of silently marked up to date.
+  instead of silently marked up to date. Baseline is not one transaction: if a
+  later migration's check fails, the earlier ones stay recorded. That is harmless —
+  they verified — and a rerun resumes at the failure.
 - **Fail-closed**: the runner refuses a directory with no migrations, a database
   without the RR-8 store tables, or a migration file that is not `.sql`. The run
   holds a session advisory lock, so two runners started together serialize
@@ -54,7 +56,11 @@ plaintext dump never exists on disk. It writes the ciphertext (`<file>.gpg`) and
 existing backup or sidecar, and the ciphertext is written to a temp file and moved
 into place only after the dump, encryption and sidecar all succeeded — a failed
 backup never leaves a partial or sidecar-less file behind. `DATABASE_URL` is never
-echoed (it can carry a password); the log names the database only.
+echoed (it can carry a password); the log names the database only. The dump
+excludes `rr_restore_pending` — the marker is tooling state for the database
+`restore.sh` is about to write, never store state, so it never travels in a backup
+(and `restore.sh` pre-stamps the target, so a dump carrying the table would
+collide with the stamp).
 
 ```bash
 DATABASE_URL=<database> GPG_RECIPIENT=<fingerprint> [GNUPGHOME=<dir>] \
@@ -95,10 +101,17 @@ an erasure path that scrubs the audit tombstone too (owner decision, §7).
 **A restored database must not take traffic until the replay has committed.**
 Between the restore and the replay, every review removed or hard-deleted after
 the backup is back and public. The scripts enforce the order mechanically:
-`restore.sh` stamps an `rr_restore_pending` row into the restored database,
-`replay-moderation-log` clears it in the same transaction as the replay, and
+`restore.sh` commits the `rr_restore_pending` marker **before** `pg_restore` runs
+and aborts unless exactly one marker row is present, so every interruption point —
+before the stamp, inside a failed `pg_restore`, between the two — leaves the
+target either empty (nothing restored) or marked (the gate refuses it). There is
+no window where a restored database carries no marker. `replay-moderation-log`
+clears the marker in the same transaction as the replay, and
 `verify-store --require-replay` exits non-zero while any row remains — run that
-flag in any gate that decides whether a database serves traffic.
+flag in any gate that decides whether a database serves traffic. When
+`GPG_PASSPHRASE` is set, the restore host must run bash 5.1 or newer: the
+passphrase reaches gpg through a here-string on file descriptor 3, which older
+bash spills to a temp file in `$TMPDIR`.
 
 ```bash
 # 1. Restore into a fresh, EMPTY database (restore.sh refuses a non-empty one,
@@ -120,13 +133,17 @@ DATABASE_URL=<new empty database> npx tsx scripts/replay-moderation-log.ts \
 inserted verbatim (original ids and timestamps, so the restored database ends
 with the same moderation history as the live one, and id sequences are advanced
 past them), then the logged effects are re-applied in the order they happened —
-`permanent_delete` tombstones delete the review again, quarantine rows demote
-the user's approved reviews to pending, decisions set each review to its decided
-status. A quarantine that started before the backup is upserted, so a post-backup
-lift refreshes `lifted_at` on the restored copy instead of leaving the quarantine
-active forever. One `restore_replay` audit row records the delta's sha256, so
-replaying the same file twice refuses. The same transaction clears the
-`rr_restore_pending` marker.
+`permanent_delete` tombstones delete the review again, decisions set each review
+to its decided status, and a quarantine that started **after** the capture's
+`--since` demotes the user's approved reviews to pending. A quarantine captured
+only because of its post-backup lift started before the backup, so its demotion
+is already inside the restored copy; replaying it would also wipe out approvals
+the moderator granted while the quarantine was still active (moderate() allows
+re-approving a quarantined contributor's review), so such rows contribute only
+their lift: the upsert refreshes `lifted_at`/`lifted_by` on the restored copy
+instead of leaving the quarantine active forever. One `restore_replay` audit row
+records the delta's sha256, so replaying the same file twice refuses. The same
+transaction clears the `rr_restore_pending` marker.
 
 **What a restore does not bring back (RPO):** everything committed after the
 backup snapshot is reverted — new reviews, edits, bulk imports, new users.

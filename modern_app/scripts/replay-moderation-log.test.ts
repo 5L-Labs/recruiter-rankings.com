@@ -375,3 +375,144 @@ it('replays a pre-backup quarantine that was lifted after the backup, and gates 
     }
   }, 120_000);
 
+it('keeps a pre-backup re-approval made under a still-active quarantine, replaying only the lift', async () => {
+    // The audited failure this pins: replay turned EVERY captured quarantine row
+    // into a demotion event, including one captured only because of its post-backup
+    // lift. Its quarantined_at predates the backup, so the restored copy already
+    // contains that demotion — and if the moderator re-approved the review while
+    // the quarantine was still active (moderate() allows it), that approval is in
+    // the copy too but predates the capture, so replaying the old demotion
+    // reverted the approval and the public numbers diverged from live.
+    await resetDb();
+    const recruiter = await insertRecruiter({ name: 'Synthetic Name', slug: 'RR-0001' });
+    const users = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
+      SELECT 'rr8-reapprove-' || n, CASE WHEN n = 8 THEN 'moderator' ELSE 'candidate' END, now(), now()
+      FROM generate_series(1, 8) n RETURNING id`);
+    const candidates: Actor[] = users.rows.slice(0, 7).map(row => ({ userId: Number(row.id), role: 'candidate' }));
+    const moderator: Actor = { userId: Number(users.rows[7].id), role: 'moderator' };
+    const ratings = [4, 5, 4, 3, 5, 3, 4];
+    const reviews: number[] = [];
+    for (let i = 0; i < 7; i++) reviews.push(await submit(candidates[i], recruiter, score(ratings[i])));
+    for (const id of reviews) await moderate(moderator, id, 'approve');
+    // BEFORE the backup: contributor 1 is quarantined (review 1 demoted to
+    // pending), then the moderator re-approves review 1 while the quarantine is
+    // still active. At backup time review 1 is approved under an active quarantine.
+    await quarantine(moderator, candidates[0].userId, 'rehearsal probe');
+    await moderate(moderator, reviews[0], 'approve');
+    expect(reviews).toEqual([1, 2, 3, 4, 5, 6, 7]); // ids match the restored mirror below
+    // --since truncates to the second in the runbook (backup.sh prints date -u
+    // +%S), so keep more than a second between the pre-backup approval and the
+    // backup: without the gap the same-second approval sneaks into the capture
+    // and masks the bug the test must expose.
+    await new Promise(resolve => setTimeout(resolve, 1100));
+    const backupAt = (await pool.query('SELECT clock_timestamp() AS t')).rows[0].t as Date;
+    // AFTER the backup: the quarantine is lifted and review 2 is permanently
+    // deleted. Live ends with six approved reviews, including the re-approved
+    // review 1, and no active quarantine.
+    await liftQuarantine(moderator, candidates[0].userId);
+    await permanentlyDelete(moderator, reviews[1]);
+
+    // The restored backup: the backup-time state mirrored with the same ids the
+    // live store produced — review 1 APPROVED under the active quarantine (the
+    // re-approval predates the backup), decision 8 recording it.
+    await adminClient.query('DROP DATABASE IF EXISTS rr_reapprove_test WITH (FORCE)');
+    await adminClient.query('CREATE DATABASE rr_reapprove_test');
+    const reapproveUrl = new URL(testUrl);
+    reapproveUrl.pathname = '/rr_reapprove_test';
+    const reapprovePool = new pg.Pool({ connectionString: reapproveUrl.toString() });
+    try {
+      await reapprovePool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
+      await reapprovePool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
+        CREATE TABLE companies (id bigint PRIMARY KEY, name text)`);
+      await reapprovePool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+      await reapprovePool.query(`INSERT INTO users (id, email_hmac, role) VALUES
+        (1, 'rr8-reapprove-1', 'candidate'), (2, 'rr8-reapprove-2', 'candidate'), (3, 'rr8-reapprove-3', 'candidate'),
+        (4, 'rr8-reapprove-4', 'candidate'), (5, 'rr8-reapprove-5', 'candidate'), (6, 'rr8-reapprove-6', 'candidate'),
+        (7, 'rr8-reapprove-7', 'candidate'), (8, 'rr8-reapprove-8', 'moderator');
+        INSERT INTO recruiters (id, name, public_slug) VALUES (1, 'Synthetic Name', 'RR-0001');
+        INSERT INTO rr8_slots (id, recruiter_id, contributor_id)
+          OVERRIDING SYSTEM VALUE VALUES (1, 1, 1), (2, 1, 2), (3, 1, 3), (4, 1, 4),
+          (5, 1, 5), (6, 1, 6), (7, 1, 7);
+        INSERT INTO rr8_submissions (id, contributor_id)
+          OVERRIDING SYSTEM VALUE VALUES (1, 1), (2, 2), (3, 3), (4, 4), (5, 5), (6, 6), (7, 7);
+        INSERT INTO rr8_reviews (id, slot_id, rating, status) OVERRIDING SYSTEM VALUE VALUES
+          (1, 1, 4, 'approved'), (2, 2, 5, 'approved'), (3, 3, 4, 'approved'), (4, 4, 3, 'approved'),
+          (5, 5, 5, 'approved'), (6, 6, 3, 'approved'), (7, 7, 4, 'approved');
+        UPDATE rr8_slots SET current_review_id = id;
+        INSERT INTO rr8_metrics (review_id, dimension, score) VALUES
+          (1, 'responsiveness', 4), (2, 'responsiveness', 5), (3, 'responsiveness', 4),
+          (4, 'responsiveness', 3), (5, 'responsiveness', 5), (6, 'responsiveness', 3),
+          (7, 'responsiveness', 4);
+        INSERT INTO rr8_moderation_decisions (id, review_id, moderator_id, decision, decided_at)
+          OVERRIDING SYSTEM VALUE VALUES
+          (1, 1, 8, 'approve', now() - interval '3 minutes'), (2, 2, 8, 'approve', now() - interval '3 minutes'),
+          (3, 3, 8, 'approve', now() - interval '3 minutes'), (4, 4, 8, 'approve', now() - interval '3 minutes'),
+          (5, 5, 8, 'approve', now() - interval '3 minutes'), (6, 6, 8, 'approve', now() - interval '3 minutes'),
+          (7, 7, 8, 'approve', now() - interval '3 minutes'),
+          (8, 1, 8, 'approve', now() - interval '2 minutes');
+        INSERT INTO rr8_quarantines (id, user_id, reason, quarantined_by, quarantined_at)
+          OVERRIDING SYSTEM VALUE VALUES (1, 1, 'rehearsal probe', 8, now() - interval '2 minutes');
+        INSERT INTO rr8_audit_actions (id, action, actor_id, subject_type, subject_id, notes, created_at)
+          OVERRIDING SYSTEM VALUE VALUES
+          (1, 'quarantine', 8, 'User', 1, '{"reason":"rehearsal probe","demoted":1}', now() - interval '2 minutes');
+        SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 7),
+               setval(pg_get_serial_sequence('rr8_submissions', 'id'), 7),
+               setval(pg_get_serial_sequence('rr8_reviews', 'id'), 7),
+               setval(pg_get_serial_sequence('rr8_moderation_decisions', 'id'), 8),
+               setval(pg_get_serial_sequence('rr8_quarantines', 'id'), 1),
+               setval(pg_get_serial_sequence('rr8_audit_actions', 'id'), 1)`);
+      // What restore.sh stamps: the restored database is not servable until a
+      // replay commits and clears the marker.
+      await reapprovePool.query(`CREATE TABLE rr_restore_pending (
+        backup text NOT NULL, backup_sha256 text NOT NULL, restored_at timestamptz NOT NULL DEFAULT clock_timestamp());
+        INSERT INTO rr_restore_pending (backup, backup_sha256) VALUES ('probe.gpg', 'deadbeef')`);
+
+      const logPath = join(tempDir, 'reapprove-delta.json');
+      await spawnCli(captureScript, ['--since', new Date(backupAt).toISOString(), '--out', logPath], testUrl);
+      const capture: ModerationLogCapture = JSON.parse(await readFile(logPath, 'utf8'));
+      // The capture holds the quarantine row only because of its post-backup
+      // lift — its quarantined_at predates the backup — and the pre-backup
+      // re-approval (decision 8) is correctly absent: it is already in the copy.
+      expect(capture.rows.moderationDecisions).toEqual([]);
+      expect(capture.rows.quarantines).toHaveLength(1);
+      const lifted = capture.rows.quarantines[0];
+      expect(lifted.userId).toBe(1);
+      expect(new Date(lifted.quarantinedAt).getTime()).toBeLessThan(new Date(capture.since).getTime());
+      expect(new Date(lifted.liftedAt ?? 0).getTime()).toBeGreaterThan(new Date(capture.since).getTime());
+      expect(capture.rows.auditActions.map(a => a.action)).toEqual(['quarantine_lift', 'permanent_delete']);
+
+      const { stdout } = await spawnCli(replayScript, ['--log', logPath, '--actor', '8'], reapproveUrl);
+      // The quarantine row is upserted (lift columns refreshed) but its demotion
+      // is NOT re-applied: 0 demotions is the fix under test. The old replay
+      // printed 1 demotions and reverted the pre-backup re-approval.
+      expect(stdout).toContain('inserted 0 decisions, 1 quarantines, 2 audit actions');
+      expect(stdout).toContain('re-applied 0 status updates, 0 demotions, 1 deletions');
+      expect(stdout).toContain('cleared 1 rr_restore_pending marker(s)');
+
+      // The restored database matches the live end state: the re-approved
+      // review 1 still approved, review 2 gone, quarantine lifted, and the same
+      // public numbers live serves.
+      const reviewsState = (p: pg.Pool) => p.query('SELECT id::int, status FROM rr8_reviews ORDER BY id');
+      expect((await reviewsState(reapprovePool)).rows).toEqual((await reviewsState(pool)).rows);
+      expect((await reviewsState(reapprovePool)).rows).toEqual([
+        { id: 1, status: 'approved' }, { id: 3, status: 'approved' }, { id: 4, status: 'approved' },
+        { id: 5, status: 'approved' }, { id: 6, status: 'approved' }, { id: 7, status: 'approved' },
+      ]);
+      const quarantines = (p: pg.Pool) =>
+        p.query('SELECT id::int, user_id::int, reason, lifted_at IS NOT NULL AS lifted FROM rr8_quarantines ORDER BY id');
+      expect((await quarantines(reapprovePool)).rows).toEqual((await quarantines(pool)).rows);
+      expect((await quarantines(reapprovePool)).rows).toEqual([{ id: 1, user_id: 1, reason: 'rehearsal probe', lifted: true }]);
+      const publicNumbers = (p: pg.Pool) => p.query(`SELECT count(*)::int AS count, avg(rating)::float AS average
+        FROM rr8_reviews r JOIN rr8_slots s ON s.current_review_id = r.id AND r.slot_id = s.id
+        WHERE r.status = 'approved' AND s.recruiter_id = 1
+          AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q
+            WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)`);
+      expect((await publicNumbers(reapprovePool)).rows).toEqual((await publicNumbers(pool)).rows);
+      expect((await publicNumbers(reapprovePool)).rows).toEqual([{ count: 6, average: 23 / 6 }]);
+      expect((await reapprovePool.query('SELECT count(*)::int AS n FROM rr_restore_pending')).rows[0].n).toBe(0);
+    } finally {
+      await reapprovePool.end();
+      await adminClient.query('DROP DATABASE IF EXISTS rr_reapprove_test WITH (FORCE)');
+    }
+  }, 120_000);
+

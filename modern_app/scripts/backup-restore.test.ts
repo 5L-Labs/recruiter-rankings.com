@@ -3,8 +3,10 @@
 // exposes the pg_dump magic), and the fail-closed promises: no overwriting a
 // backup, no restoring into a non-empty database, no restoring a corrupted file,
 // no restoring without the sidecar, no partial ciphertext left behind by a failed
-// dump, a passphrase that never reaches the command line, and a restore that is
-// stamped rr_restore_pending until a replay clears it (verify-store --require-replay).
+// dump, a passphrase that never reaches the command line, backups that never carry
+// the rr_restore_pending marker table (restore pre-stamps its target), and a
+// restore that commits its traffic-gate marker BEFORE pg_restore runs, so even a
+// restore that dies mid-flight leaves verify-store --require-replay refusing.
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile, readFile, copyFile, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -195,6 +197,21 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
 }, 120_000);
 
 it('keeps every fail-closed promise around paths, sidecars and failed dumps', async () => {
+  // The source has spent a restore/replay cycle, so it carries rr_restore_pending
+  // (empty or stale) like any replayed database does. The backup must not carry
+  // that table: restore.sh pre-stamps the target before pg_restore, and a dump
+  // containing the table would collide with it (audited finding a).
+  const source = new pg.Client({ connectionString: dbUrl(dbName) });
+  await source.connect();
+  try {
+    await source.query(`CREATE TABLE IF NOT EXISTS rr_restore_pending (
+      backup text NOT NULL, backup_sha256 text NOT NULL, restored_at timestamptz NOT NULL DEFAULT clock_timestamp());
+      DELETE FROM rr_restore_pending;
+      INSERT INTO rr_restore_pending (backup, backup_sha256) VALUES ('stale.gpg', 'stale')`);
+  } finally {
+    await source.end();
+  }
+
   // A relative backup path with a directory: the sidecar records the basename, so
   // restore.sh can verify it after cd-ing into the backup's directory (audited
   // finding: the sidecar used to record the invocation path and the check broke).
@@ -215,6 +232,11 @@ it('keeps every fail-closed promise around paths, sidecars and failed dumps', as
   await rel.connect();
   try {
     expect((await rel.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
+    // The stale marker did not travel with the backup: the target carries exactly
+    // the fresh stamp restore.sh wrote, naming this backup and its sidecar hash.
+    const relSha = sidecar.split(' ')[0];
+    expect((await rel.query('SELECT backup, backup_sha256 FROM rr_restore_pending')).rows)
+      .toEqual([{ backup: 'rel.gpg', backup_sha256: relSha }]);
   } finally {
     await rel.end();
   }
@@ -243,4 +265,41 @@ it('keeps every fail-closed promise around paths, sidecars and failed dumps', as
   expect(failed.code).toBe(1);
   const leftovers = (await readdir(tempDir)).filter(name => name.startsWith('doomed'));
   expect(leftovers).toEqual([]);
+}, 120_000);
+
+it('leaves the traffic gate shut when the restore dies mid-flight', async () => {
+  // Audited finding a: the marker used to be stamped AFTER pg_restore committed,
+  // so a kill between the two left a restored database with no marker and
+  // verify-store --require-replay waved it through. Now the marker is committed
+  // before pg_restore runs, so a dying restore still leaves the gate shut: the
+  // database is either empty (nothing restored) or marked. Here pg_restore fails
+  // outright; the marker must already be there.
+  const fakeBin = join(tempDir, 'fakebin2');
+  await mkdir(fakeBin);
+  await writeFile(join(fakeBin, 'pg_restore'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const broken = `${dbName}_broken`;
+  await adminClient.query(`DROP DATABASE IF EXISTS ${broken} WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${broken}`);
+  const failed = await bashFail(restoreScript, [join(tempDir, 'backup.gpg')], {
+    DATABASE_URL: dbUrl(broken), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
+    PATH: `${fakeBin}:${process.env.PATH}`,
+  });
+  expect(failed.code).toBe(1);
+  const brokenClient = new pg.Client({ connectionString: dbUrl(broken) });
+  await brokenClient.connect();
+  try {
+    // Nothing restored: the schema never landed. But the marker committed before
+    // the attempt, so the gate still refuses this database for traffic.
+    const tables = await brokenClient.query(`SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public' ORDER BY table_name`);
+    expect(tables.rows).toEqual([{ table_name: 'rr_restore_pending' }]);
+    const sidecarSha = (await readFile(join(tempDir, 'backup.gpg.sha256'), 'utf8')).split(' ')[0];
+    expect((await brokenClient.query('SELECT backup, backup_sha256 FROM rr_restore_pending')).rows)
+      .toEqual([{ backup: 'backup.gpg', backup_sha256: sidecarSha }]);
+  } finally {
+    await brokenClient.end();
+  }
+  const gate = await tsxRun(['--require-replay'], dbUrl(broken)).catch(error => error);
+  expect(gate.code).toBe(1);
+  expect(String(gate.stderr)).toContain('awaiting moderation replay');
 }, 120_000);

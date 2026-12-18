@@ -6,13 +6,18 @@
 # and the target must be an empty database so a mistyped DATABASE_URL cannot
 # overwrite a live store. DATABASE_URL is never echoed (it can carry a password);
 # the passphrase reaches gpg through a file descriptor, not the command line, so
-# it is not visible in ps or /proc.
+# it is not visible in ps or /proc (bash >= 5.1 required when a passphrase is set,
+# because older bash spills here-strings to a $TMPDIR file).
 #
-# The restore stamps an rr_restore_pending row: until replay-moderation-log clears
-# it, the database still contains every review removed or hard-deleted after the
-# backup, so verify-store --require-replay refuses to bless it for traffic. The
-# restored database must not serve traffic until the replay has committed
-# (docs/BACKUP-RESTORE.md §4).
+# The restore stamps an rr_restore_pending row BEFORE pg_restore runs and refuses
+# to continue until the marker is in place: a database restored but killed before
+# its stamp would sail past verify-store --require-replay, so every interruption
+# point now leaves the target either empty (nothing restored) or marked (the gate
+# refuses it) — the marker, not the restore, is what the gate reads. replay-
+# moderation-log clears it inside the replay transaction. The restored
+# database must not serve traffic until the replay has committed
+# (docs/BACKUP-RESTORE.md §4). backup.sh excludes rr_restore_pending from dumps,
+# so pre-creating the table cannot collide with the restore.
 #
 # Usage:
 #   DATABASE_URL=<empty target database> [GNUPGHOME=<dir>] [GPG_PASSPHRASE=<secret>] \
@@ -41,19 +46,13 @@ if [ "$tables" -ne 0 ]; then
   exit 1
 fi
 
-passphrase_args=()
-if [ -n "${GPG_PASSPHRASE:-}" ]; then
-  # fd 3, not --passphrase: the secret must not appear in the process list.
-  passphrase_args=(--pinentry-mode loopback --passphrase-fd 3)
-fi
-start=$(date +%s)
-gpg --batch --yes --quiet --decrypt "${passphrase_args[@]}" "$backup" 3<<<"${GPG_PASSPHRASE:-}" \
-  | pg_restore --dbname "$DATABASE_URL" --no-owner --exit-on-error --single-transaction
-
-# Mark the restored database as not yet replayed. replay-moderation-log clears the
-# table in the same transaction as the replay, and verify-store --require-replay
-# exits non-zero while any row remains.
-psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -qAt \
+# Stamp the restore marker BEFORE pg_restore runs (audited finding: stamped
+# afterwards, a kill between the two produced a restored database with no marker,
+# and verify-store --require-replay passed it for traffic). The stamp commits on
+# its own; the count check right after makes sure it is really there before the
+# dump is touched, so every interruption point leaves the target either empty
+# (restore never happened) or marked (the traffic gate refuses it).
+psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q --single-transaction \
   -v backup_name="$(basename -- "$backup")" -v backup_sha="$backup_sha" <<'SQL'
 CREATE TABLE IF NOT EXISTS rr_restore_pending (
   backup text NOT NULL,
@@ -63,6 +62,27 @@ CREATE TABLE IF NOT EXISTS rr_restore_pending (
 DELETE FROM rr_restore_pending;
 INSERT INTO rr_restore_pending (backup, backup_sha256) VALUES (:'backup_name', :'backup_sha');
 SQL
+pending=$(psql "$DATABASE_URL" -tAc 'SELECT count(*) FROM rr_restore_pending')
+if [ "$pending" -ne 1 ]; then
+  echo "restore: rr_restore_pending was not stamped; aborting before pg_restore" >&2
+  exit 1
+fi
+
+passphrase_args=()
+if [ -n "${GPG_PASSPHRASE:-}" ]; then
+  # fd 3, not --passphrase: the secret must not appear in the process list.
+  # bash >= 5.1 keeps here-strings in memory; older bash spills them to a temp
+  # file in $TMPDIR, so refuse rather than put the passphrase on disk (audited
+  # note b).
+  if ((BASH_VERSINFO[0] < 5 || (BASH_VERSINFO[0] == 5 && BASH_VERSINFO[1] < 1))); then
+    echo "restore: bash ${BASH_VERSION} predates 5.1, whose here-strings can spill to a temp file; refusing to pass the passphrase" >&2
+    exit 1
+  fi
+  passphrase_args=(--pinentry-mode loopback --passphrase-fd 3)
+fi
+start=$(date +%s)
+gpg --batch --yes --quiet --decrypt "${passphrase_args[@]}" "$backup" 3<<<"${GPG_PASSPHRASE:-}" \
+  | pg_restore --dbname "$DATABASE_URL" --no-owner --exit-on-error --single-transaction
 
 took=$(( $(date +%s) - start ))
 echo "restore: $backup -> $database in ${took}s"

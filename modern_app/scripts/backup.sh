@@ -19,6 +19,9 @@
 # AND already inside the backup, and replaying it is idempotent, so earlier is safe.
 # The sidecar records the backup's basename, so restore.sh can verify it from any
 # working directory. DATABASE_URL is never echoed (it can carry a password).
+# rr_restore_pending is rehearsal tooling state for the database restore.sh is
+# about to write, never store state, so backups do not carry it (or the fingerprint
+# would too, and restore.sh stamps the fresh copy before pg_restore runs).
 set -euo pipefail
 
 output=${1:?usage: backup.sh <output.gpg> (requires DATABASE_URL and GPG_RECIPIENT; optional GNUPGHOME)}
@@ -41,7 +44,7 @@ database=$(psql "$DATABASE_URL" -tAc 'SELECT current_database()')
 # failure path (failed dump, failed encryption, failed sidecar write).
 tmp=$(mktemp "${output}.tmp.XXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
-pg_dump --format=custom --no-owner "$DATABASE_URL" \
+pg_dump --format=custom --no-owner --exclude-table=rr_restore_pending "$DATABASE_URL" \
   | gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_RECIPIENT" > "$tmp"
 if [ ! -s "$tmp" ]; then
   echo "backup: the encrypted file is empty; the dump failed" >&2
