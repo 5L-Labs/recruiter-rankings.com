@@ -1,9 +1,12 @@
 // RR-11: the backup/restore pair runs end to end in CI with a disposable database
 // and a throwaway gpg key. Proves the round trip (data survives, ciphertext never
 // exposes the pg_dump magic), and the fail-closed promises: no overwriting a
-// backup, no restoring into a non-empty database, no restoring a corrupted file.
+// backup, no restoring into a non-empty database, no restoring a corrupted file,
+// no restoring without the sidecar, no partial ciphertext left behind by a failed
+// dump, a passphrase that never reaches the command line, and a restore that is
+// stamped rr_restore_pending until a replay clears it (verify-store --require-replay).
 import { execFile } from 'node:child_process';
-import { mkdtemp, rm, writeFile, readFile, copyFile } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile, readFile, copyFile, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -15,6 +18,8 @@ const run = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
 const backupScript = join(scriptDir, 'backup.sh');
 const restoreScript = join(scriptDir, 'restore.sh');
+const verifyScript = join(scriptDir, 'verify-store.ts');
+const tsx = join(scriptDir, '..', 'node_modules', '.bin', 'tsx');
 const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
 const adminUrl = new URL(testUrl);
 adminUrl.pathname = '/postgres';
@@ -24,22 +29,32 @@ const dbUrl = (name: string) => {
   return url.toString();
 };
 const dbName = `rr_bakres_${process.pid}`;
+// The throwaway key carries a passphrase so every restore exercises the
+// --passphrase-fd path that keeps the secret off the process command line.
+const KEY_PASSPHRASE = 'rr11-ci-passphrase';
 
 let adminClient: pg.Client;
 let tempDir: string;
 let gnupgHome: string;
 let fingerprint: string;
 
-const bash = (script: string, args: string[], env: Record<string, string>) =>
-  run('bash', [script, ...args], { env: { ...process.env, ...env }, timeout: 60_000 });
+const bash = (script: string, args: string[], env: Record<string, string>, cwd?: string) =>
+  run('bash', [script, ...args], { env: { ...process.env, ...env }, cwd, timeout: 60_000 });
 
-const bashFail = async (script: string, args: string[], env: Record<string, string>) =>
-  bash(script, args, env).catch(error => error);
+const bashFail = async (script: string, args: string[], env: Record<string, string>, cwd?: string) =>
+  bash(script, args, env, cwd).catch(error => error);
+
+const tsxRun = (args: string[], databaseUrl: string) =>
+  run(tsx, [verifyScript, ...args], {
+    cwd: join(scriptDir, '..'),
+    env: { ...process.env, DATABASE_URL: databaseUrl },
+    timeout: 60_000,
+  });
 
 // Minimal legacy tables plus the RR-8 schema and one approved review with its
 // decision: enough state to prove a round trip keeps data and history.
 const LEGACY = `CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text);
-CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text);
+CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
 CREATE TABLE companies (id bigint PRIMARY KEY, name text);`;
 
 const SEED = `INSERT INTO users (id, email_hmac, role) VALUES (1, 'rr11-bakres-1', 'candidate'), (2, 'rr11-bakres-2', 'moderator');
@@ -81,7 +96,7 @@ beforeAll(async () => {
   gnupgHome = join(tempDir, 'gnupg');
   await rm(gnupgHome, { force: true });
   await run('mkdir', ['-p', gnupgHome]);
-  await run('gpg', ['--batch', '--pinentry-mode', 'loopback', '--passphrase', '',
+  await run('gpg', ['--batch', '--pinentry-mode', 'loopback', '--passphrase', KEY_PASSPHRASE,
     '--quick-generate-key', 'RR-11 CI <rr11-ci@example.invalid>', 'rsa2048', 'encr', 'never'],
     { env: { ...process.env, GNUPGHOME: gnupgHome }, timeout: 30_000 });
   fingerprint = await fingerprintOfHome(gnupgHome);
@@ -101,6 +116,8 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
   });
   expect(stdout).toContain(`backup: ${dbName} -> ${backupFile}`);
   expect(stdout).toContain('capture-moderation-log.ts --since ');
+  // The connection string (which carries credentials) never reaches the log.
+  expect(stdout).not.toContain('postgres://');
   // The file is ciphertext, not a raw pg_dump (whose custom format starts PGDMP).
   const magic = (await readFile(backupFile)).subarray(0, 5).toString('latin1');
   expect(magic).not.toBe('PGDMP');
@@ -119,9 +136,10 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
   await adminClient.query(`CREATE DATABASE ${dbName}_restored`);
   const restoredUrl = dbUrl(`${dbName}_restored`);
   const { stdout: restoreOut } = await bash(restoreScript, [backupFile], {
-    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome,
+    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
   });
   expect(restoreOut).toMatch(/restore: .* in \d+s/);
+  expect(restoreOut).not.toContain('postgres://');
 
   const source = new pg.Client({ connectionString: dbUrl(dbName) });
   const restored = new pg.Client({ connectionString: restoredUrl });
@@ -137,6 +155,18 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
     expect(review.rows).toEqual([{ rating: 4, status: 'approved' }]);
     const history = await restored.query('SELECT review_id::int, decision FROM rr8_moderation_decisions');
     expect(history.rows).toEqual([{ review_id: 1, decision: 'approve' }]);
+    // The restore is stamped rr_restore_pending: the marker names the backup and
+    // its sidecar hash, and the traffic gate refuses the database until a replay
+    // clears it (replay-moderation-log.test.ts proves that half).
+    const sidecarSha = (await readFile(`${backupFile}.sha256`, 'utf8')).split(' ')[0];
+    const pending = await restored.query('SELECT backup, backup_sha256 FROM rr_restore_pending');
+    expect(pending.rows).toEqual([{ backup: 'backup.gpg', backup_sha256: sidecarSha }]);
+    const gate = await tsxRun(['--require-replay'], restoredUrl).catch(error => error);
+    expect(gate.code).toBe(1);
+    expect(String(gate.stderr)).toContain('awaiting moderation replay');
+    const warned = await tsxRun([], restoredUrl);
+    expect(warned.stderr).toContain('awaiting moderation replay');
+    expect(warned.stderr).toContain('no problems');
   } finally {
     await source.end();
     await restored.end();
@@ -144,7 +174,7 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
 
   // Restoring again into the now-populated target must refuse.
   const nonEmpty = await bashFail(restoreScript, [backupFile], {
-    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome,
+    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
   });
   expect(nonEmpty.code).toBe(1);
   expect(String(nonEmpty.stderr)).toContain('refusing');
@@ -158,8 +188,59 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
   const originalSha = (await readFile(`${backupFile}.sha256`, 'utf8')).split(' ')[0];
   await writeFile(`${corruptedFile}.sha256`, `${originalSha}  ${join(tempDir, 'corrupted.gpg')}\n`);
   const corrupted = await bashFail(restoreScript, [corruptedFile], {
-    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome,
+    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
   });
   expect(corrupted.code).toBe(1);
   expect(String(corrupted.stderr)).toContain('sha256 mismatch');
+}, 120_000);
+
+it('keeps every fail-closed promise around paths, sidecars and failed dumps', async () => {
+  // A relative backup path with a directory: the sidecar records the basename, so
+  // restore.sh can verify it after cd-ing into the backup's directory (audited
+  // finding: the sidecar used to record the invocation path and the check broke).
+  await mkdir(join(tempDir, 'sub'));
+  const relative = 'sub/rel.gpg';
+  await bash(backupScript, [relative], {
+    DATABASE_URL: dbUrl(dbName), GPG_RECIPIENT: fingerprint, GNUPGHOME: gnupgHome,
+  }, tempDir);
+  const sidecar = await readFile(join(tempDir, `${relative}.sha256`), 'utf8');
+  expect(sidecar.trim()).toMatch(/^[0-9a-f]{64}  rel\.gpg$/);
+  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName}_rel WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${dbName}_rel`);
+  const { stdout } = await bash(restoreScript, [relative], {
+    DATABASE_URL: dbUrl(`${dbName}_rel`), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
+  }, tempDir);
+  expect(stdout).toContain(`restore: sub/rel.gpg -> ${dbName}_rel`);
+  const rel = new pg.Client({ connectionString: dbUrl(`${dbName}_rel`) });
+  await rel.connect();
+  try {
+    expect((await rel.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
+  } finally {
+    await rel.end();
+  }
+
+  // No sidecar: restore refuses rather than skipping the integrity check
+  // (audited finding: a missing sidecar used to mean "skip the check").
+  const orphan = join(tempDir, 'orphan.gpg');
+  await copyFile(join(tempDir, relative), orphan);
+  const orphanFailure = await bashFail(restoreScript, [orphan], {
+    DATABASE_URL: dbUrl(`${dbName}_rel`), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
+  });
+  expect(orphanFailure.code).toBe(1);
+  expect(String(orphanFailure.stderr)).toContain('refusing to restore an unintegrity-checked backup');
+
+  // A pg_dump that dies mid-pipe must leave nothing behind (audited finding: a
+  // 340-byte partial ciphertext with no sidecar used to survive). The shadowed
+  // pg_dump emits a little garbage then fails, like a real dump failing mid-stream.
+  const fakeBin = join(tempDir, 'fakebin');
+  await mkdir(fakeBin);
+  await writeFile(join(fakeBin, 'pg_dump'), '#!/bin/sh\necho garbage\nexit 1\n', { mode: 0o755 });
+  const doomed = join(tempDir, 'doomed.gpg');
+  const failed = await bashFail(backupScript, [doomed], {
+    DATABASE_URL: dbUrl(dbName), GPG_RECIPIENT: fingerprint, GNUPGHOME: gnupgHome,
+    PATH: `${fakeBin}:${process.env.PATH}`,
+  });
+  expect(failed.code).toBe(1);
+  const leftovers = (await readdir(tempDir)).filter(name => name.startsWith('doomed'));
+  expect(leftovers).toEqual([]);
 }, 120_000);

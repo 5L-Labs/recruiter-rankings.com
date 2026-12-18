@@ -15,6 +15,9 @@
 //      a review that was approved and later demoted ends pending, like the live one.
 //   3. one rr8_audit_actions row (action 'restore_replay') records the log's sha256,
 //      so re-running with the same log refuses instead of re-applying effects.
+//   4. any rr_restore_pending rows that restore.sh stamped are cleared, so the
+//      restored database only becomes servable (verify-store --require-replay)
+//      at the same moment its moderation history is back.
 // New submissions, edits and bulk imports made after the backup are not logged here
 // and revert to the backup point — that is the documented RPO (docs/BACKUP-RESTORE.md).
 //
@@ -32,6 +35,7 @@ export type ReplaySummary = {
   inserted: { moderationDecisions: number; quarantines: number; auditActions: number };
   effects: { deletions: number; demotions: number; statusUpdates: number };
   replayAuditId: number;
+  clearedRestoreMarkers: number;
 };
 
 const STORE_TABLE = "SELECT to_regclass('public.rr8_slots') AS t";
@@ -84,9 +88,16 @@ export async function replayLog(logPath: string, actorId?: number): Promise<Repl
       inserted.moderationDecisions += result.rowCount ?? 0;
     }
     for (const quarantine of capture.rows.quarantines) {
+      // Upsert: a quarantine that started before the backup already exists in the
+      // restored copy with lifted_at still NULL; the capture holds its lift, and
+      // only refreshing lifted_at/lifted_by restores the live end state (audited
+      // finding: DO NOTHING kept the quarantine active forever). reason and the
+      // quarantined-at columns never change after insert, so they are carried
+      // unchanged either way.
       const result = await client.query(
         `INSERT INTO rr8_quarantines (id, user_id, reason, quarantined_by, quarantined_at, lifted_at, lifted_by)
-         OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7) ON CONFLICT (id) DO NOTHING`,
+         OVERRIDING SYSTEM VALUE VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (id) DO UPDATE SET lifted_at = EXCLUDED.lifted_at, lifted_by = EXCLUDED.lifted_by`,
         [quarantine.id, quarantine.userId, quarantine.reason, quarantine.quarantinedBy,
           quarantine.quarantinedAt, quarantine.liftedAt, quarantine.liftedBy]);
       inserted.quarantines += result.rowCount ?? 0;
@@ -160,8 +171,17 @@ export async function replayLog(logPath: string, actorId?: number): Promise<Repl
         sha256, log: basename(logPath), since: capture.since,
         capturedFrom: capture.database, inserted, effects,
       })]);
+    // Same transaction: a database restored by restore.sh carries rr_restore_pending
+    // rows until a replay commits, and verify-store --require-replay refuses to
+    // bless such a database for traffic. Clearing the marker here means the database
+    // only becomes servable exactly when the moderation history is back.
+    let clearedRestoreMarkers = 0;
+    if ((await client.query(`SELECT to_regclass('public.rr_restore_pending') AS t`)).rows[0]?.t) {
+      const cleared = await client.query('DELETE FROM rr_restore_pending');
+      clearedRestoreMarkers = cleared.rowCount ?? 0;
+    }
     await client.query('COMMIT');
-    return { inserted, effects, replayAuditId: provenance.rows[0].id };
+    return { inserted, effects, replayAuditId: provenance.rows[0].id, clearedRestoreMarkers };
   } catch (error) {
     await client.query('ROLLBACK').catch(() => undefined);
     throw error;
@@ -186,6 +206,9 @@ async function main() {
     `${summary.inserted.quarantines} quarantines, ${summary.inserted.auditActions} audit actions; ` +
     `re-applied ${summary.effects.statusUpdates} status updates, ${summary.effects.demotions} demotions, ` +
     `${summary.effects.deletions} deletions (audit action id ${summary.replayAuditId})`);
+  if (summary.clearedRestoreMarkers > 0)
+    console.log(`replay-moderation-log: cleared ${summary.clearedRestoreMarkers} rr_restore_pending marker(s); ` +
+      'the restored database is now eligible for traffic');
 }
 
 if (process.argv[1]?.endsWith('replay-moderation-log.ts')) {

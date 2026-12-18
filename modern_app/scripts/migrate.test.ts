@@ -121,6 +121,68 @@ it('records a current-shape database as baseline without executing anything', as
   }
 });
 
+it('refuses to baseline a database that still needs the migration, and records nothing', async () => {
+  // The audited gap: --baseline used to record pending migrations without checking
+  // their effects, so an old database could be silently marked up to date while the
+  // fixture column was missing. The verify line must fail-closed here.
+  const { client, url } = await createdb(`rr_migrate_baseline_refuse_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA); // no fixture column
+    const failure = await run(process.execPath, [script, '--baseline'],
+      { env: { ...process.env, DATABASE_URL: url } }).catch(error => error);
+    expect(failure.code).toBe(1);
+    expect(String(failure.stderr)).toContain('baseline refuses to record 0001-rr20-demo-profiles-fixture.sql');
+    expect(String(failure.stderr)).toContain('did not confirm');
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rows).toEqual([]);
+    expect((await client.query(`SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'rr20_demo_profiles' AND column_name = 'fixture'`)).rowCount).toBe(0);
+    // The operator path after the refusal is a plain migrate, which applies for real.
+    expect(await migrate(url)).toBe('migrate: applied 1, already applied 0');
+  } finally {
+    await client.end();
+  }
+});
+
+it('refuses to baseline a migration with no verify line, but applies it on a plain migrate', async () => {
+  const dir = await mkdtemp(join(tempDir, 'noverify-'));
+  await writeFile(join(dir, '0000-noverify.sql'),
+    'ALTER TABLE rr20_demo_profiles ADD COLUMN noverify_probe boolean NOT NULL DEFAULT false;');
+  const { client, url } = await createdb(`rr_migrate_noverify_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA);
+    const failure = await run(process.execPath, [script, '--baseline', '--dir', dir],
+      { env: { ...process.env, DATABASE_URL: url } }).catch(error => error);
+    expect(failure.code).toBe(1);
+    expect(String(failure.stderr)).toContain("no '-- verify:' line");
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rows).toEqual([]);
+    expect(await migrate(url, '--dir', dir)).toBe('migrate: applied 1, already applied 0');
+  } finally {
+    await client.end();
+  }
+});
+
+it('serializes two runners started together: the lock makes exactly one apply', async () => {
+  const { client, url } = await createdb(`rr_migrate_lock_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA);
+    const options = { env: { ...process.env, DATABASE_URL: url } };
+    // Both read an empty ledger at start; without the advisory lock the loser
+    // would apply 0001 again and die on the duplicate column.
+    const [first, second] = await Promise.all([
+      run(process.execPath, [script], options),
+      run(process.execPath, [script], options),
+    ]);
+    expect([first.stdout.trim(), second.stdout.trim()].sort()).toEqual([
+      'migrate: applied 0, already applied 1',
+      'migrate: applied 1, already applied 0',
+    ]);
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rows)
+      .toEqual([{ name: '0001-rr20-demo-profiles-fixture.sql' }]);
+  } finally {
+    await client.end();
+  }
+});
+
 it('rolls a failed migration back completely, then recovers forward', async () => {
   const dir = await mkdtemp(join(tempDir, 'broken-'));
   await writeFile(join(dir, '0000-broken.sql'), `

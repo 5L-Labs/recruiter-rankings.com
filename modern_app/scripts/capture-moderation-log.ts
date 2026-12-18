@@ -35,8 +35,13 @@ export function captureSha256(rows: ModerationLogCapture['rows']): string {
 export async function collectLogDelta(client: PoolClient, since: Date): Promise<ModerationLogCapture> {
   const decisions = await client.query(`SELECT id::int, review_id::int, moderator_id::int, decision, decided_at
     FROM rr8_moderation_decisions WHERE decided_at > $1 ORDER BY id`, [since]);
+  // A lift is an UPDATE of an existing rr8_quarantines row, so a quarantine that
+  // started before `since` and was lifted after it is post-backup moderation too:
+  // the row must be captured or the restored copy keeps the quarantine active
+  // (audited finding: the lift, and with it the re-approval, was silently lost).
   const quarantines = await client.query(`SELECT id::int, user_id::int, reason, quarantined_by::int,
-    quarantined_at, lifted_at, lifted_by::int FROM rr8_quarantines WHERE quarantined_at > $1 ORDER BY id`, [since]);
+    quarantined_at, lifted_at, lifted_by::int FROM rr8_quarantines
+    WHERE quarantined_at > $1 OR lifted_at > $1 ORDER BY id`, [since]);
   const audit = await client.query(`SELECT id::int, action, actor_id::int, subject_type, subject_id::int,
     notes, created_at FROM rr8_audit_actions WHERE created_at > $1 ORDER BY id`, [since]);
   const rows = {

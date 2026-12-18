@@ -6,7 +6,10 @@
 // run in CI with a single non-zero exit on any problem.
 //
 // Usage (from modern_app/):
-//   DATABASE_URL=<disposable database> npx tsx scripts/verify-store.ts [--out <file>]
+//   DATABASE_URL=<disposable database> npx tsx scripts/verify-store.ts [--out <file>] [--require-replay]
+// --require-replay turns a pending restore (rr_restore_pending rows, stamped by
+// restore.sh, cleared by replay-moderation-log) into a hard failure: run it in any
+// gate that decides whether a restored database may serve traffic.
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import pool from '../src/lib/db';
@@ -15,6 +18,16 @@ import { quarterlyTrend } from '../rr8/trends';
 
 const CORE_TABLES = ['rr8_slots', 'rr8_reviews', 'rr8_metrics', 'rr8_submissions',
   'rr8_moderation_decisions', 'rr8_quarantines', 'rr8_audit_actions'];
+
+// restore.sh stamps rr_restore_pending; replay-moderation-log clears it. It is
+// rehearsal tooling state, not store state, so it stays out of the canonical
+// fingerprint (a restored database's fingerprint must stay byte-comparable with
+// its backup-time one) and surfaces only through the summary and --require-replay.
+export async function restorePendingCount(): Promise<number> {
+  const exists = await pool.query(`SELECT to_regclass('public.rr_restore_pending') AS t`);
+  if (!exists.rows[0]?.t) return 0;
+  return Number((await pool.query('SELECT count(*)::int AS n FROM rr_restore_pending')).rows[0].n);
+}
 
 export type Fingerprint = {
   tables: Record<string, number>;
@@ -32,7 +45,8 @@ export async function collectFingerprint(): Promise<Fingerprint> {
   const problems: string[] = [];
   const tables: Record<string, number> = {};
   for (const row of (await pool.query(`SELECT table_name FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_type = 'BASE TABLE' ORDER BY table_name`)).rows) {
+      WHERE table_schema = 'public' AND table_type = 'BASE TABLE' AND table_name <> 'rr_restore_pending'
+      ORDER BY table_name`)).rows) {
     tables[row.table_name] = (await pool.query(`SELECT count(*)::int AS n FROM "${row.table_name}"`)).rows[0].n;
   }
   const constraints = (await pool.query(`SELECT conname AS name, contype AS type, convalidated AS validated
@@ -64,7 +78,15 @@ export async function collectFingerprint(): Promise<Fingerprint> {
 
 async function main() {
   const outFlag = process.argv.indexOf('--out');
+  const requireReplay = process.argv.includes('--require-replay');
   const fingerprint = await collectFingerprint();
+  const pending = await restorePendingCount();
+  if (pending > 0) {
+    const warning = `${pending} restored backup(s) awaiting moderation replay (rr_restore_pending non-empty; ` +
+      'the restore resurrected post-backup removals — run replay-moderation-log before serving traffic)';
+    if (requireReplay) fingerprint.problems.push(warning);
+    else console.error(`verify-store: WARNING: ${warning}`);
+  }
   const json = JSON.stringify(fingerprint, null, 2);
   const sha256 = createHash('sha256').update(json).digest('hex');
   if (outFlag === -1) process.stdout.write(json + '\n');

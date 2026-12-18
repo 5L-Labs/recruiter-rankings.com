@@ -26,8 +26,15 @@ DATABASE_URL=<database> npm run migrate -- --dir <dir>  # migrations live elsewh
 - **Fresh installs**: the preview snapshot (`rr20-demo/seed/preview-seed.mjs`)
   already carries the current schema, so after seeding record the baseline without
   executing anything: `DATABASE_URL=<database> npm run migrate -- --baseline`.
+  Baseline is fail-closed about what it records: every pending migration must carry
+  a `-- verify:` line whose SQL returns `true` on that database (see
+  `migrations/README.md`), and a migration whose check fails — or that has no
+  check — refuses to be baselined, so an older database is migrated for real
+  instead of silently marked up to date.
 - **Fail-closed**: the runner refuses a directory with no migrations, a database
-  without the RR-8 store tables, or a migration file that is not `.sql`.
+  without the RR-8 store tables, or a migration file that is not `.sql`. The run
+  holds a session advisory lock, so two runners started together serialize
+  instead of both applying the same migration.
 - **Rollback**: a migration that fails leaves no changes — its transaction is
   rolled back and no ledger row is written. Fix the file and rerun; migrations
   already recorded stay applied, so rerunning always resumes where it stopped.
@@ -38,10 +45,16 @@ DATABASE_URL=<database> npm run migrate -- --dir <dir>  # migrations live elsewh
 
 ## 2. Backup
 
-`scripts/backup.sh` streams `pg_dump --format=custom` through `gpg --encrypt`,
-so the plaintext dump never exists on disk. It writes the ciphertext
-(`<file>.gpg`) and a `sha256` sidecar (`<file>.gpg.sha256`), and it refuses to
-overwrite an existing backup.
+`scripts/backup.sh` streams `pg_dump --format=custom` through `gpg --encrypt` to the
+backup key's public recipient (asymmetric: the app host needs the public key only;
+decryption needs the private key, whose custody is §7's owner decision), so the
+plaintext dump never exists on disk. It writes the ciphertext (`<file>.gpg`) and a
+`sha256` sidecar (`<file>.gpg.sha256`) that names the file by its basename, so
+`restore.sh` can verify it from any working directory. It refuses to overwrite an
+existing backup or sidecar, and the ciphertext is written to a temp file and moved
+into place only after the dump, encryption and sidecar all succeeded — a failed
+backup never leaves a partial or sidecar-less file behind. `DATABASE_URL` is never
+echoed (it can carry a password); the log names the database only.
 
 ```bash
 DATABASE_URL=<database> GPG_RECIPIENT=<fingerprint> [GNUPGHOME=<dir>] \
@@ -71,11 +84,27 @@ The file carries a sha256 of its rows; `replay` verifies it before applying, so
 an edited or corrupted delta refuses rather than half-applies. Capture it right
 after each backup (and, in production, continuously — see §7).
 
+`permanentlyDelete` is a hard delete: the review row and its metrics go away and
+only the `permanent_delete` audit tombstone remains, which keeps the review's
+slot and contributor ids. That is enough to replay the deletion, but it is not
+data erasure — if a review must vanish for a data-subject request, the store needs
+an erasure path that scrubs the audit tombstone too (owner decision, §7).
+
 ## 4. Restore and replay
 
+**A restored database must not take traffic until the replay has committed.**
+Between the restore and the replay, every review removed or hard-deleted after
+the backup is back and public. The scripts enforce the order mechanically:
+`restore.sh` stamps an `rr_restore_pending` row into the restored database,
+`replay-moderation-log` clears it in the same transaction as the replay, and
+`verify-store --require-replay` exits non-zero while any row remains — run that
+flag in any gate that decides whether a database serves traffic.
+
 ```bash
-# 1. Restore into a fresh, EMPTY database (restore.sh refuses a non-empty one
-#    and checks the sidecar sha256 first):
+# 1. Restore into a fresh, EMPTY database (restore.sh refuses a non-empty one,
+#    refuses a backup without its sidecar, and checks the sidecar sha256 first;
+#    pg_restore runs as one transaction, and the passphrase reaches gpg through
+#    a file descriptor, not the command line):
 DATABASE_URL=<new empty database> [GNUPGHOME=<dir>] [GPG_PASSPHRASE=<secret>] \
   scripts/restore.sh /path/to/backup.gpg
 
@@ -93,8 +122,11 @@ with the same moderation history as the live one, and id sequences are advanced
 past them), then the logged effects are re-applied in the order they happened —
 `permanent_delete` tombstones delete the review again, quarantine rows demote
 the user's approved reviews to pending, decisions set each review to its decided
-status. One `restore_replay` audit row records the delta's sha256, so replaying
-the same file twice refuses.
+status. A quarantine that started before the backup is upserted, so a post-backup
+lift refreshes `lifted_at` on the restored copy instead of leaving the quarantine
+active forever. One `restore_replay` audit row records the delta's sha256, so
+replaying the same file twice refuses. The same transaction clears the
+`rr_restore_pending` marker.
 
 **What a restore does not bring back (RPO):** everything committed after the
 backup snapshot is reverted — new reviews, edits, bulk imports, new users.
@@ -115,6 +147,12 @@ It exits non-zero on any problem, so it gates both directions:
 - after the replay, to prove the restored store matches the live end state
   (compare `publicState` only: the restored store carries exactly one extra
   row, the `restore_replay` provenance audit row).
+
+`--require-replay` adds the traffic gate: it exits non-zero while
+`rr_restore_pending` rows remain, i.e. on any database restored but not yet
+replayed. The marker table is rehearsal tooling state, so it stays out of the
+canonical fingerprint (the byte-compare above keeps working); it surfaces only
+in the summary line and through this flag. `DATABASE_URL` is never echoed.
 
 `scripts/backup-restore.test.ts` runs the whole §2–§4 round trip in CI with a
 throwaway key on every push, and `scripts/replay-moderation-log.test.ts` proves
@@ -160,3 +198,11 @@ make before the preview or any production host uses this runbook.
 5. **Monitoring**: a backup that does not run or does not produce a new file
    must page someone (dead-man's switch), because the failure mode of this
    design is silence: the last good backup slowly goes stale.
+6. **Traffic gate**: whatever fronts the app (load balancer, deploy hook,
+   health check) must run `verify-store --require-replay` before pointing
+   traffic at a database, so a restored-but-not-replayed database can never
+   publish resurrected reviews.
+7. **Erasure**: if a data-subject request must remove a review completely, the
+   store needs an erasure path beyond `permanentlyDelete` — one that also
+   scrubs the audit tombstone's slot and contributor ids, and a documented
+   reconciliation with the off-box moderation delta (§3).
