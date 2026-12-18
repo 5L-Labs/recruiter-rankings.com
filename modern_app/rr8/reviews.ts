@@ -129,6 +129,13 @@ export async function permanentlyDelete(actor: Actor, id: number): Promise<void>
   await transaction(async client => {
     const current = await lockCurrent(client, id);
     if (!current) return;
+    // RR-11 deletion replay: this audit row is the only record a hard delete leaves
+    // behind (moderation decisions may not exist for the review, and the audit table
+    // has no FK on its subject, so the tombstone survives the delete). Restore replay
+    // reads it to delete the review again after a backup restore resurrects it.
+    await client.query(`INSERT INTO rr8_audit_actions (action, actor_id, subject_type, subject_id, notes)
+      VALUES ('permanent_delete', $1, 'Review', $2, $3)`,
+      [actor.userId, id, JSON.stringify({ slot_id: Number(current.id), contributor_id: Number(current.contributor_id) })]);
     await client.query('DELETE FROM rr8_reviews WHERE id = $1', [id]);
   });
 }

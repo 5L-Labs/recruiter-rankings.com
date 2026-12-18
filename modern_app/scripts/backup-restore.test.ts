@@ -1,0 +1,165 @@
+// RR-11: the backup/restore pair runs end to end in CI with a disposable database
+// and a throwaway gpg key. Proves the round trip (data survives, ciphertext never
+// exposes the pg_dump magic), and the fail-closed promises: no overwriting a
+// backup, no restoring into a non-empty database, no restoring a corrupted file.
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile, readFile, copyFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import pg from 'pg';
+
+const run = promisify(execFile);
+const scriptDir = dirname(fileURLToPath(import.meta.url));
+const backupScript = join(scriptDir, 'backup.sh');
+const restoreScript = join(scriptDir, 'restore.sh');
+const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
+const adminUrl = new URL(testUrl);
+adminUrl.pathname = '/postgres';
+const dbUrl = (name: string) => {
+  const url = new URL(testUrl);
+  url.pathname = `/${name}`;
+  return url.toString();
+};
+const dbName = `rr_bakres_${process.pid}`;
+
+let adminClient: pg.Client;
+let tempDir: string;
+let gnupgHome: string;
+let fingerprint: string;
+
+const bash = (script: string, args: string[], env: Record<string, string>) =>
+  run('bash', [script, ...args], { env: { ...process.env, ...env }, timeout: 60_000 });
+
+const bashFail = async (script: string, args: string[], env: Record<string, string>) =>
+  bash(script, args, env).catch(error => error);
+
+// Minimal legacy tables plus the RR-8 schema and one approved review with its
+// decision: enough state to prove a round trip keeps data and history.
+const LEGACY = `CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text);
+CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text);
+CREATE TABLE companies (id bigint PRIMARY KEY, name text);`;
+
+const SEED = `INSERT INTO users (id, email_hmac, role) VALUES (1, 'rr11-bakres-1', 'candidate'), (2, 'rr11-bakres-2', 'moderator');
+INSERT INTO recruiters (id, name, public_slug) VALUES (1, 'Synthetic Name', 'RR-0001');
+INSERT INTO rr8_slots (id, recruiter_id, contributor_id)
+  OVERRIDING SYSTEM VALUE VALUES (1, 1, 1);
+INSERT INTO rr8_submissions (id, contributor_id) OVERRIDING SYSTEM VALUE VALUES (1, 1);
+INSERT INTO rr8_reviews (id, slot_id, rating, status) OVERRIDING SYSTEM VALUE VALUES (1, 1, 4, 'approved');
+UPDATE rr8_slots SET current_review_id = id;
+INSERT INTO rr8_metrics (review_id, dimension, score) VALUES (1, 'responsiveness', 4);
+INSERT INTO rr8_moderation_decisions (review_id, moderator_id, decision) VALUES (1, 2, 'approve');
+INSERT INTO rr8_audit_actions (action, actor_id, subject_type, subject_id)
+  VALUES ('quarantine', 2, 'User', 1);`;
+
+const TABLES = ['users', 'recruiters', 'companies', 'rr8_slots', 'rr8_submissions',
+  'rr8_reviews', 'rr8_metrics', 'rr8_moderation_decisions', 'rr8_quarantines',
+  'rr8_audit_actions', 'rr8_import_batches'];
+
+async function fingerprintOfHome(home: string): Promise<string> {
+  const listing = await run('gpg', ['--batch', '--list-secret-keys', '--with-colons'], { env: { ...process.env, GNUPGHOME: home } });
+  const fpr = listing.stdout.split('\n').find(line => line.startsWith('fpr:'));
+  if (!fpr) throw new Error('no secret key generated');
+  return fpr.split(':')[9];
+}
+
+beforeAll(async () => {
+  adminClient = new pg.Client({ connectionString: adminUrl.toString() });
+  await adminClient.connect();
+  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${dbName}`);
+  const client = new pg.Client({ connectionString: dbUrl(dbName) });
+  await client.connect();
+  await client.query(LEGACY);
+  await client.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await client.query(SEED);
+  await client.end();
+
+  tempDir = await mkdtemp(join(tmpdir(), 'rr11-bakres-'));
+  gnupgHome = join(tempDir, 'gnupg');
+  await rm(gnupgHome, { force: true });
+  await run('mkdir', ['-p', gnupgHome]);
+  await run('gpg', ['--batch', '--pinentry-mode', 'loopback', '--passphrase', '',
+    '--quick-generate-key', 'RR-11 CI <rr11-ci@example.invalid>', 'rsa2048', 'encr', 'never'],
+    { env: { ...process.env, GNUPGHOME: gnupgHome }, timeout: 30_000 });
+  fingerprint = await fingerprintOfHome(gnupgHome);
+}, 120_000);
+
+afterAll(async () => {
+  if (tempDir) await rm(tempDir, { recursive: true, force: true });
+  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
+  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName}_restored WITH (FORCE)`);
+  await adminClient.end();
+}, 60_000);
+
+it('round-trips the store through an encrypted backup and refuses every dangerous invocation', async () => {
+  const backupFile = join(tempDir, 'backup.gpg');
+  const { stdout } = await bash(backupScript, [backupFile], {
+    DATABASE_URL: dbUrl(dbName), GPG_RECIPIENT: fingerprint, GNUPGHOME: gnupgHome,
+  });
+  expect(stdout).toContain(`backup: ${dbName} -> ${backupFile}`);
+  expect(stdout).toContain('capture-moderation-log.ts --since ');
+  // The file is ciphertext, not a raw pg_dump (whose custom format starts PGDMP).
+  const magic = (await readFile(backupFile)).subarray(0, 5).toString('latin1');
+  expect(magic).not.toBe('PGDMP');
+  expect((await readFile(backupFile)).length).toBeGreaterThan(200);
+  await run('sha256sum', ['-c', `${backupFile}.sha256`], { cwd: tempDir });
+
+  // A second backup to the same path must refuse: never overwrite a backup.
+  const overwrite = await bashFail(backupScript, [backupFile], {
+    DATABASE_URL: dbUrl(dbName), GPG_RECIPIENT: fingerprint, GNUPGHOME: gnupgHome,
+  });
+  expect(overwrite.code).toBe(1);
+  expect(String(overwrite.stderr)).toContain('refusing to overwrite');
+
+  // Restore into a fresh database and compare every table with the source.
+  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName}_restored WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${dbName}_restored`);
+  const restoredUrl = dbUrl(`${dbName}_restored`);
+  const { stdout: restoreOut } = await bash(restoreScript, [backupFile], {
+    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome,
+  });
+  expect(restoreOut).toMatch(/restore: .* in \d+s/);
+
+  const source = new pg.Client({ connectionString: dbUrl(dbName) });
+  const restored = new pg.Client({ connectionString: restoredUrl });
+  await source.connect();
+  await restored.connect();
+  try {
+    for (const table of TABLES) {
+      const expected = await source.query(`SELECT count(*)::int AS count FROM ${table}`);
+      const actual = await restored.query(`SELECT count(*)::int AS count FROM ${table}`);
+      expect(actual.rows[0].count, table).toBe(expected.rows[0].count);
+    }
+    const review = await restored.query('SELECT rating, status FROM rr8_reviews WHERE id = 1');
+    expect(review.rows).toEqual([{ rating: 4, status: 'approved' }]);
+    const history = await restored.query('SELECT review_id::int, decision FROM rr8_moderation_decisions');
+    expect(history.rows).toEqual([{ review_id: 1, decision: 'approve' }]);
+  } finally {
+    await source.end();
+    await restored.end();
+  }
+
+  // Restoring again into the now-populated target must refuse.
+  const nonEmpty = await bashFail(restoreScript, [backupFile], {
+    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome,
+  });
+  expect(nonEmpty.code).toBe(1);
+  expect(String(nonEmpty.stderr)).toContain('refusing');
+
+  // A corrupted backup fails the integrity check before pg_restore runs; its
+  // sidecar still names the original hash, which no longer matches the file.
+  const corruptedFile = join(tempDir, 'corrupted.gpg');
+  await copyFile(backupFile, corruptedFile);
+  await writeFile(corruptedFile, await readFile(corruptedFile).then(data => Buffer.concat([data, Buffer.from('x')])));
+  // Sidecar names corrupted.gpg but still carries the original hash.
+  const originalSha = (await readFile(`${backupFile}.sha256`, 'utf8')).split(' ')[0];
+  await writeFile(`${corruptedFile}.sha256`, `${originalSha}  ${join(tempDir, 'corrupted.gpg')}\n`);
+  const corrupted = await bashFail(restoreScript, [corruptedFile], {
+    DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome,
+  });
+  expect(corrupted.code).toBe(1);
+  expect(String(corrupted.stderr)).toContain('sha256 mismatch');
+}, 120_000);

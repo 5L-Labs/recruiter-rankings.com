@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:setup": "bash scripts/db-setup.sh",
-    "cleanup": "tsx scripts/rr20-cleanup-retention.ts"
+    "cleanup": "tsx scripts/rr20-cleanup-retention.ts",
+    "migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
     "@clerk/nextjs": "^7.5.9",

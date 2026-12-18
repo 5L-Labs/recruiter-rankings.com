@@ -1,0 +1,148 @@
+// The migrate CLI is the committed artifact RR-11 delivers, so these tests drive it
+// exactly as an operator does: a child process per command, asserting on the database
+// state and the exit code. Each case gets its own disposable database (never rr_test,
+// which the suite truncates) and the same minimal "old snapshot" shape the deployed
+// preview had before migrations existed.
+import { execFile } from 'node:child_process';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, expect, it } from 'vitest';
+import pg from 'pg';
+
+const run = promisify(execFile);
+const script = join(dirname(fileURLToPath(import.meta.url)), 'migrate.mjs');
+const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
+const admin = new URL(testUrl);
+admin.pathname = '/postgres';
+const scratchUrl = (name: string) => {
+  const url = new URL(testUrl);
+  url.pathname = `/${name}`;
+  return url.toString();
+};
+
+// The pre-migration shape: rr20_demo_profiles without the fixture column, seeded
+// personas with a NULL clerk_user_id, one runtime sign-up with a clerk id.
+const OLD_SCHEMA = `
+CREATE TABLE rr8_slots (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY);
+CREATE TABLE users (id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  clerk_user_id text UNIQUE, email_hmac text NOT NULL);
+CREATE TABLE rr20_demo_profiles (user_id bigint PRIMARY KEY REFERENCES users(id),
+  display_name text NOT NULL);
+INSERT INTO users (email_hmac) VALUES ('persona-1'), ('persona-2');
+INSERT INTO rr20_demo_profiles (user_id, display_name) VALUES (1, 'Seed Reviewer 01'), (2, 'Seed Reviewer 02');
+INSERT INTO users (clerk_user_id, email_hmac) VALUES ('demo-user_abc', 'runtime-2');
+INSERT INTO rr20_demo_profiles (user_id, display_name) VALUES (3, 'Walkthrough Account');`;
+
+let adminClient: pg.Client;
+let tempDir: string;
+const dbs: { name: string; url: string }[] = [];
+
+async function createdb(name: string) {
+  const url = scratchUrl(name);
+  dbs.push({ name, url });
+  await adminClient.query(`DROP DATABASE IF EXISTS ${name}`);
+  await adminClient.query(`CREATE DATABASE ${name}`);
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  return { client, url };
+}
+
+async function migrate(url: string, ...args: string[]) {
+  const { stdout } = await run(process.execPath, [script, ...args], {
+    env: { ...process.env, DATABASE_URL: url },
+  });
+  return stdout.trim();
+}
+
+beforeAll(async () => {
+  adminClient = new pg.Client({ connectionString: admin.toString() });
+  await adminClient.connect();
+  tempDir = await mkdtemp(join(tmpdir(), 'rr11-migrations-'));
+});
+
+afterAll(async () => {
+  for (const { name } of dbs) await adminClient.query(`DROP DATABASE IF EXISTS ${name}`);
+  await adminClient.end();
+  await rm(tempDir, { recursive: true, force: true });
+});
+
+it('refuses a database the RR stack does not own and leaves nothing behind', async () => {
+  const { client, url } = await createdb(`rr_migrate_guard_${process.pid}`);
+  try {
+    const failure = await run(process.execPath, [script], { env: { ...process.env, DATABASE_URL: url } })
+      .catch(error => error);
+    expect(failure.code).toBe(1);
+    expect(failure.stderr).toContain('refusing to migrate');
+    const leftovers = await client.query(`SELECT to_regclass('public.rr_schema_migrations') AS ledger`);
+    expect(leftovers.rows[0].ledger).toBeNull();
+  } finally {
+    await client.end();
+  }
+});
+
+it('migrates the deployed preview shape forward: fixture column, flag, ledger, idempotence', async () => {
+  const { client, url } = await createdb(`rr_migrate_apply_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA);
+    expect(await migrate(url)).toBe('migrate: applied 1, already applied 0');
+    const column = await client.query(`SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'rr20_demo_profiles' AND column_name = 'fixture'`);
+    expect(column.rowCount).toBe(1);
+    const flags = await client.query('SELECT user_id::int, fixture FROM rr20_demo_profiles ORDER BY user_id');
+    expect(flags.rows).toEqual([
+      { user_id: 1, fixture: true }, { user_id: 2, fixture: true }, { user_id: 3, fixture: false },
+    ]);
+    const ledger = await client.query('SELECT name FROM rr_schema_migrations');
+    expect(ledger.rows).toEqual([{ name: '0001-rr20-demo-profiles-fixture.sql' }]);
+    expect(await migrate(url)).toBe('migrate: applied 0, already applied 1');
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rowCount).toBe(1);
+  } finally {
+    await client.end();
+  }
+});
+
+it('records a current-shape database as baseline without executing anything', async () => {
+  const { client, url } = await createdb(`rr_migrate_baseline_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA);
+    await client.query('ALTER TABLE rr20_demo_profiles ADD COLUMN fixture boolean NOT NULL DEFAULT false');
+    expect(await migrate(url, '--baseline')).toBe('migrate: recorded as applied (baseline) 1, already applied 0');
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rows)
+      .toEqual([{ name: '0001-rr20-demo-profiles-fixture.sql' }]);
+    // Nothing executed: the un-flagged runtime account is still the only un-flagged row.
+    expect((await client.query('SELECT user_id::int FROM rr20_demo_profiles WHERE NOT fixture')).rows)
+      .toEqual([{ user_id: 1 }, { user_id: 2 }, { user_id: 3 }]);
+    expect(await migrate(url)).toBe('migrate: applied 0, already applied 1');
+  } finally {
+    await client.end();
+  }
+});
+
+it('rolls a failed migration back completely, then recovers forward', async () => {
+  const dir = await mkdtemp(join(tempDir, 'broken-'));
+  await writeFile(join(dir, '0000-broken.sql'), `
+ALTER TABLE rr20_demo_profiles ADD COLUMN rollback_probe boolean NOT NULL DEFAULT false;
+INSERT INTO no_such_table VALUES (1);`);
+  const { client, url } = await createdb(`rr_migrate_rollback_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA);
+    const failure = await run(process.execPath, [script, '--dir', dir],
+      { env: { ...process.env, DATABASE_URL: url } }).catch(error => error);
+    expect(failure.code).toBe(1);
+    expect(failure.stderr).toContain('0000-broken.sql failed and rolled back');
+    expect(failure.stderr).toContain('no_such_table');
+    const probe = await client.query(`SELECT column_name FROM information_schema.columns
+      WHERE table_name = 'rr20_demo_profiles' AND column_name = 'rollback_probe'`);
+    expect(probe.rowCount).toBe(0);
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rows).toEqual([]);
+    // Forward recovery: with the bad file gone, the good migration applies cleanly.
+    await rm(dir, { recursive: true, force: true });
+    expect(await migrate(url)).toBe('migrate: applied 1, already applied 0');
+    expect((await client.query('SELECT fixture FROM rr20_demo_profiles WHERE user_id = 1')).rows[0].fixture).toBe(true);
+  } finally {
+    await client.end();
+  }
+});

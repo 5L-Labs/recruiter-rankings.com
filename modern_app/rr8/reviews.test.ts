@@ -190,6 +190,19 @@ describe('RR-8 owned review persistence', () => {
     }
     expect(await anonymousListing('RR-0001')).toEqual({ ...hidden, count: 5, average: 4, dimensions: published() });
   });
+  it('writes an audit tombstone for a permanent delete, once, so restore replay can repeat it (RR-11)', async () => {
+    const id = await submit(candidates[0], recruiter, score(3));
+    await moderate(moderator, id, 'approve');
+    await permanentlyDelete(moderator, id);
+    const tombstone = await pool.query(
+      'SELECT action, actor_id::int, subject_type, subject_id::int, notes FROM rr8_audit_actions');
+    expect(tombstone.rows).toEqual([{
+      action: 'permanent_delete', actor_id: moderator.userId, subject_type: 'Review', subject_id: id,
+      notes: { slot_id: expect.any(Number), contributor_id: candidates[0].userId },
+    }]);
+    await permanentlyDelete(moderator, id); // already gone: no second tombstone
+    expect((await pool.query('SELECT id::int FROM rr8_audit_actions')).rowCount).toBe(1);
+  });
   it.each(['remove', 'delete'] as const)('serializes a concurrent edit and %s', async (action) => {
     const id = await submit(candidates[0], recruiter, score(3));
     await moderate(moderator, id, 'approve');
