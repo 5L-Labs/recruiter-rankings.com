@@ -113,6 +113,19 @@ flag in any gate that decides whether a database serves traffic. When
 passphrase reaches gpg through a here-string on file descriptor 3, which older
 bash spills to a temp file in `$TMPDIR`.
 
+Two operational consequences of the marker's fail-closed placement:
+
+- A restore that fails or is interrupted leaves the marker table behind, so the
+  target no longer passes the fresh-database check and rerunning `restore.sh`
+  refuses it. That is deliberate — the marker is what keeps the gate shut on a
+  half-restored database. Recover by dropping and recreating the target database,
+  then restoring again.
+- Backups taken before commit e53c4ac from a database that had been through a
+  restore/replay cycle still contain `rr_restore_pending` (the exclusion is newer
+  than they are) and collide with the pre-stamped target on restore. Only
+  disposable rehearsal backups are affected; take a fresh backup rather than
+  restore one of those.
+
 ```bash
 # 1. Restore into a fresh, EMPTY database (restore.sh refuses a non-empty one,
 #    refuses a backup without its sidecar, and checks the sidecar sha256 first;
