@@ -54,13 +54,19 @@ const tsxRun = (args: string[], databaseUrl: string) =>
   });
 
 // Minimal legacy tables plus the RR-8 schema and one approved review with its
-// decision: enough state to prove a round trip keeps data and history.
+// decision and a verified owner claim: enough state to prove a round trip keeps
+// data and history.
 const LEGACY = `CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text);
 CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
-CREATE TABLE companies (id bigint PRIMARY KEY, name text);`;
+CREATE TABLE companies (id bigint PRIMARY KEY, name text);
+CREATE TABLE profile_claims (id bigserial PRIMARY KEY, recruiter_id bigint NOT NULL, user_id bigint NOT NULL,
+  verification_method text NOT NULL, verified_at timestamptz, revoked_at timestamptz,
+  created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());`;
 
-const SEED = `INSERT INTO users (id, email_hmac, role) VALUES (1, 'rr11-bakres-1', 'candidate'), (2, 'rr11-bakres-2', 'moderator');
+const SEED = `INSERT INTO users (id, email_hmac, role) VALUES (1, 'rr11-bakres-1', 'candidate'), (2, 'rr11-bakres-2', 'moderator'), (3, 'rr11-bakres-3', 'recruiter');
 INSERT INTO recruiters (id, name, public_slug) VALUES (1, 'Synthetic Name', 'RR-0001');
+INSERT INTO profile_claims (recruiter_id, user_id, verification_method, verified_at, created_at, updated_at)
+  VALUES (1, 3, 'li', now() - interval '3 minutes', now() - interval '3 minutes', now() - interval '3 minutes');
 INSERT INTO rr8_slots (id, recruiter_id, contributor_id)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 1);
 INSERT INTO rr8_submissions (id, contributor_id) OVERRIDING SYSTEM VALUE VALUES (1, 1);
@@ -71,7 +77,7 @@ INSERT INTO rr8_moderation_decisions (review_id, moderator_id, decision) VALUES 
 INSERT INTO rr8_audit_actions (action, actor_id, subject_type, subject_id)
   VALUES ('quarantine', 2, 'User', 1);`;
 
-const TABLES = ['users', 'recruiters', 'companies', 'rr8_slots', 'rr8_submissions',
+const TABLES = ['users', 'recruiters', 'companies', 'profile_claims', 'rr8_slots', 'rr8_submissions',
   'rr8_reviews', 'rr8_metrics', 'rr8_moderation_decisions', 'rr8_quarantines',
   'rr8_audit_actions', 'rr8_import_batches'];
 

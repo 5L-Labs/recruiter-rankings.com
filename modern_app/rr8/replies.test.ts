@@ -63,10 +63,24 @@ async function approvedReply(reviewId: number, text = body): Promise<number> {
   await moderateReply(moderator, id, 'approve');
   return id;
 }
+// Reply slots open only once the listing publishes (listingPublishes, the same
+// five-distinct-approved threshold as every public surface), so a permitted reply
+// first needs enough distinct approved contributors below it.
+async function publishListing(targetRecruiter = recruiter, extra = 5): Promise<{ reviewIds: number[]; contributors: Actor[] }> {
+  const reviewIds: number[] = [];
+  const contributors: Actor[] = [];
+  for (let i = 0; i < extra; i++) {
+    const contributor = await newCandidate();
+    contributors.push(contributor);
+    reviewIds.push(await approvedReview(targetRecruiter, contributor));
+  }
+  return { reviewIds, contributors };
+}
 
 describe('RR-15 recruiter right-of-reply', () => {
   it('lets a verified owner answer approved feedback, pending until moderated, then public profile-level', async () => {
-    const reviewId = await approvedReview();
+    const { reviewIds } = await publishListing();
+    const reviewId = reviewIds[0];
     const replyId = await submitReply({ userId: owner }, reviewId, body);
     expect((await pool.query('SELECT status, author_id, review_id FROM rr8_replies WHERE id = $1', [replyId])).rows[0])
       .toEqual({ status: 'pending', author_id: String(owner), review_id: String(reviewId) });
@@ -85,7 +99,8 @@ describe('RR-15 recruiter right-of-reply', () => {
   });
 
   it('denies replies without an approved ownership claim: sign-in is not ownership', async () => {
-    const reviewId = await approvedReview();
+    const { reviewIds } = await publishListing();
+    const reviewId = reviewIds[0];
     await expect(submitReply({ userId: unverifiedOwner }, reviewId, body)).rejects.toThrow('Forbidden');
     await expect(submitReply({ userId: revokedOwner }, reviewId, body)).rejects.toThrow('Forbidden');
     await expect(submitReply({ userId: owner }, reviewId, body)).resolves.toBeGreaterThan(0);
@@ -117,18 +132,19 @@ describe('RR-15 recruiter right-of-reply', () => {
   });
 
   it('caps length and rejects verbatim quotes of the private corpus', async () => {
-    let reviewId = await approvedReview();
+    const { reviewIds } = await publishListing();
+    let reviewId = reviewIds[0];
     await expect(submitReply({ userId: owner }, reviewId, 'x')).rejects.toThrow('at least 2');
     await expect(submitReply({ userId: owner }, reviewId, `x${' '.repeat(REPLY_MAX)}`)).rejects.toThrow('at least 2');
     await expect(submitReply({ userId: owner }, reviewId, `${'x'.repeat(REPLY_MAX)}x`)).rejects.toThrow('capped at');
     const exact = await submitReply({ userId: owner }, reviewId, 'x'.repeat(REPLY_MAX));
     expect((await pool.query('SELECT body FROM rr8_replies WHERE id = $1', [exact])).rows[0].body).toHaveLength(REPLY_MAX);
-    reviewId = await approvedReview();
+    reviewId = reviewIds[1];
     const trimmed = await submitReply({ userId: owner }, reviewId, '  spaced out  ');
     expect((await pool.query('SELECT body FROM rr8_replies WHERE id = $1', [trimmed])).rows[0].body).toBe('spaced out');
 
     const corpus = ['They ghosted me after three interviews in March and never reimbursed the travel'];
-    reviewId = await approvedReview();
+    reviewId = reviewIds[2];
     await expect(submitReply({ userId: owner }, reviewId, 'As the recruiter here I dispute that they ghosted me after three interviews in March and never reimbursed the travel claim.', corpus))
       .rejects.toThrow('cannot quote private feedback');
     // A paraphrase of the same substance is welcome: the rule is about verbatim text, not topics.
@@ -142,7 +158,8 @@ describe('RR-15 recruiter right-of-reply', () => {
   });
 
   it('allows one live reply per author per review, freed again by moderator removal', async () => {
-    const reviewId = await approvedReview();
+    const { reviewIds } = await publishListing();
+    const reviewId = reviewIds[0];
     const first = await submitReply({ userId: owner }, reviewId, body);
     await expect(submitReply({ userId: owner }, reviewId, 'A second attempt at the same feedback.')).rejects.toThrow('Duplicate reply');
     await moderateReply(moderator, first, 'remove');
@@ -152,7 +169,8 @@ describe('RR-15 recruiter right-of-reply', () => {
   });
 
   it('walks the moderation transitions, writes the decision and audit log, and stays reversible', async () => {
-    const reviewId = await approvedReview();
+    const { reviewIds } = await publishListing();
+    const reviewId = reviewIds[0];
     const replyId = await submitReply({ userId: owner }, reviewId, body);
     // Invalid transitions from pending.
     await expect(moderateReply(moderator, replyId, 'hide')).rejects.toThrow('Invalid transition');
@@ -181,8 +199,13 @@ describe('RR-15 recruiter right-of-reply', () => {
   });
 
   it('stops showing the reply when the parent review stops being public, and returns when the moderator re-approves', async () => {
+    // Six-plus distinct contributors throughout: removing or quarantining one parent
+    // still leaves the listing publishing (five), so this exercises the parent link
+    // itself, not the publication threshold — the next test pins that.
+    await publishListing();
     const reviewId = await approvedReview();
     await approvedReply(reviewId);
+    expect(await publishedReplies(slug)).toHaveLength(1);
     // Removing the review stops the display while the reply stays stored.
     await moderate(moderator, reviewId, 'remove');
     expect(await publishedReplies(slug)).toEqual([]);
@@ -193,6 +216,7 @@ describe('RR-15 recruiter right-of-reply', () => {
     const reviewer = await newCandidate();
     const reviewId2 = await approvedReview(recruiter, reviewer);
     await approvedReply(reviewId2);
+    expect(await publishedReplies(slug)).toHaveLength(1);
     // Quarantining the contributor demotes their review (RR-19) and the reply with it.
     await quarantine(moderator, reviewer.userId, 'synthetic test');
     expect(await publishedReplies(slug)).toEqual([]);
@@ -212,8 +236,40 @@ describe('RR-15 recruiter right-of-reply', () => {
     await liftQuarantine(moderator, owner);
   });
 
+  it('keeps reply slots and published replies behind the publication threshold, reversibly (audit)', async () => {
+    // Two approved reviews from two distinct contributors: the public aggregate is
+    // hidden, and no reply surface may reveal that approved feedback exists.
+    const first = await approvedReview();
+    await approvedReview();
+    await expect(submitReply({ userId: owner }, first, body))
+      .rejects.toThrow('Reply slots open once your listing publishes');
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_replies')).rows[0].count).toBe(0);
+    // Three more distinct contributors put the listing over the threshold, and a
+    // reply made now is public — but it follows the threshold back down: when
+    // moderation drops the listing below five distinct contributors again, the
+    // reply stops rendering no matter its own status.
+    const { reviewIds, contributors } = await publishListing(recruiter, 3);
+    const replyId = await approvedReply(reviewIds[0]);
+    expect(await publishedReplies(slug)).toHaveLength(1);
+    await quarantine(moderator, contributors[1].userId, 'synthetic test');
+    expect(await publishedReplies(slug)).toEqual([]);
+    expect((await pool.query('SELECT status FROM rr8_replies WHERE id = $1', [replyId])).rows[0].status).toBe('approved');
+    // Reversible like every threshold surface: lifting the quarantine and
+    // re-approving the demoted review republishes the reply with it.
+    await liftQuarantine(moderator, contributors[1].userId);
+    await moderate(moderator, reviewIds[1], 'approve');
+    expect(await publishedReplies(slug)).toHaveLength(1);
+    // A revoked claim pulls the statement too: it is the verified owner's voice,
+    // and a revoked owner's words are no longer the listing's.
+    await pool.query('UPDATE profile_claims SET revoked_at = now() WHERE user_id = $1 AND recruiter_id = $2', [owner, recruiter]);
+    expect(await publishedReplies(slug)).toEqual([]);
+    await pool.query('UPDATE profile_claims SET revoked_at = NULL WHERE user_id = $1 AND recruiter_id = $2', [owner, recruiter]);
+    expect(await publishedReplies(slug)).toHaveLength(1);
+  });
+
   it('cascades the reply away when the parent review is permanently deleted, leaving the logs intact', async () => {
-    const reviewId = await approvedReview();
+    const { reviewIds } = await publishListing();
+    const reviewId = reviewIds[0];
     const replyId = await approvedReply(reviewId);
     await permanentlyDelete(moderator, reviewId);
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_replies WHERE id = $1', [replyId])).rows[0].count).toBe(0);

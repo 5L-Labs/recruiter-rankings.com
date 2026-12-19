@@ -1,5 +1,5 @@
 import Link from 'next/link';
-import { DIMENSION_LABELS, OUTCOME_LABELS } from '../labels';
+import { DIMENSION_LABELS } from '../labels';
 import { DIMENSIONS } from '../../rr8/reviews';
 import type { QuarterlyTrend } from '../../rr8/trends';
 import type { PublishedReply } from '../../rr8/replies';
@@ -19,7 +19,8 @@ import { submitReplyAction } from '../actions';
 // RR-15: a verified owner's approved responses render profile-level ("Response from
 // the recruiter") with no per-review anchor, because individual reviews are never
 // public; the owner additionally sees a redacted panel of their listing's published
-// feedback with a reply form on each row.
+// feedback — only the quarter each review arrived in — with a reply form on each
+// row, and only once the listing publishes at all.
 export default function ProfileView({ profile, trend, kind, url, user, submitKey, replies, ownerPanel, slug }: {
   profile: PublicProfile;
   trend: QuarterlyTrend;
@@ -117,25 +118,20 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
       </aside>
     </div>
     {/* RR-15 owner panel: the verified owner sees the published feedback about their
-        listing structured and contributor-redacted — the same shape the public
-        aggregate sees — with a reply form on each row. Sign-in alone, or a verified
-        claim on a different listing, never renders this. */}
+        listing reduced to the quarter each review arrived in — a rating, an exact
+        date, an outcome or a recommendation would identify its contributor to the
+        subject, so none of those are shown. Below the publication threshold the
+        panel shows nothing at all. Sign-in alone, or a verified claim on a
+        different listing, never renders this. */}
     {ownerPanel && <section className="panel owner-panel">
       <div className="eyebrow muted">YOUR LISTING · RIGHT OF REPLY</div>
       <h2>Respond to your feedback</h2>
-      <p className="hint">Published feedback about your listing, shown structured and anonymized — you see what the public aggregate sees, never who wrote it. Responses wait for a moderator, cannot quote private feedback, and appear on your profile without linking any individual review.</p>
+      <p className="hint">Feedback about your listing publishes in aggregate once at least five distinct approved contributors exist. You see the quarter each published review arrived in — never who wrote it, what they scored, or when exactly. Responses wait for a moderator, cannot quote private feedback, and appear on your profile without linking any individual review.</p>
       {ownerPanel.repliesPending > 0 && <p><span className="badge pending">{ownerPanel.repliesPending} RESPONSE{ownerPanel.repliesPending === 1 ? '' : 'S'} WAITING FOR MODERATION</span></p>}
-      {ownerPanel.reviews.length === 0 && <p className="empty">No published feedback about your listing yet.</p>}
+      {!ownerPanel.publishes && <p className="empty">Your listing does not publish feedback yet — the privacy threshold is at least five distinct approved contributors. Reply slots open here once it publishes; a response you already sent waits in the moderation queue meanwhile.</p>}
       {ownerPanel.reviews.map(review => <div className="owner-review" key={review.reviewId}>
         <div className="owner-review-head">
-          <span className="score">{review.rating} / 5</span>
-          {review.occurredAt && <span className="muted">{review.occurredAt}</span>}
-          {review.outcome && <span className="badge">{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</span>}
-          {review.wouldRecommend !== null && <span className="badge">{review.wouldRecommend ? 'Would recommend' : 'Would not recommend'}</span>}
-          {Object.keys(review.dimensions).length > 0 && <ul className="dims-list">
-            {Object.entries(review.dimensions).map(([dimension, score]) =>
-              <li key={dimension}><b>{score}</b> {DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
-          </ul>}
+          <span className="badge">PUBLISHED FEEDBACK · {review.quarter}</span>
         </div>
         {review.replies.map(reply => <div className="owner-reply" key={reply.replyId}>
           <p className="reply-quote">“{reply.body}”</p>
@@ -150,7 +146,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
           <div className="field" style={{ flex: '1 1 260px', margin: 0 }}>
             <label htmlFor={`reply-${review.reviewId}`}>YOUR RESPONSE</label>
             <textarea id={`reply-${review.reviewId}`} name="body" required minLength={REPLY_MIN} maxLength={REPLY_MAX} rows={2}
-              placeholder="What should candidates hear from you about this experience?"/>
+              placeholder="A general response to this feedback — never one that could identify a candidate."/>
           </div>
           <button type="submit">Send response</button>
         </form>}

@@ -7,7 +7,9 @@
 // applies such a capture to a restored database in one transaction, in four steps:
 //   1. the captured log rows are inserted verbatim (original ids and timestamps),
 //      so the restored database ends with the same decision/quarantine history as
-//      the live one; the id sequences are advanced past the inserted ids.
+//      the live one; the id sequences are advanced past the inserted ids, and
+//      rr8_replies' sequence past the largest captured reply id, since a captured
+//      decision can reference a post-backup reply the restore does not bring back.
 //   2. the logged data effects are re-applied in the order they happened:
 //      permanent_delete tombstones delete the review (same cascades as the store's
 //      permanentlyDelete), quarantines that started after the capture's --since
@@ -145,6 +147,17 @@ export async function replayLog(logPath: string, actorId?: number): Promise<Repl
     }
     if (capture.rows.moderationDecisions.length > 0) await bumpSequence(client, 'rr8_moderation_decisions');
     if (replyDecisions.length > 0) await bumpSequence(client, 'rr8_reply_decisions');
+    // Captured reply decisions can reference replies created after the backup —
+    // those replies are not restored (the documented RPO), and rr8_reply_decisions
+    // deliberately has no FK, so the rows insert as history for a missing subject.
+    // Bump rr8_replies' sequence past the largest captured reply id as well, or a
+    // response the owner writes after the restore would reuse the id and silently
+    // inherit the logged decisions of a reply that no longer exists.
+    if (replyDecisions.length > 0) {
+      const highestReplyId = replyDecisions.reduce((max, decision) => Math.max(max, decision.replyId), 0);
+      await client.query(`SELECT setval(pg_get_serial_sequence('rr8_replies', 'id'),
+        GREATEST((SELECT max(id) FROM rr8_replies), $1))`, [highestReplyId]);
+    }
     if (capture.rows.quarantines.length > 0) await bumpSequence(client, 'rr8_quarantines');
     if (capture.rows.auditActions.length > 0) await bumpSequence(client, 'rr8_audit_actions');
 

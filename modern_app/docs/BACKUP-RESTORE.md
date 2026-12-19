@@ -146,7 +146,10 @@ DATABASE_URL=<new empty database> npx tsx scripts/replay-moderation-log.ts \
 `replay-moderation-log` applies in one transaction: the captured log rows are
 inserted verbatim (original ids and timestamps, so the restored database ends
 with the same moderation history as the live one, and id sequences are advanced
-past them), then the logged effects are re-applied in the order they happened —
+past them — including rr8_replies' sequence past the largest reply id the
+captured decisions reference, so a response written after the restore can never
+inherit the logged history of a post-backup reply the restore did not bring
+back), then the logged effects are re-applied in the order they happened —
 `permanent_delete` tombstones delete the review again, decisions set each review
 to its decided status, and a quarantine that started **after** the capture's
 `--since` demotes the user's approved reviews to pending. A quarantine captured
@@ -160,10 +163,11 @@ records the delta's sha256, so replaying the same file twice refuses. The same
 transaction clears the `rr_restore_pending` marker.
 
 **What a restore does not bring back (RPO):** everything committed after the
-backup snapshot is reverted — new reviews, edits, bulk imports, new users.
-Moderation is not lost: removals, approvals, quarantines, lifts and hard deletes
-are replayed from the off-box delta. If the delta was never shipped off-box, the
-backup point is the state, including any review deleted after it.
+backup snapshot is reverted — new reviews, edits, bulk imports, new users, new
+recruiter responses. Moderation is not lost: removals, approvals, quarantines,
+lifts and hard deletes are replayed from the off-box delta. If the delta was
+never shipped off-box, the backup point is the state, including any review
+deleted after it.
 
 ## 5. Verify
 

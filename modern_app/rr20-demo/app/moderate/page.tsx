@@ -142,7 +142,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
         <section className="panel">
           <div className="eyebrow muted">RR-15 RIGHT OF REPLY</div>
           <h2>Recruiter responses</h2>
-          <p className="hint">Verified listing owners can respond to approved feedback. A response is pending until approved, publishes only on the profile (never linked to an individual review), hides or removes reversibly, and every decision is logged below in the audit trail.</p>
+          <p className="hint">Verified listing owners can respond to approved feedback. A response is pending until approved, publishes only on the profile (never linked to an individual review), hides or removes reversibly, and every decision is logged below in the audit trail. Owners never see a review&apos;s details — only the quarter it arrived in — so approve only responses that address the feedback in general, and reject any response that could identify an experience or a person.</p>
           {replies.length === 0 && <p className="empty">No recruiter responses yet.</p>}
           {/* Stacked rows, like the ownership-claims panel above: the narrow .side column
               crushes a four-column table at every desktop width. */}

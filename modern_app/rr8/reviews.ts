@@ -1,4 +1,4 @@
-import type { PoolClient } from 'pg';
+import type { Pool, PoolClient } from 'pg';
 import pool from '../src/lib/db';
 
 // Identity is a synthetic test seam, not an authentication mechanism.
@@ -139,6 +139,22 @@ export async function permanentlyDelete(actor: Actor, id: number): Promise<void>
     await client.query('DELETE FROM rr8_reviews WHERE id = $1', [id]);
   });
 }
+// The publication gate every public surface of a recruiter listing shares: at
+// least five distinct approved current contributors whose accounts are not
+// actively quarantined — exactly the eligibility listing() applies to the
+// aggregate. RR-15's reply surfaces follow the same gate: a reply (or a slot to
+// write one) reveals that approved feedback about the listing exists, so neither
+// may surface while the listing itself publishes nothing.
+export async function listingPublishes(client: Pool | PoolClient, recruiterId: number): Promise<boolean> {
+  const { rows } = await client.query(`SELECT COUNT(DISTINCT s.contributor_id)::int AS contributors
+    FROM rr8_slots s
+    JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+    WHERE s.recruiter_id = $1 AND r.status = 'approved'
+      AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)`,
+    [recruiterId]);
+  return rows[0].contributors >= 5;
+}
+
 export async function anonymousListing(slug: string) {
   return listing('recruiter', slug);
 }

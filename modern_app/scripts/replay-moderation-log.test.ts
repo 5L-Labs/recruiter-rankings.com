@@ -284,7 +284,10 @@ it('replays a pre-backup quarantine that was lifted after the backup, and gates 
     try {
       await liftPool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
       await liftPool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
-        CREATE TABLE companies (id bigint PRIMARY KEY, name text)`);
+        CREATE TABLE companies (id bigint PRIMARY KEY, name text);
+        CREATE TABLE profile_claims (id bigserial PRIMARY KEY, recruiter_id bigint NOT NULL, user_id bigint NOT NULL,
+          verification_method text NOT NULL, verified_at timestamptz, revoked_at timestamptz,
+          created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
       await liftPool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
       await liftPool.query(`INSERT INTO users (id, email_hmac, role) VALUES
         (1, 'rr8-lift-1', 'candidate'), (2, 'rr8-lift-2', 'candidate'), (3, 'rr8-lift-3', 'candidate'),
@@ -542,6 +545,15 @@ it('replays a post-backup recruiter-response hide and still replays pre-RR-15 /1
     VALUES ($1, $2, 'li', now(), now(), now())`, [recruiter, Number(users.rows[1].id)]);
   const review = await submit(candidate, recruiter, score(4));
   await moderate(moderator, review, 'approve');
+  // RR-15's reply surfaces sit behind the publication threshold, so the live
+  // store needs five distinct approved contributors (ids 4-7 plus the first
+  // candidate, matching the mirror below) before the owner can answer.
+  for (let n = 4; n <= 7; n++) {
+    const extra = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
+      VALUES ('rr8-reply-' || $1, 'candidate', now(), now()) RETURNING id`, [n]);
+    const extraReview = await submit({ userId: Number(extra.rows[0].id), role: 'candidate' }, recruiter, score(4));
+    await moderate(moderator, extraReview, 'approve');
+  }
   const reply = await submitReply({ userId: Number(users.rows[1].id) }, review,
     'We confirm every milestone in writing.');
   await moderateReply(moderator, reply, 'approve');
@@ -566,26 +578,36 @@ it('replays a post-backup recruiter-response hide and still replays pre-RR-15 /1
   expect(capture.rows.auditActions.map(a => a.action)).toEqual(['reply_hide']);
 
   // The backup-time state, mirrored with the same ids the live store produced:
-  // review 1 approved and the response APPROVED — public, exactly what a plain
-  // restore resurrects.
+  // five distinct approved contributors (so the listing publishes and the reply
+  // surfaces are open), review 1 approved and the response APPROVED — public,
+  // exactly what a plain restore resurrects.
   const REPLY_MIRROR = `
 INSERT INTO users (id, email_hmac, role) VALUES
-  (1, 'rr8-reply-1', 'candidate'), (2, 'rr8-reply-2', 'recruiter'), (3, 'rr8-reply-3', 'moderator');
+  (1, 'rr8-reply-1', 'candidate'), (2, 'rr8-reply-2', 'recruiter'), (3, 'rr8-reply-3', 'moderator'),
+  (4, 'rr8-reply-4', 'candidate'), (5, 'rr8-reply-5', 'candidate'),
+  (6, 'rr8-reply-6', 'candidate'), (7, 'rr8-reply-7', 'candidate');
 INSERT INTO recruiters (id, name, public_slug) VALUES (1, 'Synthetic Name', 'RR-0001');
-INSERT INTO rr8_slots (id, recruiter_id, contributor_id) OVERRIDING SYSTEM VALUE VALUES (1, 1, 1);
-INSERT INTO rr8_submissions (id, contributor_id) OVERRIDING SYSTEM VALUE VALUES (1, 1);
-INSERT INTO rr8_reviews (id, slot_id, rating, status) OVERRIDING SYSTEM VALUE VALUES (1, 1, 4, 'approved');
+INSERT INTO profile_claims (recruiter_id, user_id, verification_method, verified_at, created_at, updated_at)
+  VALUES (1, 2, 'li', now() - interval '3 minutes', now() - interval '3 minutes', now() - interval '3 minutes');
+INSERT INTO rr8_slots (id, recruiter_id, contributor_id) OVERRIDING SYSTEM VALUE VALUES
+  (1, 1, 1), (2, 1, 4), (3, 1, 5), (4, 1, 6), (5, 1, 7);
+INSERT INTO rr8_submissions (id, contributor_id) OVERRIDING SYSTEM VALUE VALUES
+  (1, 1), (2, 4), (3, 5), (4, 6), (5, 7);
+INSERT INTO rr8_reviews (id, slot_id, rating, status) OVERRIDING SYSTEM VALUE VALUES
+  (1, 1, 4, 'approved'), (2, 2, 4, 'approved'), (3, 3, 4, 'approved'), (4, 4, 4, 'approved'), (5, 5, 4, 'approved');
 UPDATE rr8_slots SET current_review_id = id;
-INSERT INTO rr8_metrics (review_id, dimension, score) VALUES (1, 'responsiveness', 4);
+INSERT INTO rr8_metrics (review_id, dimension, score) VALUES
+  (1, 'responsiveness', 4), (2, 'responsiveness', 4), (3, 'responsiveness', 4),
+  (4, 'responsiveness', 4), (5, 'responsiveness', 4);
 INSERT INTO rr8_moderation_decisions (id, review_id, moderator_id, decision, decided_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 3, 'approve', now() - interval '3 minutes');
 INSERT INTO rr8_replies (id, review_id, author_id, body, status)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 2, 'We confirm every milestone in writing.', 'approved');
 INSERT INTO rr8_reply_decisions (id, reply_id, moderator_id, decision, decided_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 3, 'approve', now() - interval '2 minutes');
-SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 1),
-       setval(pg_get_serial_sequence('rr8_submissions', 'id'), 1),
-       setval(pg_get_serial_sequence('rr8_reviews', 'id'), 1),
+SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
+       setval(pg_get_serial_sequence('rr8_submissions', 'id'), 5),
+       setval(pg_get_serial_sequence('rr8_reviews', 'id'), 5),
        setval(pg_get_serial_sequence('rr8_moderation_decisions', 'id'), 1),
        setval(pg_get_serial_sequence('rr8_replies', 'id'), 1),
        setval(pg_get_serial_sequence('rr8_reply_decisions', 'id'), 1);`;
@@ -597,22 +619,38 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 1),
     const mirrorPool = new pg.Pool({ connectionString: url.toString() });
     await mirrorPool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
     await mirrorPool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
-      CREATE TABLE companies (id bigint PRIMARY KEY, name text)`);
+      CREATE TABLE companies (id bigint PRIMARY KEY, name text);
+      CREATE TABLE profile_claims (id bigserial PRIMARY KEY, recruiter_id bigint NOT NULL, user_id bigint NOT NULL,
+        verification_method text NOT NULL, verified_at timestamptz, revoked_at timestamptz,
+        created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
     await mirrorPool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
     await mirrorPool.query(REPLY_MIRROR);
     return { url, mirrorPool };
   };
-  // The public response surface, mirroring publishedReplies()'s SQL exactly:
-  // slot-current approved review on the recruiter's listing, response approved,
-  // author not quarantined.
-  const publicReplies = (p: pg.Pool) => p.query(`SELECT rep.body
+  // The public response surface, mirroring publishedReplies()'s SQL exactly: the
+  // listing publishes (five distinct approved contributors), the response is
+  // approved on a slot-current approved review, its author is not quarantined,
+  // and the author's claim on the listing is still verified.
+  const publicReplies = (p: pg.Pool) => p.query(`WITH published_listing AS (
+      SELECT s.recruiter_id FROM rr8_slots s
+      JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+      JOIN recruiters rec ON rec.id = s.recruiter_id AND rec.public_slug = 'RR-0001'
+      WHERE r.status = 'approved'
+        AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q
+          WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+      GROUP BY s.recruiter_id HAVING COUNT(DISTINCT s.contributor_id) >= 5
+    )
+    SELECT rep.body
     FROM rr8_replies rep
     JOIN rr8_reviews r ON r.id = rep.review_id AND r.status = 'approved'
     JOIN rr8_slots s ON s.id = r.slot_id AND s.current_review_id = r.id
-    JOIN recruiters rec ON rec.id = s.recruiter_id AND rec.public_slug = 'RR-0001'
+    JOIN published_listing pl ON pl.recruiter_id = s.recruiter_id
     WHERE rep.status = 'approved'
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q
-        WHERE q.user_id = rep.author_id AND q.lifted_at IS NULL)`);
+        WHERE q.user_id = rep.author_id AND q.lifted_at IS NULL)
+      AND EXISTS (SELECT 1 FROM profile_claims pc
+        WHERE pc.user_id = rep.author_id AND pc.recruiter_id = s.recruiter_id
+          AND pc.verified_at IS NOT NULL AND pc.revoked_at IS NULL)`);
   const replyState = (p: pg.Pool) =>
     p.query(`SELECT id::int, review_id::int, author_id::int, status FROM rr8_replies ORDER BY id`);
   const replyDecisions = (p: pg.Pool) =>
@@ -666,6 +704,33 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 1),
   } finally {
     await v1Pool.end();
     await adminClient.query('DROP DATABASE IF EXISTS rr_reply_v1_test WITH (FORCE)');
+  }
+
+  // The captured decisions can also reference replies created after the backup
+  // point: those replies are not restored (the documented RPO), so their
+  // decisions land as history for a missing subject — rr8_reply_decisions has no
+  // FK by design. Replay must bump rr8_replies' sequence past the largest
+  // captured reply id, or a response written after the restore would reuse the id
+  // and silently inherit the logged decisions of a lost reply.
+  const orphans = JSON.parse(await readFile(logPath, 'utf8')) as ModerationLogCapture;
+  orphans.rows.replyDecisions.push({ id: 3, replyId: 7, moderatorId: moderator.userId, decision: 'hide',
+    decidedAt: new Date().toISOString() });
+  orphans.rows.auditActions.push({ id: 3, action: 'reply_hide', actorId: moderator.userId,
+    subjectType: 'Reply', subjectId: 7, notes: null, createdAt: new Date().toISOString() });
+  orphans.sha256 = replaySha256(orphans);
+  const orphanPath = join(tempDir, 'reply-orphan.json');
+  await writeFile(orphanPath, JSON.stringify(orphans, null, 2) + '\n');
+  const { url: seqUrl, mirrorPool: seqPool } = await createMirror('rr_reply_seq_test');
+  try {
+    await spawnCli(replayScript, ['--log', orphanPath, '--actor', '3'], seqUrl);
+    // Review 2 has no live response (one per review+author), so the probe can
+    // insert there; what matters is only the id the sequence hands out.
+    const next = await seqPool.query(`INSERT INTO rr8_replies (review_id, author_id, body, status)
+      VALUES (2, 2, 'A new response after the restore.', 'pending') RETURNING id`);
+    expect(Number(next.rows[0].id)).toBeGreaterThan(7);
+  } finally {
+    await seqPool.end();
+    await adminClient.query('DROP DATABASE IF EXISTS rr_reply_seq_test WITH (FORCE)');
   }
 }, 120_000);
 

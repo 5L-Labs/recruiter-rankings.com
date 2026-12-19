@@ -9,6 +9,7 @@ import {
 } from './actions';
 import { ownerReplyPanel, replyQueue } from './replies';
 import { dashboardCounts } from './moderation';
+import { publicRecruiterProfile } from './listings';
 
 // RR-15 end-to-end suite at the app boundary: the cookie/action layer a visitor can
 // reach, plus the two reads the pages render from. The store already owns the invariants
@@ -150,10 +151,19 @@ async function approvedReview(listing: Listing, reviewerName: string): Promise<n
   return review.rows[0].id;
 }
 
+// The reply surfaces sit behind the publication threshold (listingPublishes), so
+// a permitted reply needs five distinct approved contributors first.
+async function publishListing(listing: Listing, count = 5): Promise<number[]> {
+  const reviewIds: number[] = [];
+  for (let i = 0; i < count; i++) reviewIds.push(await approvedReview(listing, `Riley Reviewer ${i + 1}`));
+  return reviewIds;
+}
+
 describe('RR-15 right-of-reply at the app boundary', () => {
   it('walks the whole flow: owner replies, moderation publishes, hide and unhide count', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
-    const reviewId = await approvedReview(listing, 'Riley Reviewer');
+    await publishListing(listing);
+    const reviewId = await approvedReview(listing, 'Riley Reviewer');   // the sixth: the one the owner answers
     const path = `/recruiter/${listing.slug}`;
 
     // The verified owner answers; the reviewer identity never reaches the owner panel.
@@ -161,13 +171,16 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'We have tightened our process since this experience and now confirm every milestone in writing.' })))).toBe(`${path}?replied=1`);
     expect(await publishedReplies(listing.slug)).toEqual([]);
     const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
-    expect(panel?.reviews).toHaveLength(1);
-    expect(panel?.repliesPending).toBe(1);
-    const reviewerId = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
+    expect(panel).toMatchObject({ publishes: true, repliesPending: 1 });
+    expect(panel?.reviews).toHaveLength(6);
+    // Each row is a quarter handle on published feedback, nothing finer: no rating,
+    // no exact date, no outcome, no recommendation — any of those could identify
+    // its contributor to the subject (audit finding; test four pins the key set).
+    expect(panel!.reviews.every(review => /^Q[1-4] 20\d\d$/.test(review.quarter))).toBe(true);
+    expect(new Set(panel!.reviews.map(review => review.quarter))).toEqual(new Set(['Q4 2026']));
     expect(JSON.stringify(panel)).not.toContain('Riley Reviewer');
-    // No contributor field rides along on the owner's rows at all (test four pins
-    // the exact key set); this also catches a contributor id leaking by value.
     expect(panel!.reviews.every(review => !('contributorId' in review) && !('contributor_id' in review))).toBe(true);
+    const reviewerId = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
     expect(reviewerId).toBeGreaterThan(0);
     const queue = await replyQueue();
     expect(queue).toHaveLength(1);
@@ -179,7 +192,7 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     cookie(moderator);
     await redirected(moderateReplyAction(form({ replyId: String(queue[0].replyId), decision: 'approve' })));
     expect(await publishedReplies(listing.slug)).toHaveLength(1);
-    expect(await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug)).toMatchObject({ repliesPending: 0 });
+    expect(await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug)).toMatchObject({ publishes: true, repliesPending: 0 });
 
     // Hiding pulls the statement with a dashboard count; unhiding restores it.
     await redirected(moderateReplyAction(form({ replyId: String(queue[0].replyId), decision: 'hide' })));
@@ -189,16 +202,21 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect(await publishedReplies(listing.slug)).toHaveLength(1);
     expect((await dashboardCounts()).hiddenReplies).toBe(0);
 
-    // Removing the parent review stops the public statement; the panel follows the review.
+    // Removing the parent review stops the public statement; the panel follows the
+    // review. The five baseline contributors keep the listing publishing, so this
+    // is the parent link, not the threshold.
     await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'remove' })));
     expect(await publishedReplies(listing.slug)).toEqual([]);
-    expect((await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug))?.reviews).toEqual([]);
+    const after = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
+    expect(after).toMatchObject({ publishes: true, repliesPending: 0 });
+    expect(after?.reviews).toHaveLength(5);
   });
 
   it('refuses replies from every identity but the verified owner of that listing', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
     const other = await verifiedListing('Avery Rival', 'Rival Search');
-    const reviewId = await approvedReview(listing, 'Riley Reviewer');
+    const baseline = await publishListing(listing);
+    const reviewId = baseline[0];
     const path = `/recruiter/${listing.slug}`;
 
     // Signed out, wrong role, and unverified owners all stop at the action boundary.
@@ -242,7 +260,8 @@ describe('RR-15 right-of-reply at the app boundary', () => {
 
   it('passes the intake corpus to the store: quoting private feedback is refused through the action', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
-    const reviewId = await approvedReview(listing, 'Riley Reviewer');
+    const baseline = await publishListing(listing);
+    const reviewId = baseline[0];
     const path = `/recruiter/${listing.slug}`;
     // Anonymous private intake — the only free-text corpus in the store.
     expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: `recruiter:${listing.slug}`, message: 'They ghosted me after three interviews in March and never reimbursed the travel.', contact: '' }))))
@@ -265,11 +284,14 @@ describe('RR-15 right-of-reply at the app boundary', () => {
   it('answers only the owner panel of the verified owner, never another session', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
     const other = await verifiedListing('Avery Rival', 'Rival Search');
-    await approvedReview(listing, 'Riley Reviewer');
+    await publishListing(listing);
     const ownerPanel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
-    expect(ownerPanel?.reviews).toHaveLength(1);
-    expect(Object.keys(ownerPanel!.reviews[0]).sort())
-      .toEqual(['dimensions', 'occurredAt', 'outcome', 'rating', 'replies', 'reviewId', 'wouldRecommend']);
+    expect(ownerPanel?.publishes).toBe(true);
+    expect(ownerPanel?.reviews).toHaveLength(5);
+    // The audit finding, pinned: the owner's rows carry a quarter handle and the
+    // owner's own replies, and nothing that could identify a contributor — no
+    // rating, exact date, outcome, recommendation, or dimension scores.
+    expect(Object.keys(ownerPanel!.reviews[0]).sort()).toEqual(['quarter', 'replies', 'reviewId']);
     // Every other identity gets null: other verified owner, reviewer, moderator.
     expect(await ownerReplyPanel({ userId: other.ownerId, role: 'recruiter', displayName: 'Avery Rival' }, listing.slug)).toBeNull();
     const reviewer = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
@@ -283,5 +305,24 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     const unverified = Number((await pool.query(`SELECT user_id::int AS user_id FROM profile_claims WHERE verified_at IS NULL AND revoked_at IS NULL LIMIT 1`)).rows[0].user_id);
     const samSlug = String((await pool.query(`SELECT public_slug FROM recruiters r JOIN profile_claims c ON c.recruiter_id = r.id WHERE c.user_id = $1`, [unverified])).rows[0].public_slug);
     expect(await ownerReplyPanel({ userId: unverified, role: 'recruiter', displayName: 'Sam Unverified' }, samSlug)).toBeNull();
+  });
+
+  it('shows the owner nothing below the publication threshold, and the store refuses replies there (audit)', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    const first = await approvedReview(listing, 'Riley Reviewer');
+    await approvedReview(listing, 'Casey Reviewer');   // two distinct contributors: below threshold
+    const path = `/recruiter/${listing.slug}`;
+    // The public aggregate is hidden at two contributors, and the reply surfaces
+    // follow it down: the store refuses a reply — a reply answers one review, so
+    // accepting it would tell the subject which hidden feedback exists.
+    expect((await publicRecruiterProfile(listing.slug))?.average).toBeUndefined();
+    cookie(listing.ownerId);
+    expect(await redirected(submitReplyAction(form({ reviewId: String(first), slug: listing.slug, body: 'Any response.' }))))
+      .toBe(errorUrl(path, 'Reply slots open once your listing publishes'));
+    // The panel still opens for the verified owner, but carries no feedback at
+    // all: which reviews exist — let alone a date, outcome or score that would
+    // identify who wrote them — is exactly what must not reach the subject.
+    const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
+    expect(panel).toEqual({ publishes: false, repliesPending: 0, reviews: [] });
   });
 });

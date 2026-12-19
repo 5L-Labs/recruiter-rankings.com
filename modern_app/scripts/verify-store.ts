@@ -79,7 +79,8 @@ export async function collectFingerprint(): Promise<Fingerprint> {
   // RR-15: the recruiter responses the profile actually renders, per listing. This
   // is the public surface a restore or migration could silently change — e.g. a
   // resurrected hidden response would reappear here (publishedReplies re-derives
-  // visibility from the reply, its parent review and active quarantines).
+  // visibility from the reply, its parent review, active quarantines, the
+  // publication threshold and the owner's still-verified claim).
   const replies = [];
   for (const slug of slugs) replies.push({ slug, published: await publishedReplies(slug) });
   return { tables, constraints, publicState: { aggregates: await eligibleAggregates(), listings, firmListings, trends, replies }, problems };
