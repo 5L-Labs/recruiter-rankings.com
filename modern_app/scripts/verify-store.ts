@@ -1,9 +1,10 @@
 // RR-11: the store's integrity fingerprint. One command answers "did the migration or
 // the restore change anything": per-table row counts, every constraint's validation
-// state, and the full public surface — listings, published aggregates and quarterly
-// trends for every target. Output is canonical JSON, byte-identical for identical
-// states, so a before/after check is a sha256 or file diff, and the restore drill can
-// run in CI with a single non-zero exit on any problem.
+// state, and the full public surface — listings, published aggregates, quarterly
+// trends and published recruiter responses for every target. Output is canonical
+// JSON, byte-identical for identical states, so a before/after check is a sha256 or
+// file diff, and the restore drill can run in CI with a single non-zero exit on any
+// problem.
 //
 // Usage (from modern_app/):
 //   DATABASE_URL=<disposable database> npx tsx scripts/verify-store.ts [--out <file>] [--require-replay]
@@ -15,9 +16,10 @@ import { writeFile } from 'node:fs/promises';
 import pool from '../src/lib/db';
 import { anonymousFirmListing, anonymousListing, eligibleAggregates } from '../rr8/reviews';
 import { quarterlyTrend } from '../rr8/trends';
+import { publishedReplies } from '../rr8/replies';
 
 const CORE_TABLES = ['rr8_slots', 'rr8_reviews', 'rr8_metrics', 'rr8_submissions',
-  'rr8_moderation_decisions', 'rr8_quarantines', 'rr8_audit_actions'];
+  'rr8_moderation_decisions', 'rr8_reply_decisions', 'rr8_replies', 'rr8_quarantines', 'rr8_audit_actions'];
 
 // restore.sh stamps rr_restore_pending; replay-moderation-log clears it. It is
 // rehearsal tooling state, not store state, so it stays out of the canonical
@@ -37,6 +39,7 @@ export type Fingerprint = {
     listings: unknown[];
     firmListings: unknown[];
     trends: { target: string; trend: Awaited<ReturnType<typeof quarterlyTrend>> }[];
+    replies: { slug: string; published: Awaited<ReturnType<typeof publishedReplies>> }[];
   } | null;
   problems: string[];
 };
@@ -73,7 +76,13 @@ export async function collectFingerprint(): Promise<Fingerprint> {
   const trends = [];
   for (const slug of slugs) trends.push({ target: `recruiter/${slug}`, trend: await quarterlyTrend('recruiter', slug) });
   for (const id of companyIds) trends.push({ target: `firm/${id}`, trend: await quarterlyTrend('firm', id) });
-  return { tables, constraints, publicState: { aggregates: await eligibleAggregates(), listings, firmListings, trends }, problems };
+  // RR-15: the recruiter responses the profile actually renders, per listing. This
+  // is the public surface a restore or migration could silently change — e.g. a
+  // resurrected hidden response would reappear here (publishedReplies re-derives
+  // visibility from the reply, its parent review and active quarantines).
+  const replies = [];
+  for (const slug of slugs) replies.push({ slug, published: await publishedReplies(slug) });
+  return { tables, constraints, publicState: { aggregates: await eligibleAggregates(), listings, firmListings, trends, replies }, problems };
 }
 
 async function main() {

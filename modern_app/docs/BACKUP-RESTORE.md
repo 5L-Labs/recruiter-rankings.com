@@ -75,11 +75,12 @@ captured delta, and replaying it is idempotent, so earlier is safe.
 ## 3. Capture the moderation delta
 
 The store logs every moderation mutation: per-review decisions
-(`rr8_moderation_decisions`), quarantines and lifts (`rr8_quarantines`), and
-audit events including the `permanent_delete` tombstones that hard deletes write
-(`rr8_audit_actions`). Those tables live in the same database the backup came
-from, so after a disaster they are gone too — unless the delta since the backup
-was shipped off-box.
+(`rr8_moderation_decisions`), per-response decisions on recruiter replies
+(`rr8_reply_decisions`, since RR-15), quarantines and lifts (`rr8_quarantines`),
+and audit events including the `permanent_delete` tombstones that hard deletes
+write (`rr8_audit_actions`). Those tables live in the same database the backup
+came from, so after a disaster they are gone too — unless the delta since the
+backup was shipped off-box.
 
 ```bash
 DATABASE_URL=<live database> npx tsx scripts/capture-moderation-log.ts \

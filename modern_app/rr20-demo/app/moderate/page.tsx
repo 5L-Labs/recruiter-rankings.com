@@ -1,9 +1,10 @@
 import Link from 'next/link';
 import { appAuthStatus, resolveAppSession, isAppOwnerModerator } from '../../app-auth';
 import { dashboardCounts, pendingReviews, publishedReviews, contributorsOverview, quarantineHistory, recentActions } from '../../moderation';
+import { replyQueue } from '../../replies';
 import { pendingClaims } from '../../claims';
 import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
-import { moderateReviewAction, decideClaimAction, quarantineAction, liftQuarantineAction } from '../../actions';
+import { moderateReviewAction, decideClaimAction, quarantineAction, liftQuarantineAction, moderateReplyAction } from '../../actions';
 import { canonical } from '../origin';
 
 export const dynamic = 'force-dynamic';
@@ -26,8 +27,8 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
       <p className="hint">{denial}</p></section>
   </main>;
 
-  const [counts, queue, published, claims, contributors, quarantines, actions] = await Promise.all([
-    dashboardCounts(), pendingReviews(), publishedReviews(), pendingClaims(), contributorsOverview(), quarantineHistory(), recentActions(),
+  const [counts, queue, published, claims, contributors, quarantines, actions, replies] = await Promise.all([
+    dashboardCounts(), pendingReviews(), publishedReviews(), pendingClaims(), contributorsOverview(), quarantineHistory(), recentActions(), replyQueue(),
   ]);
 
   return <main className="profile">
@@ -45,6 +46,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
       <div className="count"><strong>{counts.submissions24h}</strong><span>SUBMISSIONS · LAST 24H</span></div>
       <div className="count"><strong>{counts.claimsBacklog}</strong><span>OWNERSHIP CLAIMS WAITING</span></div>
       <div className="count"><strong>{counts.activeQuarantines}</strong><span>ACTIVE QUARANTINES</span></div>
+      <div className="count"><strong>{counts.hiddenReplies}</strong><span>HIDDEN RECRUITER RESPONSES</span></div>
     </div>
     <div className="split">
       <div className="side">
@@ -138,6 +140,48 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           </div>)}
         </section>
         <section className="panel">
+          <div className="eyebrow muted">RR-15 RIGHT OF REPLY</div>
+          <h2>Recruiter responses</h2>
+          <p className="hint">Verified listing owners can respond to approved feedback. A response is pending until approved, publishes only on the profile (never linked to an individual review), hides or removes reversibly, and every decision is logged below in the audit trail.</p>
+          {replies.length === 0 && <p className="empty">No recruiter responses yet.</p>}
+          {/* Stacked rows, like the ownership-claims panel above: the narrow .side column
+              crushes a four-column table at every desktop width. */}
+          {replies.map(reply => <div key={reply.replyId} style={{ borderBottom: '1px solid var(--line)', padding: '10px 0' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: 10, flexWrap: 'wrap' }}>
+              <span><b>{reply.authorName}</b> · <b><Link href={`/recruiter/${reply.listingSlug}`}>{reply.listingName} ↗</Link></b></span>
+              <span>
+                {reply.status === 'pending' && <span className="badge pending">PENDING</span>}
+                {reply.status === 'approved' && <span className="badge verified">PUBLIC</span>}
+                {reply.status === 'hidden' && <span className="badge hidden">HIDDEN</span>}
+              </span>
+            </div>
+            <p className="reply-quote" style={{ margin: '8px 0' }}>“{reply.body}”</p>
+            {reply.reviewStatus !== 'approved' && <div style={{ marginBottom: 8 }}><span className="badge">FEEDBACK {reply.reviewStatus.toUpperCase()} — NOT PUBLIC</span></div>}
+            <div className="actions">
+              {reply.status === 'pending' && <form action={moderateReplyAction}>
+                <input type="hidden" name="replyId" value={reply.replyId}/>
+                <input type="hidden" name="decision" value="approve"/>
+                <button type="submit">Approve</button>
+              </form>}
+              {reply.status === 'approved' && <form action={moderateReplyAction}>
+                <input type="hidden" name="replyId" value={reply.replyId}/>
+                <input type="hidden" name="decision" value="hide"/>
+                <button type="submit">Hide</button>
+              </form>}
+              {reply.status === 'hidden' && <form action={moderateReplyAction}>
+                <input type="hidden" name="replyId" value={reply.replyId}/>
+                <input type="hidden" name="decision" value="unhide"/>
+                <button type="submit">Unhide</button>
+              </form>}
+              <form action={moderateReplyAction}>
+                <input type="hidden" name="replyId" value={reply.replyId}/>
+                <input type="hidden" name="decision" value="remove"/>
+                <button className="button-danger" type="submit">Remove</button>
+              </form>
+            </div>
+          </div>)}
+        </section>
+        <section className="panel">
           <div className="eyebrow muted">RR-19 QUARANTINE</div>
           <h2>Contributors</h2>
           <p className="hint">Quarantining blocks new submissions and pulls all of that contributor&apos;s reviews out of public aggregates until a moderator decides. It is reversible and audit-logged; lifting does not re-approve their reviews automatically.</p>
@@ -192,14 +236,12 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
         <div className="eyebrow muted">AUDIT LOG</div>
         <h2>Recent actions</h2>
         {actions.length === 0 && <p className="empty">Nothing logged yet.</p>}
-        <div className="table-scroll sm"><table className="queue">
-          <tbody>
-            {actions.map(entry => <tr key={entry.id}>
-              <td className="num">{formatDate(entry.createdAt)}</td>
-              <td><b>{entry.action}</b><div style={{ color: 'var(--ink-3)' }}>{entry.actorName} · {entry.subjectType} #{entry.subjectId}</div></td>
-            </tr>)}
-          </tbody>
-        </table></div>
+        {/* Stacked rows, like the other panels in this ~210px column: a two-column table
+            here splits action names like reply_approve mid-word at desktop widths. */}
+        {actions.map(entry => <div key={entry.id} style={{ borderBottom: '1px solid var(--line)', padding: '8px 0' }}>
+          <b>{entry.action}</b>
+          <div style={{ color: 'var(--ink-3)' }}>{formatDate(entry.createdAt)} · {entry.actorName} · {entry.subjectType} #{entry.subjectId}</div>
+        </div>)}
       </section>
     </div>
   </main>;

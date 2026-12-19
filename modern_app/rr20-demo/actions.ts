@@ -9,8 +9,9 @@ import { clerkConfigured } from './clerk-keys';
 import { registerRecruiterListing, decideClaim, REGIONS } from './claims';
 import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/reviews';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
+import { submitReply, moderateReply, type ReplyAction } from '../rr8/replies';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
-import { submitIntake, decideIntake, purgeIntake } from './intake';
+import { submitIntake, decideIntake, purgeIntake, privateMessageCorpus } from './intake';
 import { peerFromHeaders, MissingSenderSecretError } from './peer';
 import { safeNextPath } from './app/origin';
 
@@ -217,6 +218,36 @@ export async function moderateReviewAction(form: FormData) {
     await moderate(storeActor(user), numberField(form, 'reviewId'), decision);
   } catch (error) {
     back(path, error instanceof Error ? error.message : 'Could not moderate the review');
+  }
+  back(path);
+}
+
+// RR-15: the verified listing owner answers approved feedback about their own listing.
+// The action contributes identity only; role, ownership and the approved-feedback rule
+// are re-derived in the store. The corpus of private free text (RR-9 intake messages)
+// is read here and passed in so the store can refuse verbatim quotes — the app test
+// pins this wiring, since the store deliberately does not depend on intake tables.
+export async function submitReplyAction(form: FormData) {
+  const slug = String(form.get('slug') ?? '');
+  const path = slug ? `/recruiter/${encodeURIComponent(slug)}` : '/';
+  const user = await requireUser(path, ['recruiter']);
+  try {
+    await submitReply({ userId: user.userId }, numberField(form, 'reviewId'), String(form.get('body') ?? ''), await privateMessageCorpus());
+  } catch (error) {
+    back(path, error instanceof Error ? error.message : 'Could not submit the response');
+  }
+  redirect(`${path}?replied=1`);
+}
+
+export async function moderateReplyAction(form: FormData) {
+  const path = '/moderate';
+  const user = await requireOwnerModerator(path);
+  const decision = String(form.get('decision') ?? '') as ReplyAction;
+  if (!['approve', 'hide', 'unhide', 'remove'].includes(decision)) back(path, 'Invalid decision');
+  try {
+    await moderateReply(storeActor(user), numberField(form, 'replyId'), decision);
+  } catch (error) {
+    back(path, error instanceof Error ? error.message : 'Could not moderate the response');
   }
   back(path);
 }

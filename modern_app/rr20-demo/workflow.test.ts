@@ -15,7 +15,7 @@ import type { SessionUser } from './session';
 // thresholded aggregate. Every step below is also what the demo video walks through.
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
   process.env.RR20_DEMO_AUTH = 'enabled';
@@ -97,7 +97,7 @@ describe('RR-20 end-to-end synthetic workflow', () => {
     await quarantine(moderator, reviewerUserId, 'reviews look coordinated');
     expect(await publicRecruiterProfile(slug)).not.toHaveProperty('count');
     await expect(submit(reviewer, recruiterId, score(1))).rejects.toThrow('Quarantined');
-    expect(await dashboardCounts()).toEqual({ pendingReviews: 1, submissions24h: 5, claimsBacklog: 0, activeQuarantines: 1 });
+    expect(await dashboardCounts()).toEqual({ pendingReviews: 1, submissions24h: 5, claimsBacklog: 0, activeQuarantines: 1, hiddenReplies: 0 });
     const queue = await pendingReviews();
     expect(queue).toEqual([expect.objectContaining({
       id: reviewId, contributorName: 'Jordan Reviewer', targetKind: 'recruiter', targetName: 'Alex Rivera', targetKey: slug,

@@ -29,6 +29,15 @@ quarter so the subtraction rule withholds its series. It is applied with
 exist), refuses a second run and any pre-conversion database, and re-applies
 after a `preview-reseed.mjs` reset.
 
+`right-of-reply-supplement.sql` adds the RR-15 recruiter-response demo data the
+same way: a fixture owner persona (Cornelius Welch) with a verified ownership
+claim on F7BCFF75, and six responses by that owner on six approved reviews —
+three public, one pending in the moderation queue, one hidden, one removed —
+with the decision and audit history exactly as moderateReply writes it. It is
+applied with `psql -1` after the trend supplement (skip when its
+`rr15-replies-%` users already exist), refuses a second run, and re-applies
+after a `preview-reseed.mjs` reset.
+
 `preview-reseed.mjs` resets a dirtied preview database back to this exact
 snapshot — the sign-up form accumulates non-fixture accounts during a
 walkthrough, and this is the only supported way back to the committed fixture.

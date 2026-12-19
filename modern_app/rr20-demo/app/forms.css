@@ -46,6 +46,7 @@ table.queue td.num{font-variant-numeric:tabular-nums}
 .badge.verified{background:var(--ok-bg);color:var(--accent)}
 .badge.pending{background:var(--warn-bg);color:var(--warn)}
 .badge.removed{background:var(--danger-bg);color:var(--danger)}
+.badge.hidden{background:var(--chip);color:var(--ink-3)}
 .badge.quarantined{background:var(--danger);color:#fff}
 .score{font-size:15px;font-weight:800;color:var(--accent)}
 .empty,.empty-note{color:var(--ink-3);font-size:13px;padding:14px 0}
@@ -53,7 +54,7 @@ table.queue td.num{font-variant-numeric:tabular-nums}
 .actions button{padding:8px 14px;font-size:12px}
 .mini-form{display:flex;gap:8px;align-items:flex-end;flex-wrap:wrap;margin:6px 0 18px}
 .mini-form .field{margin:0;min-width:220px}
-.counts{display:grid;grid-template-columns:repeat(4,1fr);gap:16px;margin:0 0 26px}
+.counts{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:16px;margin:0 0 26px}
 .counts .count{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:18px 20px}
 .counts .count strong{display:block;font-size:26px;color:var(--accent)}
 .counts .count span{font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--ink-3)}

@@ -1,9 +1,13 @@
 import Link from 'next/link';
-import { DIMENSION_LABELS } from '../labels';
+import { DIMENSION_LABELS, OUTCOME_LABELS } from '../labels';
 import { DIMENSIONS } from '../../rr8/reviews';
 import type { QuarterlyTrend } from '../../rr8/trends';
+import type { PublishedReply } from '../../rr8/replies';
+import { REPLY_MIN, REPLY_MAX } from '../../rr8/replies';
 import type { PublicProfile } from '../listings';
 import type { SessionUser } from '../session';
+import type { OwnerPanel } from '../replies';
+import { submitReplyAction } from '../actions';
 
 // Renders the public profile: identity always; the overall score, count and per-category
 // cells only when the store has already applied the five-distinct-approved threshold.
@@ -12,13 +16,20 @@ import type { SessionUser } from '../session';
 // trend follows the same standard per quarter cell, and the store withholds the whole
 // series when publishing it would leave exactly one hidden group recoverable by
 // subtraction — the profile then says so without revealing anything.
-export default function ProfileView({ profile, trend, kind, url, user, submitKey }: {
+// RR-15: a verified owner's approved responses render profile-level ("Response from
+// the recruiter") with no per-review anchor, because individual reviews are never
+// public; the owner additionally sees a redacted panel of their listing's published
+// feedback with a reply form on each row.
+export default function ProfileView({ profile, trend, kind, url, user, submitKey, replies, ownerPanel, slug }: {
   profile: PublicProfile;
   trend: QuarterlyTrend;
   kind: 'Recruiter' | 'Firm';
   url: string;
   user: SessionUser | null;
   submitKey: string;
+  replies?: PublishedReply[];
+  ownerPanel?: OwnerPanel | null;
+  slug?: string;
 }) {
   const meta = profile.meta;
   const submitHref = kind === 'Firm'
@@ -78,6 +89,17 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
                     ? <div key={cell.label}><dt>{cell.label}</dt><dd className="pending">Not enough reviews yet</dd></div>
                     : <div key={cell.label}><dt>{cell.label}</dt><dd>{cell.average.toFixed(1)} <small>/ 5 · {cell.contributors} contributions</small></dd></div>)}</dl>}
           </>}
+        {/* RR-15: the only public free text on the site — the verified owner's own
+            approved statements, rendered with no per-review anchor. */}
+        {kind === 'Recruiter' && replies && replies.length > 0 && <>
+          <div className="divider"/>
+          <h3 className="breakdown-title">Response from the recruiter</h3>
+          {replies.map(reply => <blockquote className="reply" key={`${reply.createdAt}-${reply.body.slice(0, 24)}`}>
+            <p>{reply.body}</p>
+            <footer>— {profile.displayName} · {reply.createdAt.slice(0, 10)}</footer>
+          </blockquote>)}
+          <p style={{ color: 'var(--ink-3)', fontSize: 11, margin: '10px 0 0' }}>Moderator-approved statements from the verified listing owner. Responses never quote or reveal individual reviews.</p>
+        </>}
         {/* The prominent review call to action: reviewers go straight to the form;
             everyone else signs in first and lands back on the same form. */}
         {user?.role === 'candidate'
@@ -94,5 +116,45 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         <div className="aside-bottom">STRUCTURED FEEDBACK <span>↗</span></div>
       </aside>
     </div>
+    {/* RR-15 owner panel: the verified owner sees the published feedback about their
+        listing structured and contributor-redacted — the same shape the public
+        aggregate sees — with a reply form on each row. Sign-in alone, or a verified
+        claim on a different listing, never renders this. */}
+    {ownerPanel && <section className="panel owner-panel">
+      <div className="eyebrow muted">YOUR LISTING · RIGHT OF REPLY</div>
+      <h2>Respond to your feedback</h2>
+      <p className="hint">Published feedback about your listing, shown structured and anonymized — you see what the public aggregate sees, never who wrote it. Responses wait for a moderator, cannot quote private feedback, and appear on your profile without linking any individual review.</p>
+      {ownerPanel.repliesPending > 0 && <p><span className="badge pending">{ownerPanel.repliesPending} RESPONSE{ownerPanel.repliesPending === 1 ? '' : 'S'} WAITING FOR MODERATION</span></p>}
+      {ownerPanel.reviews.length === 0 && <p className="empty">No published feedback about your listing yet.</p>}
+      {ownerPanel.reviews.map(review => <div className="owner-review" key={review.reviewId}>
+        <div className="owner-review-head">
+          <span className="score">{review.rating} / 5</span>
+          {review.occurredAt && <span className="muted">{review.occurredAt}</span>}
+          {review.outcome && <span className="badge">{OUTCOME_LABELS[review.outcome as keyof typeof OUTCOME_LABELS] ?? review.outcome}</span>}
+          {review.wouldRecommend !== null && <span className="badge">{review.wouldRecommend ? 'Would recommend' : 'Would not recommend'}</span>}
+          {Object.keys(review.dimensions).length > 0 && <ul className="dims-list">
+            {Object.entries(review.dimensions).map(([dimension, score]) =>
+              <li key={dimension}><b>{score}</b> {DIMENSION_LABELS[dimension as keyof typeof DIMENSION_LABELS] ?? dimension}</li>)}
+          </ul>}
+        </div>
+        {review.replies.map(reply => <div className="owner-reply" key={reply.replyId}>
+          <p className="reply-quote">“{reply.body}”</p>
+          {reply.status === 'pending' && <span className="badge pending">PENDING MODERATION</span>}
+          {reply.status === 'approved' && <span className="badge verified">PUBLIC ON YOUR PROFILE</span>}
+          {reply.status === 'hidden' && <span className="badge hidden">HIDDEN BY MODERATION</span>}
+          {reply.status === 'removed' && <span className="badge removed">REMOVED BY MODERATION</span>}
+        </div>)}
+        {!review.replies.some(reply => reply.status !== 'removed') && <form className="mini-form" action={submitReplyAction}>
+          <input type="hidden" name="reviewId" value={review.reviewId}/>
+          <input type="hidden" name="slug" value={slug}/>
+          <div className="field" style={{ flex: '1 1 260px', margin: 0 }}>
+            <label htmlFor={`reply-${review.reviewId}`}>YOUR RESPONSE</label>
+            <textarea id={`reply-${review.reviewId}`} name="body" required minLength={REPLY_MIN} maxLength={REPLY_MAX} rows={2}
+              placeholder="What should candidates hear from you about this experience?"/>
+          </div>
+          <button type="submit">Send response</button>
+        </form>}
+      </div>)}
+    </section>}
   </main>;
 }

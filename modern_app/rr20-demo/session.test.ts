@@ -4,7 +4,7 @@ import { pool, resetDb } from '../src/test/db';
 import { authStatus, parseSessionValue, sessionValue, resolveSession, registerDemoUser, demoAccounts, ownerSignIn, isOwnerModerator, ownerModeratorId, SESSION_COOKIE } from './session';
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
   process.env.RR20_DEMO_AUTH = 'enabled';

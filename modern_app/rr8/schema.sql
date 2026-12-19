@@ -79,3 +79,34 @@ ALTER TABLE rr8_reviews
   ADD COLUMN outcome text CHECK (outcome IS NULL OR outcome IN ('hired', 'declined_offer', 'ghosted', 'still_interviewing')),
   ADD COLUMN would_recommend boolean,
   ADD COLUMN import_batch_id bigint REFERENCES rr8_import_batches(id);
+-- RR-15 recruiter right-of-reply. A reply is attached to exactly one review so
+-- moderators can judge it against the feedback it answers, but no public surface
+-- ever anchors it to that review: individual reviews are never public (RR-8), so
+-- the profile renders approved replies as the recruiter's own statement and shows
+-- nothing per-review (rr8/replies.ts publishedReplies).
+CREATE TABLE rr8_replies (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  review_id bigint NOT NULL REFERENCES rr8_reviews(id) ON DELETE CASCADE,
+  author_id bigint NOT NULL REFERENCES users(id),
+  body text NOT NULL,
+  status text NOT NULL CHECK (status IN ('pending', 'approved', 'hidden', 'removed')),
+  created_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX ON rr8_replies (review_id);
+CREATE INDEX ON rr8_replies (author_id);
+CREATE INDEX ON rr8_replies (status);
+-- One live (not removed) reply per author per review; removal frees the slot so an
+-- owner can write a better response after a moderator removes the first.
+CREATE UNIQUE INDEX rr8_replies_one_live_per_review
+  ON rr8_replies (review_id, author_id) WHERE status <> 'removed';
+-- Moderator decisions on replies. Mirrors rr8_moderation_decisions: the log row has
+-- no FK on its subject so the history survives a reply hard-delete (the parent
+-- review's permanent delete cascades the reply away; the decision log stays).
+CREATE TABLE rr8_reply_decisions (
+  id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+  reply_id bigint NOT NULL,
+  moderator_id bigint NOT NULL REFERENCES users(id),
+  decision text NOT NULL CHECK (decision IN ('approve', 'hide', 'unhide', 'remove')),
+  decided_at timestamptz NOT NULL DEFAULT clock_timestamp()
+);
+CREATE INDEX ON rr8_reply_decisions (reply_id);

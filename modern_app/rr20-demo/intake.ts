@@ -205,6 +205,15 @@ export async function intakeCounts(): Promise<{ pending: number; decided: number
   return result.rows[0];
 }
 
+// RR-15: intake messages are the only private free text in the store, so they are the
+// corpus a recruiter reply must not quote verbatim. Retention has already deleted
+// stale text, so this reads exactly what intake still holds; rr20-demo/replies.test.ts
+// pins the wiring so this call can never be forgotten at the reply boundary.
+export async function privateMessageCorpus(): Promise<string[]> {
+  const result = await pool.query('SELECT message FROM rr9_private_requests WHERE message IS NOT NULL');
+  return result.rows.map(row => String(row.message));
+}
+
 export type IntakeEventRow = {
   id: number;
   requestId: number;

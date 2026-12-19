@@ -4,15 +4,16 @@ import pool from '../src/lib/db';
 // review content — this is the moderation surface, never public. All writes go through
 // the rr8 store (moderate/quarantine/bulk), which enforces roles and audit logging.
 
-export type DashboardCounts = { pendingReviews: number; submissions24h: number; claimsBacklog: number; activeQuarantines: number };
+export type DashboardCounts = { pendingReviews: number; submissions24h: number; claimsBacklog: number; activeQuarantines: number; hiddenReplies: number };
 export async function dashboardCounts(): Promise<DashboardCounts> {
   const { rows } = await pool.query(`SELECT
     (SELECT count(*)::int FROM rr8_reviews WHERE status = 'pending') AS pending_reviews,
     (SELECT count(*)::int FROM rr8_submissions WHERE submitted_at > clock_timestamp() - interval '24 hours') AS submissions_24h,
     (SELECT count(*)::int FROM profile_claims WHERE verified_at IS NULL AND revoked_at IS NULL) AS claims_backlog,
-    (SELECT count(*)::int FROM rr8_quarantines WHERE lifted_at IS NULL) AS active_quarantines`);
+    (SELECT count(*)::int FROM rr8_quarantines WHERE lifted_at IS NULL) AS active_quarantines,
+    (SELECT count(*)::int FROM rr8_replies WHERE status = 'hidden') AS hidden_replies`);
   const row = rows[0] as Record<string, number>;
-  return { pendingReviews: row.pending_reviews, submissions24h: row.submissions_24h, claimsBacklog: row.claims_backlog, activeQuarantines: row.active_quarantines };
+  return { pendingReviews: row.pending_reviews, submissions24h: row.submissions_24h, claimsBacklog: row.claims_backlog, activeQuarantines: row.active_quarantines, hiddenReplies: row.hidden_replies };
 }
 
 export type PendingReview = {

@@ -15,7 +15,7 @@ const hidden = { slug: 'RR-0003', displayName: 'Synthetic Name' };
 const nullDims = { candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
   job_match_quality: null, professionalism_respect: null, role_clarity: null, timeline_management: null };
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
 });
 beforeEach(async () => {

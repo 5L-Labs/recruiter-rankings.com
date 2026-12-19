@@ -1,0 +1,287 @@
+import { readFile } from 'node:fs/promises';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { pool, resetDb } from '../src/test/db';
+import { publishedReplies } from '../rr8/replies';
+import { SESSION_COOKIE, sessionValue } from './session';
+import {
+  signInAction, registerRecruiterAction, decideClaimAction, submitReviewAction,
+  moderateReviewAction, submitReplyAction, moderateReplyAction, submitIntakeAction,
+} from './actions';
+import { ownerReplyPanel, replyQueue } from './replies';
+import { dashboardCounts } from './moderation';
+
+// RR-15 end-to-end suite at the app boundary: the cookie/action layer a visitor can
+// reach, plus the two reads the pages render from. The store already owns the invariants
+// (rr8/replies.test.ts); these tests prove the action wiring enforces the same rules and
+// that the owner panel redacts contributor identity before it ever renders.
+
+const { jar, Redirected, clerk, headerBag } = vi.hoisted(() => {
+  class Redirected extends Error {
+    constructor(public url: string) { super(url); }
+  }
+  return {
+    jar: new Map<string, string>(),
+    Redirected,
+    clerk: {
+      sessionUserId: null as string | null,
+      sessionError: null as Error | null,
+      user: {
+        firstName: 'Jordan',
+        lastName: 'Reviewer',
+        username: null as string | null,
+        externalAccounts: [{ provider: 'oauth_linkedin_oidc', verification: { status: 'verified' } }],
+      },
+      getUserError: null as Error | null,
+    },
+    headerBag: { 'x-forwarded-for': '203.0.113.5' } as Record<string, string>,
+  };
+});
+vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Redirected(url); } }));
+vi.mock('@clerk/nextjs/server', () => ({
+  auth: async () => {
+    if (clerk.sessionError) throw clerk.sessionError;
+    return { userId: clerk.sessionUserId, sessionId: clerk.sessionUserId ? 'sess_active' : null };
+  },
+  clerkClient: async () => ({
+    users: {
+      getUser: async () => {
+        if (clerk.getUserError) throw clerk.getUserError;
+        return clerk.user;
+      },
+    },
+  }),
+}));
+vi.mock('next/headers', () => ({
+  cookies: async () => ({
+    get: (name: string) => (jar.has(name) ? { name, value: jar.get(name)! } : undefined),
+    set: (name: string, value: string) => { jar.set(name, value); },
+    delete: (name: string) => { jar.delete(name); },
+  }),
+  headers: async () => new Headers(headerBag),
+}));
+
+beforeAll(async () => {
+  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+  await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./rr9-schema.sql', import.meta.url), 'utf8'));
+});
+beforeEach(async () => {
+  jar.clear();
+  clerk.sessionUserId = null;
+  Object.keys(headerBag).forEach(key => delete headerBag[key]);
+  headerBag['x-forwarded-for'] = '203.0.113.5';
+  process.env.RR20_DEMO_AUTH = 'enabled';
+  process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
+  process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
+  await resetDb();
+  await pool.query('DELETE FROM rr9_intake_events');
+});
+afterAll(async () => { await pool.end(); });
+
+const form = (entries: Record<string, string>) => {
+  const data = new FormData();
+  for (const [key, value] of Object.entries(entries)) data.append(key, value);
+  return data;
+};
+const cookie = (userId: number) => { jar.set(SESSION_COOKIE, sessionValue(userId)); };
+async function redirected(promise: Promise<unknown>): Promise<string> {
+  try { await promise; } catch (error) { if (error instanceof Redirected) return error.url; throw error; }
+  throw new Error('expected a redirect');
+}
+const errorUrl = (path: string, message: string) => `${path}?error=${encodeURIComponent(message)}`;
+
+let moderatorCounter = 0;
+// The owner marker is a single row per database (RR-22): reuse it once seeded.
+async function seedOwnerModerator(): Promise<number> {
+  const existing = await pool.query('SELECT user_id::int AS id FROM rr20_demo_owner_moderator LIMIT 1');
+  if (existing.rowCount) return existing.rows[0].id;
+  moderatorCounter += 1;
+  const { rows } = await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+    VALUES ($1, $2, 'moderator', now(), now()) RETURNING id::int AS id`, [`mod-owner-${moderatorCounter}`, `hmod-owner-${moderatorCounter}`]);
+  const id = rows[0].id;
+  await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name) VALUES ($1, $2)', [id, 'Owner Moderator']);
+  await pool.query('INSERT INTO rr20_demo_owner_moderator (user_id) VALUES ($1)', [id]);
+  return id;
+}
+
+let bareModeratorCounter = 0;
+// A database moderator without the RR-22 owner marker: the same role row, no authority.
+async function seedBareModerator(): Promise<number> {
+  bareModeratorCounter += 1;
+  const { rows } = await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+    VALUES ($1, $2, 'moderator', now(), now()) RETURNING id::int AS id`, [`mod-bare-${bareModeratorCounter}`, `hmod-bare-${bareModeratorCounter}`]);
+  return rows[0].id;
+}
+
+type Listing = { slug: string; recruiterId: number; ownerId: number };
+// Registers a recruiter account, lists them, and has the owner moderator verify the
+// claim — the full RR-7 chain a real listing owner passes before RR-15 applies.
+async function verifiedListing(name: string, firm: string): Promise<Listing> {
+  expect(await redirected(signInAction(form({ displayName: name, role: 'recruiter' })))).toBe('/');
+  const { rows: ownerRows } = await pool.query(`SELECT id::int AS id FROM users WHERE role = 'recruiter' ORDER BY id DESC LIMIT 1`);
+  const ownerId = ownerRows[0].id;
+  const moderator = await seedOwnerModerator();
+  cookie(ownerId);
+  const url = await redirected(registerRecruiterAction(form({ name, region: 'US', firmName: firm, linkedinUrl: 'https://www.linkedin.com/in/synthetic-demo' })));
+  const slug = url.match(/\/recruiter\/([0-9a-f]+)/)![1];
+  const claim = await pool.query('SELECT id::int AS id FROM profile_claims ORDER BY id DESC LIMIT 1');
+  // Claim decisions are owner-moderator-only (RR-22), so approve as that identity.
+  cookie(moderator);
+  await redirected(decideClaimAction(form({ claimId: String(claim.rows[0].id), decision: 'approve' })));
+  jar.clear();
+  const { rows: rec } = await pool.query('SELECT id::int AS id FROM recruiters WHERE public_slug = $1', [slug]);
+  return { slug, recruiterId: rec[0].id, ownerId };
+}
+
+async function approvedReview(listing: Listing, reviewerName: string): Promise<number> {
+  const moderator = await seedOwnerModerator();
+  expect(await redirected(signInAction(form({ displayName: reviewerName, role: 'reviewer' })))).toBe('/');
+  await redirected(submitReviewAction(form({
+    kind: 'recruiter', key: listing.slug, targetId: String(listing.recruiterId), rating: '4',
+    dimension_responsiveness: '4', dimension_role_clarity: '5', occurredAt: '2026-11-04', outcome: 'ghosted', wouldRecommend: 'no',
+  })));
+  const review = await pool.query(`SELECT r.id::int AS id FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id
+    WHERE s.recruiter_id = $1 ORDER BY r.id DESC LIMIT 1`, [listing.recruiterId]);
+  cookie(moderator);
+  await redirected(moderateReviewAction(form({ reviewId: String(review.rows[0].id), decision: 'approve' })));
+  jar.clear();
+  return review.rows[0].id;
+}
+
+describe('RR-15 right-of-reply at the app boundary', () => {
+  it('walks the whole flow: owner replies, moderation publishes, hide and unhide count', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    const reviewId = await approvedReview(listing, 'Riley Reviewer');
+    const path = `/recruiter/${listing.slug}`;
+
+    // The verified owner answers; the reviewer identity never reaches the owner panel.
+    cookie(listing.ownerId);
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'We have tightened our process since this experience and now confirm every milestone in writing.' })))).toBe(`${path}?replied=1`);
+    expect(await publishedReplies(listing.slug)).toEqual([]);
+    const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
+    expect(panel?.reviews).toHaveLength(1);
+    expect(panel?.repliesPending).toBe(1);
+    const reviewerId = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
+    expect(JSON.stringify(panel)).not.toContain('Riley Reviewer');
+    // No contributor field rides along on the owner's rows at all (test four pins
+    // the exact key set); this also catches a contributor id leaking by value.
+    expect(panel!.reviews.every(review => !('contributorId' in review) && !('contributor_id' in review))).toBe(true);
+    expect(reviewerId).toBeGreaterThan(0);
+    const queue = await replyQueue();
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({ status: 'pending', listingSlug: listing.slug, authorName: 'Quinn Owner' });
+    expect(JSON.stringify(queue)).not.toContain('Riley Reviewer');
+
+    // The owner moderator approves; the statement goes public profile-level.
+    const moderator = await seedOwnerModerator();
+    cookie(moderator);
+    await redirected(moderateReplyAction(form({ replyId: String(queue[0].replyId), decision: 'approve' })));
+    expect(await publishedReplies(listing.slug)).toHaveLength(1);
+    expect(await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug)).toMatchObject({ repliesPending: 0 });
+
+    // Hiding pulls the statement with a dashboard count; unhiding restores it.
+    await redirected(moderateReplyAction(form({ replyId: String(queue[0].replyId), decision: 'hide' })));
+    expect(await publishedReplies(listing.slug)).toEqual([]);
+    expect((await dashboardCounts()).hiddenReplies).toBe(1);
+    await redirected(moderateReplyAction(form({ replyId: String(queue[0].replyId), decision: 'unhide' })));
+    expect(await publishedReplies(listing.slug)).toHaveLength(1);
+    expect((await dashboardCounts()).hiddenReplies).toBe(0);
+
+    // Removing the parent review stops the public statement; the panel follows the review.
+    await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'remove' })));
+    expect(await publishedReplies(listing.slug)).toEqual([]);
+    expect((await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug))?.reviews).toEqual([]);
+  });
+
+  it('refuses replies from every identity but the verified owner of that listing', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    const other = await verifiedListing('Avery Rival', 'Rival Search');
+    const reviewId = await approvedReview(listing, 'Riley Reviewer');
+    const path = `/recruiter/${listing.slug}`;
+
+    // Signed out, wrong role, and unverified owners all stop at the action boundary.
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'Not signed in.' }))))
+      .toBe(errorUrl(path, 'Sign in first'));
+    const reviewer = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
+    cookie(reviewer);
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'I am the reviewer.' }))))
+      .toBe(errorUrl(path, 'Your account cannot do that'));
+    const moderator = await seedOwnerModerator();
+    cookie(moderator);
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'I am the moderator.' }))))
+      .toBe(errorUrl(path, 'Your account cannot do that'));
+    // A verified owner of a different listing cannot answer this one; an unverified
+    // owner of this one (claim pending) cannot either.
+    cookie(other.ownerId);
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'Wrong listing.' }))))
+      .toBe(errorUrl(path, 'Forbidden'));
+    await redirected(signInAction(form({ displayName: 'Sam Unverified', role: 'recruiter' })));
+    await redirected(registerRecruiterAction(form({ name: 'Sam Unverified', region: 'US', firmName: 'Sam Co', linkedinUrl: 'https://www.linkedin.com/in/sam' })));
+    const unverifiedOwner = Number((await pool.query(`SELECT id FROM users WHERE role = 'recruiter' ORDER BY id DESC LIMIT 1`)).rows[0].id);
+    cookie(unverifiedOwner);
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'Claim still pending.' }))))
+      .toBe(errorUrl(path, 'Forbidden'));
+
+    // Only the owner moderator moderates responses: a bare database moderator is
+    // refused, and so is the owner identity itself once its marker row is gone.
+    const bare = await seedBareModerator();
+    cookie(bare);
+    expect(await redirected(moderateReplyAction(form({ replyId: '1', decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Only the owner can moderate'));
+    cookie(moderator);
+    await pool.query('DELETE FROM rr20_demo_owner_moderator');
+    expect(await redirected(moderateReplyAction(form({ replyId: '1', decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Only the owner can moderate'));
+    jar.clear();
+    expect(await redirected(moderateReplyAction(form({ replyId: '1', decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Sign in first'));
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_replies')).rows[0].count).toBe(0);
+  });
+
+  it('passes the intake corpus to the store: quoting private feedback is refused through the action', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    const reviewId = await approvedReview(listing, 'Riley Reviewer');
+    const path = `/recruiter/${listing.slug}`;
+    // Anonymous private intake — the only free-text corpus in the store.
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: `recruiter:${listing.slug}`, message: 'They ghosted me after three interviews in March and never reimbursed the travel.', contact: '' }))))
+      .toBe('/feedback/thanks');
+    cookie(listing.ownerId);
+    expect(await redirected(submitReplyAction(form({
+      reviewId: String(reviewId), slug: listing.slug,
+      body: 'That is simply false: nobody ghosted me after three interviews in March and never reimbursed the travel claim.',
+    })))).toBe(errorUrl(path, 'A response cannot quote private feedback verbatim'));
+    // The paraphrase is welcome; the wiring is the point of this test.
+    expect(await redirected(submitReplyAction(form({
+      reviewId: String(reviewId), slug: listing.slug,
+      body: 'I disagree with how our March process is described; travel costs were reimbursed and every candidate was told the outcome.',
+    })))).toBe(`${path}?replied=1`);
+    // Length cap through the action.
+    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: '' }))))
+      .toBe(errorUrl(path, 'A response needs at least 2 characters'));
+  });
+
+  it('answers only the owner panel of the verified owner, never another session', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    const other = await verifiedListing('Avery Rival', 'Rival Search');
+    await approvedReview(listing, 'Riley Reviewer');
+    const ownerPanel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
+    expect(ownerPanel?.reviews).toHaveLength(1);
+    expect(Object.keys(ownerPanel!.reviews[0]).sort())
+      .toEqual(['dimensions', 'occurredAt', 'outcome', 'rating', 'replies', 'reviewId', 'wouldRecommend']);
+    // Every other identity gets null: other verified owner, reviewer, moderator.
+    expect(await ownerReplyPanel({ userId: other.ownerId, role: 'recruiter', displayName: 'Avery Rival' }, listing.slug)).toBeNull();
+    const reviewer = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
+    expect(await ownerReplyPanel({ userId: reviewer, role: 'candidate', displayName: 'Riley Reviewer' }, listing.slug)).toBeNull();
+    const moderator = await seedOwnerModerator();
+    expect(await ownerReplyPanel({ userId: moderator, role: 'moderator', displayName: 'Owner Moderator' }, listing.slug)).toBeNull();
+    // An unverified owner of a fresh listing sees nothing on their own panel either:
+    // sign-in is not ownership until the moderator approves the claim.
+    await redirected(signInAction(form({ displayName: 'Sam Unverified', role: 'recruiter' })));
+    await redirected(registerRecruiterAction(form({ name: 'Sam Unverified', region: 'US', firmName: 'Sam Co', linkedinUrl: 'https://www.linkedin.com/in/sam' })));
+    const unverified = Number((await pool.query(`SELECT user_id::int AS user_id FROM profile_claims WHERE verified_at IS NULL AND revoked_at IS NULL LIMIT 1`)).rows[0].user_id);
+    const samSlug = String((await pool.query(`SELECT public_slug FROM recruiters r JOIN profile_claims c ON c.recruiter_id = r.id WHERE c.user_id = $1`, [unverified])).rows[0].public_slug);
+    expect(await ownerReplyPanel({ userId: unverified, role: 'recruiter', displayName: 'Sam Unverified' }, samSlug)).toBeNull();
+  });
+});

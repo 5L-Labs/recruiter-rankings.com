@@ -1,7 +1,8 @@
-// RR-11 deletion replay, capture half. The three mutation-log tables in the store —
-// rr8_moderation_decisions, rr8_quarantines, rr8_audit_actions — are the complete
-// record of post-backup removals, approvals, quarantines, lifts and hard deletes
-// (permanentlyDelete writes an audit tombstone). A restore from an older backup
+// RR-11 deletion replay, capture half. The mutation-log tables in the store —
+// rr8_moderation_decisions, rr8_reply_decisions, rr8_quarantines, rr8_audit_actions —
+// are the complete record of post-backup removals, approvals, quarantines, lifts and
+// hard deletes (permanentlyDelete writes an audit tombstone), and since RR-15 also of
+// reply approvals, hides, unhides and removals. A restore from an older backup
 // resurrects the pre-deletion state, so replay needs those rows; but they live in
 // the same database the backup came from, so they must be captured off-box. This
 // command captures the delta since a timestamp (normally the backup's) into one
@@ -17,11 +18,12 @@ import pool from '../src/lib/db';
 import type { PoolClient } from 'pg';
 
 export type ModerationLogCapture = {
-  schema: 'rr11-moderation-log/1';
+  schema: 'rr11-moderation-log/2';
   since: string;
   database: string;
   rows: {
     moderationDecisions: { id: number; reviewId: number; moderatorId: number; decision: string; decidedAt: string }[];
+    replyDecisions: { id: number; replyId: number; moderatorId: number; decision: string; decidedAt: string }[];
     quarantines: { id: number; userId: number; reason: string; quarantinedBy: number; quarantinedAt: string; liftedAt: string | null; liftedBy: number | null }[];
     auditActions: { id: number; action: string; actorId: number; subjectType: string; subjectId: number; notes: unknown; createdAt: string }[];
   };
@@ -35,6 +37,12 @@ export function captureSha256(rows: ModerationLogCapture['rows']): string {
 export async function collectLogDelta(client: PoolClient, since: Date): Promise<ModerationLogCapture> {
   const decisions = await client.query(`SELECT id::int, review_id::int, moderator_id::int, decision, decided_at
     FROM rr8_moderation_decisions WHERE decided_at > $1 ORDER BY id`, [since]);
+  // RR-15: reply moderation decisions are part of the same deletion history — a
+  // restored backup would resurrect a hidden or removed recruiter response as
+  // pending, and with the response public on the profile that is a moderation
+  // decision silently undone, exactly like a resurrected review.
+  const replyDecisions = await client.query(`SELECT id::int, reply_id::int, moderator_id::int, decision, decided_at
+    FROM rr8_reply_decisions WHERE decided_at > $1 ORDER BY id`, [since]);
   // A lift is an UPDATE of an existing rr8_quarantines row, so a quarantine that
   // started before `since` and was lifted after it is post-backup moderation too:
   // the row must be captured or the restored copy keeps the quarantine active
@@ -49,6 +57,10 @@ export async function collectLogDelta(client: PoolClient, since: Date): Promise<
       id: row.id, reviewId: row.review_id, moderatorId: row.moderator_id,
       decision: row.decision, decidedAt: new Date(row.decided_at).toISOString(),
     })),
+    replyDecisions: replyDecisions.rows.map(row => ({
+      id: row.id, replyId: row.reply_id, moderatorId: row.moderator_id,
+      decision: row.decision, decidedAt: new Date(row.decided_at).toISOString(),
+    })),
     quarantines: quarantines.rows.map(row => ({
       id: row.id, userId: row.user_id, reason: row.reason, quarantinedBy: row.quarantined_by,
       quarantinedAt: new Date(row.quarantined_at).toISOString(),
@@ -61,7 +73,7 @@ export async function collectLogDelta(client: PoolClient, since: Date): Promise<
     })),
   };
   const database = (await client.query('SELECT current_database() AS name')).rows[0].name;
-  return { schema: 'rr11-moderation-log/1', since: since.toISOString(), database, rows, sha256: captureSha256(rows) };
+  return { schema: 'rr11-moderation-log/2', since: since.toISOString(), database, rows, sha256: captureSha256(rows) };
 }
 
 async function main() {
@@ -78,8 +90,8 @@ async function main() {
     const capture = await collectLogDelta(client, since);
     await writeFile(need('--out'), JSON.stringify(capture, null, 2) + '\n');
     console.log(`capture-moderation-log: ${capture.rows.moderationDecisions.length} decisions, ` +
-      `${capture.rows.quarantines.length} quarantines, ${capture.rows.auditActions.length} audit actions ` +
-      `since ${capture.since} from ${capture.database}; sha256 ${capture.sha256}`);
+      `${capture.rows.replyDecisions.length} reply decisions, ${capture.rows.quarantines.length} quarantines, ` +
+      `${capture.rows.auditActions.length} audit actions since ${capture.since} from ${capture.database}; sha256 ${capture.sha256}`);
   } finally {
     client.release();
     await pool.end();

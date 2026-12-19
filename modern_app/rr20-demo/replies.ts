@@ -1,0 +1,96 @@
+import pool from '../src/lib/db';
+import type { SessionUser } from './session';
+
+// RR-15 app reads. Writes go through rr8/replies.ts (submitReply, moderateReply);
+// the public profile read is the store's publishedReplies. These two reads are the
+// owner's redacted view of their own listing and the owner-moderator's reply queue.
+
+export type OwnerReply = { replyId: number; body: string; status: 'pending' | 'approved' | 'hidden' | 'removed'; createdAt: string };
+export type OwnerReviewRow = {
+  reviewId: number;
+  rating: number;
+  occurredAt: string | null;
+  outcome: string | null;
+  wouldRecommend: boolean | null;
+  dimensions: Record<string, number>;
+  replies: OwnerReply[];
+};
+export type OwnerPanel = { repliesPending: number; reviews: OwnerReviewRow[] };
+
+// The verified owner's view of their own listing: the feedback that is currently
+// public about them, structured exactly as the public aggregate sees it, with no
+// contributor identity anywhere (the owner is the subject of the reviews, not their
+// audience). Only a verified claim on THIS listing opens the panel; sign-in alone,
+// or a verified claim on a different listing, returns null. Rows the store has
+// already made public are the only ones listed: the right of reply answers published
+// feedback, so pending or removed feedback is simply not here.
+export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<OwnerPanel | null> {
+  const claim = await pool.query(`SELECT 1
+    FROM profile_claims c JOIN recruiters r ON r.id = c.recruiter_id
+    WHERE c.user_id = $1 AND r.public_slug = $2 AND c.verified_at IS NOT NULL AND c.revoked_at IS NULL`,
+    [user.userId, slug]);
+  if (!claim.rowCount) return null;
+  const { rows } = await pool.query(`SELECT rev.id::int AS review_id, rev.rating::int AS rating, rev.occurred_at::text AS occurred_at,
+      rev.outcome, rev.would_recommend,
+      (SELECT json_object_agg(m.dimension, m.score::int) FROM rr8_metrics m WHERE m.review_id = rev.id) AS dimensions,
+      COALESCE(json_agg(json_build_object(
+        'replyId', rep.id::int, 'body', rep.body, 'status', rep.status, 'createdAt', to_char(rep.created_at, 'YYYY-MM-DD')
+      ) ORDER BY rep.id) FILTER (WHERE rep.id IS NOT NULL), '[]') AS replies
+    FROM rr8_reviews rev
+    JOIN rr8_slots s ON s.id = rev.slot_id AND s.current_review_id = rev.id
+    JOIN recruiters r ON r.id = s.recruiter_id AND r.public_slug = $1
+    LEFT JOIN rr8_replies rep ON rep.review_id = rev.id AND rep.author_id = $2
+    WHERE rev.status = 'approved'
+    GROUP BY rev.id
+    ORDER BY rev.occurred_at DESC NULLS LAST, rev.id DESC
+    LIMIT 20`, [slug, user.userId]);
+  const reviews = rows.map(row => ({
+    reviewId: Number(row.review_id),
+    rating: Number(row.rating),
+    occurredAt: row.occurred_at ?? null,
+    outcome: row.outcome ?? null,
+    wouldRecommend: row.would_recommend === null ? null : Boolean(row.would_recommend),
+    dimensions: (row.dimensions ?? {}) as Record<string, number>,
+    replies: (row.replies as unknown as OwnerReply[]).map(reply => ({
+      replyId: Number(reply.replyId), body: String(reply.body),
+      status: reply.status as OwnerReply['status'], createdAt: String(reply.createdAt),
+    })),
+  }));
+  return { repliesPending: reviews.reduce((sum, review) => sum + review.replies.filter(reply => reply.status === 'pending').length, 0), reviews };
+}
+
+export type ModerationReplyRow = {
+  replyId: number;
+  body: string;
+  status: 'pending' | 'approved' | 'hidden' | 'removed';
+  authorName: string;
+  listingName: string;
+  listingSlug: string;
+  reviewId: number;
+  reviewStatus: string;
+  reviewRating: number;
+  createdAt: string;
+};
+// The owner-moderator's reply queue, newest first, with the parent review as context
+// (a reply about a review the moderator later removed is dormant: it shows in the
+// queue, but the parent status explains why nothing is public). Removed replies are
+// excluded — the decision log keeps that history.
+export async function replyQueue(limit = 100): Promise<ModerationReplyRow[]> {
+  const { rows } = await pool.query(`SELECT rep.id::int AS reply_id, rep.body, rep.status, rep.created_at,
+      COALESCE(p.display_name, 'user ' || rep.author_id::text) AS author_name,
+      r.name AS listing_name, r.public_slug AS listing_slug,
+      rev.id::int AS review_id, rev.status AS review_status, rev.rating::int AS review_rating
+    FROM rr8_replies rep
+    LEFT JOIN rr20_demo_profiles p ON p.user_id = rep.author_id
+    JOIN rr8_reviews rev ON rev.id = rep.review_id
+    JOIN rr8_slots s ON s.id = rev.slot_id
+    JOIN recruiters r ON r.id = s.recruiter_id
+    WHERE rep.status <> 'removed'
+    ORDER BY rep.created_at DESC, rep.id DESC LIMIT $1`, [limit]);
+  return rows.map(row => ({
+    replyId: Number(row.reply_id), body: String(row.body), status: row.status as ModerationReplyRow['status'],
+    authorName: String(row.author_name), listingName: String(row.listing_name), listingSlug: String(row.listing_slug),
+    reviewId: Number(row.review_id), reviewStatus: String(row.review_status), reviewRating: Number(row.review_rating),
+    createdAt: new Date(String(row.created_at)).toISOString().slice(0, 10),
+  }));
+}
