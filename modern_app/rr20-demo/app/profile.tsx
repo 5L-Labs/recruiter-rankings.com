@@ -152,7 +152,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
             <textarea id={`reply-${index}`} name="body" required minLength={REPLY_MIN} maxLength={REPLY_MAX} rows={2}
               placeholder="A general response to this feedback — never one that could identify a candidate."/>
           </div>
-          <button type="submit">Send response</button>
+          <button type="submit" className="button-primary">Send response</button>
         </form>}
       </div>)}
     </section>}

@@ -4,4 +4,8 @@
   .search-row button { flex: 1 0 100%; margin-top: 6px; }
   .search-row .search-cta { flex: 1 0 100%; margin-top: 6px; text-align: center; }
   .intro-foot { line-height: 1.6; }
+  /* rows=2 fits two lines; the reply placeholder wraps to 3-4 lines at phone
+     widths and Chrome clips it at the field's bottom edge. 110px fits four
+     wrapped lines, keeping the guidance readable down to 320px phones. */
+  .mini-form textarea { min-height: 110px; }
 }
