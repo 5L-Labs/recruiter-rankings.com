@@ -12,6 +12,9 @@ export type OwnerReviewRow = {
   // The quarter each published review arrived in, e.g. "Q4 2026" — the coarse
   // handle a response is anchored to. Anything finer (rating, exact date,
   // outcome, recommendation) would identify its contributor to the subject.
+  // reviewId is for the reply form's hidden input only; the UI keeps it out of
+  // ids and visible markup, and rows sort by quarter then id — never by the
+  // review date, which the subject could align against placement records.
   quarter: string;
   replies: OwnerReply[];
 };
@@ -48,7 +51,11 @@ export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<
     WHERE rev.status = 'approved'
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
     GROUP BY rev.id
-    ORDER BY rev.occurred_at DESC NULLS LAST, rev.id DESC
+    -- Rows are ordered by quarter, then review id — never by occurred_at (audit
+    -- follow-up): event dates plus row alignment would let the subject match rows
+    -- to their own placement records. Id order is submission order, which the
+    -- subject cannot observe, and quarters are already on the rows as the handle.
+    ORDER BY date_trunc('quarter', rev.occurred_at) DESC NULLS LAST, rev.id ASC
     LIMIT 20`, [slug, user.userId]);
   const reviews = rows.map(row => ({
     reviewId: Number(row.review_id),

@@ -120,16 +120,20 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
     {/* RR-15 owner panel: the verified owner sees the published feedback about their
         listing reduced to the quarter each review arrived in — a rating, an exact
         date, an outcome or a recommendation would identify its contributor to the
-        subject, so none of those are shown. Below the publication threshold the
-        panel shows nothing at all. Sign-in alone, or a verified claim on a
-        different listing, never renders this. */}
+        subject, so none of those are shown. The review id exists only inside the
+        reply form's hidden input (element ids stay positional; the React key
+        never reaches the DOM) and rows are ordered by quarter then id, never
+        by the review date, so row alignment cannot be matched against
+        placement records. Below the publication
+        threshold the panel shows nothing at all. Sign-in alone, or a verified
+        claim on a different listing, never renders this. */}
     {ownerPanel && <section className="panel owner-panel">
       <div className="eyebrow muted">YOUR LISTING · RIGHT OF REPLY</div>
       <h2>Respond to your feedback</h2>
       <p className="hint">Feedback about your listing publishes in aggregate once at least five distinct approved contributors exist. You see the quarter each published review arrived in — never who wrote it, what they scored, or when exactly. Responses wait for a moderator, cannot quote private feedback, and appear on your profile without linking any individual review.</p>
       {ownerPanel.repliesPending > 0 && <p><span className="badge pending">{ownerPanel.repliesPending} RESPONSE{ownerPanel.repliesPending === 1 ? '' : 'S'} WAITING FOR MODERATION</span></p>}
       {!ownerPanel.publishes && <p className="empty">Your listing does not publish feedback yet — the privacy threshold is at least five distinct approved contributors. Reply slots open here once it publishes; a response you already sent waits in the moderation queue meanwhile.</p>}
-      {ownerPanel.reviews.map(review => <div className="owner-review" key={review.reviewId}>
+      {ownerPanel.reviews.map((review, index) => <div className="owner-review" key={review.reviewId}>
         <div className="owner-review-head">
           <span className="badge">PUBLISHED FEEDBACK · {review.quarter}</span>
         </div>
@@ -144,8 +148,8 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
           <input type="hidden" name="reviewId" value={review.reviewId}/>
           <input type="hidden" name="slug" value={slug}/>
           <div className="field" style={{ flex: '1 1 260px', margin: 0 }}>
-            <label htmlFor={`reply-${review.reviewId}`}>YOUR RESPONSE</label>
-            <textarea id={`reply-${review.reviewId}`} name="body" required minLength={REPLY_MIN} maxLength={REPLY_MAX} rows={2}
+            <label htmlFor={`reply-${index}`}>YOUR RESPONSE</label>
+            <textarea id={`reply-${index}`} name="body" required minLength={REPLY_MIN} maxLength={REPLY_MAX} rows={2}
               placeholder="A general response to this feedback — never one that could identify a candidate."/>
           </div>
           <button type="submit">Send response</button>

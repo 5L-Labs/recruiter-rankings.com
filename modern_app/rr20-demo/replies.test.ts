@@ -136,12 +136,12 @@ async function verifiedListing(name: string, firm: string): Promise<Listing> {
   return { slug, recruiterId: rec[0].id, ownerId };
 }
 
-async function approvedReview(listing: Listing, reviewerName: string): Promise<number> {
+async function approvedReview(listing: Listing, reviewerName: string, occurredAt = '2026-11-04'): Promise<number> {
   const moderator = await seedOwnerModerator();
   expect(await redirected(signInAction(form({ displayName: reviewerName, role: 'reviewer' })))).toBe('/');
   await redirected(submitReviewAction(form({
     kind: 'recruiter', key: listing.slug, targetId: String(listing.recruiterId), rating: '4',
-    dimension_responsiveness: '4', dimension_role_clarity: '5', occurredAt: '2026-11-04', outcome: 'ghosted', wouldRecommend: 'no',
+    dimension_responsiveness: '4', dimension_role_clarity: '5', occurredAt, outcome: 'ghosted', wouldRecommend: 'no',
   })));
   const review = await pool.query(`SELECT r.id::int AS id FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id
     WHERE s.recruiter_id = $1 ORDER BY r.id DESC LIMIT 1`, [listing.recruiterId]);
@@ -305,6 +305,28 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     const unverified = Number((await pool.query(`SELECT user_id::int AS user_id FROM profile_claims WHERE verified_at IS NULL AND revoked_at IS NULL LIMIT 1`)).rows[0].user_id);
     const samSlug = String((await pool.query(`SELECT public_slug FROM recruiters r JOIN profile_claims c ON c.recruiter_id = r.id WHERE c.user_id = $1`, [unverified])).rows[0].public_slug);
     expect(await ownerReplyPanel({ userId: unverified, role: 'recruiter', displayName: 'Sam Unverified' }, samSlug)).toBeNull();
+  });
+
+  it('orders owner rows by quarter then review id, never by the review date (audit)', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    // The event dates deliberately run against the submission ids. Under the old
+    // occurred_at DESC ordering the rows came back by event date — 12-15, 11-20,
+    // 11-04, 10-10, 05-01 — which the subject could line up with their own
+    // placement records; the audit follow-up pins the non-date order instead.
+    const ids = [
+      await approvedReview(listing, 'Riley Reviewer 1', '2026-11-04'),
+      await approvedReview(listing, 'Riley Reviewer 2', '2026-12-15'),
+      await approvedReview(listing, 'Riley Reviewer 3', '2026-05-01'),
+      await approvedReview(listing, 'Riley Reviewer 4', '2026-11-20'),
+      await approvedReview(listing, 'Riley Reviewer 5', '2026-10-10'),
+    ];
+    const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
+    expect(panel?.publishes).toBe(true);
+    // Quarters newest first; inside a quarter submission order (review id), so
+    // no event-date order ever reaches the subject: ids[2] is the Q2 review,
+    // the other four are Q4 in id order.
+    expect(panel!.reviews.map(review => review.reviewId)).toEqual([ids[0], ids[1], ids[3], ids[4], ids[2]]);
+    expect(panel!.reviews.map(review => review.quarter)).toEqual(['Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q2 2026']);
   });
 
   it('shows the owner nothing below the publication threshold, and the store refuses replies there (audit)', async () => {
