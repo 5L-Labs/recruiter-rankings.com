@@ -82,6 +82,7 @@ function syntheticCell(region: string, size: string, contributorIds: number[], k
   return {
     key: { kind: 'overall', region, size, dimension: null, period: null, ...key },
     elems,
+    members: new Set<number>(),
     published: new Set(contributorIds).size >= 5,
   };
 }
@@ -132,21 +133,23 @@ describe('RR-12 benchmark sample', () => {
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(5); // the unpublished recruiter's four reviews are invisible
     expect(cell.average).toBe(2);
+    expect(cell.contributors).toBe(5); // a single-recruiter cell: the firm's own public count
     cell = expectCell(report, 'overall', 'EU', '*');
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(10);
-    expect(cell.contributors).toBe(10);
+    expect(cell.contributors).toBeNull(); // two recruiters feed the marginal: no union count
     expect(cell.average).toBe(3.5);
     expectCell(report, 'overall', 'APAC', '*');
     expectCell(report, 'overall', '*', 'Enterprise');
     cell = expectCell(report, 'overall', '*', 'Medium company');
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(10);
+    expect(cell.contributors).toBeNull();
     expect(cell.average).toBe(2.5);
     cell = expectCell(report, 'overall', '*', '*');
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(15);
-    expect(cell.contributors).toBe(15);
+    expect(cell.contributors).toBeNull(); // the market is a cross-recruiter union too
     expect(cell.average).toBe(3);
     // A cohort with no published member is not listed at all, nor are its marginals.
     expect(cellOf(report, 'overall', 'EU', 'Small company')).toBeUndefined();
@@ -204,12 +207,12 @@ describe('RR-12 benchmark sample', () => {
     cell = expectCell(report, 'overall', 'EU', 'Large company');
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(12);
-    expect(cell.contributors).toBe(12);
+    expect(cell.contributors).toBeNull(); // two recruiters feed the cohort cell
     expect(cell.average).toBe(4.5);
     cell = expectCell(report, 'overall', '*', '*');
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(22);
-    expect(cell.contributors).toBe(22);
+    expect(cell.contributors).toBeNull();
     expect(cell.average).toBeCloseTo(74 / 22);
     // Only the five-scorer component feeds the responsiveness cell.
     cell = expectCell(report, 'dimension', 'APAC', 'Small company', 'responsiveness');
@@ -279,7 +282,7 @@ describe('RR-12 benchmark sample', () => {
     expect(seriesShown(smallOverall, [q1])).toBe(false); // residual spans only four
   });
 
-  it('reissues the last fresh version verbatim when any cell moves by fewer than five contributors', async () => {
+  it('reissues the last fresh version verbatim when any cell moves by fewer than five reviews or contributors', async () => {
     const company = await cohortCompany('Freeze EU', 'EU', 'Enterprise');
     const specs = Array.from({ length: 5 }, (_, i): ReviewSpec => ({
       rating: 4,
@@ -331,6 +334,93 @@ describe('RR-12 benchmark sample', () => {
     expect(renderSummary(v3.report, { version: 'v3' })).toContain('Values freshly computed for version v3');
   });
 
+  it('freezes identically on a review-only change and a new reviewer, so the fresh bit cannot signal cross-recruiter linkage', async () => {
+    const ent = await cohortCompany('Link EU', 'EU', 'Enterprise');
+    const med = await cohortCompany('Link EU Med', 'EU', 'Medium company');
+    // Two cohorts, each with two recruiters of five fresh reviewers: every
+    // cell is fresh at 10 reviews / 10 true contributors.
+    const a = await cohortRecruiter(ent, 'EU', 'RR-LA', Array.from({ length: 5 }, () => ({ rating: 4 })));
+    const b = await cohortRecruiter(ent, 'EU', 'RR-LB', Array.from({ length: 5 }, () => ({ rating: 4 })));
+    await cohortRecruiter(med, 'EU', 'RR-LC', Array.from({ length: 5 }, () => ({ rating: 3 })));
+    const d = await cohortRecruiter(med, 'EU', 'RR-LD', Array.from({ length: 5 }, () => ({ rating: 3 })));
+
+    const v1 = await benchmarkReport(null, 'v1');
+    expect(v1.report.frozen).toBe(false);
+    expect(expectCell(v1.report, 'overall', 'EU', 'Enterprise').reviews).toBe(10);
+    expect(expectCell(v1.report, 'overall', 'EU', 'Medium company').reviews).toBe(10);
+
+    // A reviewer of A now also reviews B: the cell's review count moves but its
+    // distinct contributors do not. Under a contributors-only churn rule this
+    // would issue FRESH — and with a contributors column, disclose that the
+    // newest reviewer also reviewed another recruiter in the cell.
+    const cross = await submit(a.users[0], b.id, { rating: 4, dimensions: { responsiveness: 4 } });
+    await moderate(moderator, cross, 'approve');
+    const v2 = await benchmarkReport(v1.state, 'v2');
+    expect(v2.report.frozen).toBe(true);
+    expect(v2.report.basedOn).toBe('v1');
+    expect(v2.report.cells).toEqual(v1.report.cells);
+
+    // A brand-new person reviewing D instead moves both counts by one. Both
+    // cases freeze identically, so the fresh/frozen bit distinguishes nothing.
+    const freshFace = await candidate();
+    const freshReview = await submit(freshFace, d.id, { rating: 3, dimensions: { responsiveness: 3 } });
+    await moderate(moderator, freshReview, 'approve');
+    const v3 = await benchmarkReport(v2.state, 'v3');
+    expect(v3.report.frozen).toBe(true);
+    expect(v3.report.cells).toEqual(v1.report.cells);
+
+    // Liveness: the report stays frozen until every touched cell moved by 0 or
+    // at least 5 against v1, the last fresh state — six more reviewers on B
+    // and on D clear every cell they touch.
+    for (let i = 0; i < 5; i++) {
+      for (const target of [b, d]) {
+        const user = await candidate();
+        const id = await submit(user, target.id, { rating: 4, dimensions: { responsiveness: 4 } });
+        await moderate(moderator, id, 'approve');
+      }
+    }
+    const v4 = await benchmarkReport(v3.state, 'v4');
+    expect(v4.report.frozen).toBe(false);
+    expect(v4.report.basedOn).toBe('v4');
+    expect(expectCell(v4.report, 'overall', 'EU', 'Enterprise').reviews).toBe(16);
+    expect(expectCell(v4.report, 'overall', 'EU', 'Medium company').reviews).toBe(16);
+  });
+
+  it('matches cohorts case-insensitively, so lower-case regions feed the cells they belong to', async () => {
+    const ent = await cohortCompany('Case EU', 'EU', 'Enterprise');
+    const entLower = await cohortCompany('Case eu', 'eu', 'Enterprise');
+    // One recruiter stored with a lower-case region, one with the canonical
+    // spelling — the same cohort, five dated reviewers each.
+    await cohortRecruiter(entLower, 'eu', 'RR-LW', Array.from({ length: 5 }, () => ({ rating: 4, occurredAt: '2026-04-15' })));
+    await cohortRecruiter(ent, 'EU', 'RR-UP', Array.from({ length: 5 }, () => ({ rating: 2, occurredAt: '2026-04-15' })));
+
+    const { report } = await benchmarkReport(null, 'v1');
+
+    // Exactly one EU × Enterprise cohort cell and one EU marginal, whichever
+    // spelling the cohort displays, and both carry all ten reviews — raw
+    // spellings would leave the lower-case recruiter out of the EU cells and
+    // the marginals would not add up.
+    const cohortCells = report.cells.filter(cell => cell.key.kind === 'overall'
+      && cell.key.region.toLowerCase() === 'eu' && cell.key.size === 'Enterprise');
+    expect(cohortCells).toHaveLength(1);
+    expect(cohortCells[0].published).toBe(true);
+    expect(cohortCells[0].reviews).toBe(10);
+    expect(cohortCells[0].average).toBe(3);
+    const euMarginals = report.cells.filter(cell => cell.key.kind === 'overall'
+      && cell.key.region.toLowerCase() === 'eu' && cell.key.size === '*');
+    expect(euMarginals).toHaveLength(1);
+    expect(euMarginals[0].published).toBe(true);
+    expect(euMarginals[0].reviews).toBe(10);
+    // The quarterly lookup classifies the same way: the cohort's Q2 2026 cell
+    // carries all ten dated reviews, not only the canonical recruiter's five.
+    const quarterCells = report.cells.filter(cell => cell.key.kind === 'quarter'
+      && cell.key.region.toLowerCase() === 'eu' && cell.key.size === 'Enterprise');
+    expect(quarterCells).toHaveLength(1);
+    expect(quarterCells[0].published).toBe(true);
+    expect(quarterCells[0].reviews).toBe(10);
+    expect(quarterCells[0].average).toBe(3);
+  });
+
   it('drops an actively quarantined contributor from every cell', async () => {
     const company = await cohortCompany('Quar EU', 'EU', 'Enterprise');
     const q1 = await cohortRecruiter(company, 'EU', 'RR-Q1', Array.from({ length: 6 }, () => ({ rating: 4 })));
@@ -339,7 +429,7 @@ describe('RR-12 benchmark sample', () => {
     const before = await benchmarkReport(null, 'v1');
     let cell = expectCell(before.report, 'overall', 'EU', 'Enterprise');
     expect(cell.reviews).toBe(11);
-    expect(cell.contributors).toBe(11);
+    expect(cell.contributors).toBeNull(); // two recruiters feed the cohort cell
     expect(cell.average).toBeCloseTo(29 / 11);
 
     await quarantine(moderator, q1.users[0].userId, 'rr12 test');
@@ -349,7 +439,7 @@ describe('RR-12 benchmark sample', () => {
     cell = expectCell(after.report, 'overall', 'EU', 'Enterprise');
     expect(cell.published).toBe(true);
     expect(cell.reviews).toBe(5); // Q1 keeps five contributors; Q2 fell below the bar and vanished entirely
-    expect(cell.contributors).toBe(5);
+    expect(cell.contributors).toBe(5); // back to a single recruiter: the firm's own public count
     expect(cell.average).toBe(4);
     cell = expectCell(after.report, 'overall', '*', '*');
     expect(cell.reviews).toBe(5);
@@ -360,17 +450,27 @@ describe('RR-12 benchmark sample', () => {
 
   it('renders aggregate-only CSV and summary with no identifiers', async () => {
     const company = await cohortCompany('Render EU', 'EU', 'Enterprise');
+    const medCompany = await cohortCompany('Render EU Med', 'EU', 'Medium company');
     const specs = Array.from({ length: 5 }, (_, i): ReviewSpec => ({
       rating: 4,
       occurredAt: '2026-04-15',
       dimensions: i < 4 ? { responsiveness: 4, role_clarity: 3 } : { responsiveness: 4 },
     }));
     await cohortRecruiter(company, 'EU', 'RR-RENDER', specs);
+    // A second, undated cohort makes the EU marginal and the market
+    // multi-recruiter cells.
+    await cohortRecruiter(medCompany, 'EU', 'RR-RENDER2', Array.from({ length: 5 }, () => ({ rating: 2 })));
     const { report } = await benchmarkReport(null, '2026-12-20');
 
     const csv = renderCsv(report);
     expect(csv.split('\n')[0]).toBe('section,region,size,dimension,period,reviews,contributors,average,status');
+    // Single-recruiter cells publish review count, contributors and average.
     expect(csv).toContain('overall,EU,Enterprise,,,5,5,4.00,published');
+    expect(csv).toContain('overall,EU,Medium company,,,5,5,2.00,published');
+    // Multi-recruiter cells publish reviews and average, never a union
+    // distinct-contributor count.
+    expect(csv).toContain('overall,EU,*,,,10,,3.00,published');
+    expect(csv).toContain('overall,*,*,,,10,,3.00,published');
     expect(csv).toContain('dimension,EU,Enterprise,responsiveness,,,,4.00,published');
     expect(csv).toContain('dimension,EU,Enterprise,role_clarity,,,,,suppressed');
     expect(csv).toContain('quarter,EU,Enterprise,,Q2 2026,5,5,4.00,published');
@@ -380,10 +480,13 @@ describe('RR-12 benchmark sample', () => {
 
     const summary = renderSummary(report, { version: '2026-12-20', source: 'synthetic preview snapshot', sourceSha256: 'abc123' });
     expect(summary).toContain('Values freshly computed for version 2026-12-20');
-    expect(summary).toContain('**5 reviews · 5 contributors · avg 4.00**');
-    expect(summary).toContain('| responsiveness | avg 4.00 |');
+    expect(summary).toContain('**10 reviews · avg 3.00**');
+    expect(summary).toContain('| EU | 10 reviews · avg 3.00 |');
+    expect(summary).toContain('| EU | Enterprise | 5 reviews · 5 contributors · avg 4.00 |');
+    expect(summary).toContain('| responsiveness | avg 3.00 |');
     expect(summary).toContain('Source snapshot SHA-256: `abc123`');
-    expect(summary).toContain('28 of 38 listed cells are withheld');
+    expect(summary).toContain('42 of 56 listed cells are withheld');
+    expect(summary).toContain('Multi-recruiter cells publish review counts and averages, never distinct-contributor counts.');
     expect(summary).toContain('**Licensing: owner approval required.**');
     expect(summary).not.toContain('RR-RENDER');
     expect(summary).not.toContain('Render EU');

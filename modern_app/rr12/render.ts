@@ -46,11 +46,14 @@ export function renderCsv(report: BenchmarkReport): string {
   return [header, ...rows].join('\n') + '\n';
 }
 
-// Dimension cells publish their average only (see benchmark.ts), so a cell with
-// counts is full and a cell without counts is average-only.
+// Dimension cells publish their average only, and multi-recruiter overall and
+// quarter cells publish no distinct-contributor count (see benchmark.ts): a cell
+// with a contributors value carries a single recruiter's public numbers, one
+// without it carries a sum across recruiters, and a dimension cell an average.
 const fmt = (cell: ReportCell | undefined) => {
   if (!cell || !cell.published || cell.average === null) return 'suppressed';
-  if (cell.reviews === null || cell.contributors === null) return `avg ${cell.average.toFixed(2)}`;
+  if (cell.key.kind === 'dimension') return `avg ${cell.average.toFixed(2)}`;
+  if (cell.contributors === null) return `${cell.reviews} reviews · avg ${cell.average.toFixed(2)}`;
   return `${cell.reviews} reviews · ${cell.contributors} contributors · avg ${cell.average.toFixed(2)}`;
 };
 
@@ -66,7 +69,7 @@ export function renderSummary(report: BenchmarkReport, meta: { version: string; 
   lines.push('# Recruiter Rankings — B2B Benchmark Sample', '');
   lines.push(`Version: ${meta.version} · generated ${report.generatedAt.slice(0, 10)}`);
   lines.push(report.frozen
-    ? `**Values unchanged from version ${report.basedOn}**: the underlying data moved by fewer than five distinct contributors, which this report never reveals (version-stability rule).`
+    ? `**Values unchanged from version ${report.basedOn}**: some cell's review or contributor count moved by fewer than five since that version, and this report never reveals which (version-stability rule).`
     : `Values freshly computed for version ${report.basedOn}.`);
   if (meta.source) lines.push(`Source: ${meta.source}`);
   if (meta.sourceSha256) lines.push(`Source snapshot SHA-256: \`${meta.sourceSha256}\``);
@@ -117,7 +120,7 @@ export function renderSummary(report: BenchmarkReport, meta: { version: string; 
     '');
 
   lines.push('## Methodology and licensing', '',
-    'Disclosure rules — the five-distinct-contributor threshold, published-component drawing, the quarterly-trends hidden-remainder rule extended to cohort overlap, and the version-stability rule — are documented in METHODOLOGY.md.',
+    'Disclosure rules — the five-distinct-contributor threshold, published-component drawing, the quarterly-trends hidden-remainder rule extended to cohort overlap, and the version-stability rule — are documented in METHODOLOGY.md. Multi-recruiter cells publish review counts and averages, never distinct-contributor counts.',
     '',
     '**Licensing: owner approval required.** This is a synthetic sample. No real sale, export or distribution of benchmark data may happen until the owner approves the methodology and licensing terms.',
     '');

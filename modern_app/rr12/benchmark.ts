@@ -27,14 +27,29 @@ import { DIMENSIONS } from '../rr8/reviews';
 //     exactly. When a pair violates it, the contained cell is suppressed and the
 //     check re-runs until no published pair violates it.
 //   - Version stability (differencing across report versions): a new version is
-//     issued fresh only when every cell's true distinct-contributor count changed
-//     by 0 or at least 5 since the last issued fresh version; any smaller change
-//     anywhere re-issues the previous values unchanged. Per-cell freezing is not
-//     sound on its own: a fresh cell containing a frozen cell (EU vs EU+Enterprise,
-//     or the market total) lets a differencer mix vintages and recover the frozen
-//     cell's small delta exactly, so the freeze applies to the whole report. A
-//     buyer holding two versions therefore learns nothing about any sub-threshold
-//     change between them.
+//     issued fresh only when every cell's review count and true
+//     distinct-contributor count each changed by 0 or at least 5 since the last
+//     issued fresh version; any smaller change anywhere re-issues the previous
+//     values unchanged. Both units are measured: a review from a contributor
+//     already in the cell moves the review count but not the contributor count,
+//     so freezing on contributors alone would let the fresh/frozen bit tell a
+//     buyer whether a recruiter's newest reviewer also reviewed another
+//     recruiter in the cell — cross-recruiter linkage the site never publishes.
+//     Per-cell freezing is not sound on its own: a fresh cell containing a
+//     frozen cell (EU vs EU+Enterprise, or the market total) lets a differencer
+//     mix vintages and recover the frozen cell's small delta exactly, so the
+//     freeze applies to the whole report. A buyer holding two versions
+//     therefore learns nothing about any sub-threshold change between them.
+//     The cost is liveness: a single new review freezes the report until every
+//     touched cell's movement against the last fresh state reaches 0 or 5+.
+//   - Published quantities (which columns a cell may carry): a single-recruiter
+//     cell — a cohort, marginal or market whose pool is exactly one published
+//     recruiter — publishes review count, distinct contributors and average,
+//     each that firm's own public number. A multi-recruiter cell publishes
+//     review count and average only: both are sums, or weighted means, of its
+//     members' public profile numbers, while a union-distinct contributor count
+//     is not a sum of anything public, and one moving across versions would
+//     disclose cross-recruiter reviewer overlap.
 //
 // The report is aggregate-only: no review text, no roster, no contact data, no
 // target names or identifiers — region and size bucket are the only population
@@ -91,7 +106,12 @@ export function keyString(key: CellKey): string {
 }
 
 export type Elem = { contributor: number; value: number };
-export type Cell = { key: CellKey; elems: Map<number, Elem>; published: boolean };
+export type Cell = {
+  key: CellKey;
+  elems: Map<number, Elem>;
+  members: Set<number>;  // published recruiters feeding the cell; drives the column rule
+  published: boolean;
+};
 const distinctContributors = (elems: Iterable<Elem>) => new Set([...elems].map(e => e.contributor)).size;
 function cellStats(cell: Cell) {
   const values = [...cell.elems.values()];
@@ -173,7 +193,7 @@ const REVIEW_ROWS = `WITH eligible AS (
     SELECT qs.recruiter_id, qs.year, qs.quarter, ser.shown AND qs.contributors >= 5 AS publishes
     FROM quarter_state qs JOIN series ser ON ser.recruiter_id = qs.recruiter_id
   )
-  SELECT e.review_id, e.contributor_id, e.rating, r.region, c.size_bucket,
+  SELECT e.review_id, e.recruiter_id, e.contributor_id, e.rating, r.region, c.size_bucket,
     EXTRACT(year FROM e.occurred_at)::int AS year, EXTRACT(quarter FROM e.occurred_at)::int AS quarter,
     COALESCE(cq.publishes, false) AS feeds_quarter
   FROM eligible e
@@ -202,7 +222,7 @@ const METRIC_ROWS = `WITH eligible AS (
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
     GROUP BY s.recruiter_id, m.dimension HAVING COUNT(DISTINCT s.contributor_id) >= 5
   )
-  SELECT m.review_id, e.contributor_id, m.dimension, m.score, r.region, c.size_bucket,
+  SELECT m.review_id, e.recruiter_id, e.contributor_id, m.dimension, m.score, r.region, c.size_bucket,
     (cd.recruiter_id IS NOT NULL) AS feeds_dimension
   FROM eligible e
   JOIN rr8_metrics m ON m.review_id = e.review_id
@@ -229,7 +249,7 @@ function buildLattice(kind: 'overall' | 'dimension', dimension: string | null, c
     const key: CellKey = { kind, region, size, dimension, period: null };
     // Several cohorts share a region or a size; each marginal exists once.
     if (byKey.has(keyString(key))) return;
-    const cell: Cell = { key, elems: new Map(), published: false };
+    const cell: Cell = { key, elems: new Map(), members: new Set(), published: false };
     cells.push(cell);
     byKey.set(keyString(key), cell);
   };
@@ -249,17 +269,17 @@ function buildQuarterLattice(cohorts: Map<string, [string, string]>, periods: st
   for (const [region, size] of [...cohorts.values(), ['*', '*'] as [string, string]])
     for (const period of periods) {
       const key: CellKey = { kind: 'quarter', region, size, dimension: null, period };
-      const cell: Cell = { key, elems: new Map(), published: false };
+      const cell: Cell = { key, elems: new Map(), members: new Set(), published: false };
       cells.push(cell);
       byKey.set(keyString(key), cell);
     }
   return { kind: 'quarter', dimension: null, cells, byKey };
 }
 
-function addTo(lattice: Lattice, region: string, size: string, id: number, contributor: number, value: number): void {
+function addTo(lattice: Lattice, region: string, size: string, recruiterId: number, id: number, contributor: number, value: number): void {
   for (const [cellRegion, cellSize] of [[region, size], [region, '*'], ['*', size], ['*', '*']] as Array<[string, string]>) {
     const cell = lattice.byKey.get(keyString({ kind: lattice.kind, region: cellRegion, size: cellSize, dimension: lattice.dimension, period: null }));
-    if (cell) cell.elems.set(id, { contributor, value });
+    if (cell) { cell.elems.set(id, { contributor, value }); cell.members.add(recruiterId); }
   }
 }
 
@@ -276,6 +296,12 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
     const region = String(row.region), size = String(row.size_bucket);
     if (!cohorts.has(norm(region, size))) cohorts.set(norm(region, size), [region, size]);
   }
+  // Rows feed their cohort's display pair, not their raw spelling: 'eu' and
+  // 'EU' classify into one cohort (the directory facets match
+  // case-insensitively), and raw spellings would leave the marginals and the
+  // quarterly series not adding up.
+  const displayPair = (region: string, size: string): [string, string] =>
+    cohorts.get(norm(region, size)) ?? [region, size];
 
   const overall = buildLattice('overall', null, cohorts);
   // All eight public dimensions always carry cells for every cohort, null where
@@ -293,13 +319,15 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
   const quarterly = buildQuarterLattice(cohorts, periods);
 
   for (const row of reviewRows) {
-    const id = Number(row.review_id), contributor = Number(row.contributor_id), rating = Number(row.rating);
-    addTo(overall, String(row.region), String(row.size_bucket), id, contributor, rating);
+    const id = Number(row.review_id), recruiterId = Number(row.recruiter_id),
+      contributor = Number(row.contributor_id), rating = Number(row.rating);
+    const [region, size] = displayPair(String(row.region), String(row.size_bucket));
+    addTo(overall, region, size, recruiterId, id, contributor, rating);
     if (row.feeds_quarter && row.year !== null && row.year !== undefined) {
       const period = periodLabel(Number(row.year), Number(row.quarter));
-      for (const [region, size] of [[String(row.region), String(row.size_bucket)], ['*', '*']] as Array<[string, string]>) {
-        const cell = quarterly.byKey.get(keyString({ kind: 'quarter', region, size, dimension: null, period }));
-        if (cell) cell.elems.set(id, { contributor, value: rating });
+      for (const [cellRegion, cellSize] of [[region, size], ['*', '*']] as Array<[string, string]>) {
+        const cell = quarterly.byKey.get(keyString({ kind: 'quarter', region: cellRegion, size: cellSize, dimension: null, period }));
+        if (cell) { cell.elems.set(id, { contributor, value: rating }); cell.members.add(recruiterId); }
       }
     }
   }
@@ -308,7 +336,8 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
     // The report covers the store's eight public dimensions, the same set a profile
     // can publish; metrics outside that set never feed a public surface.
     if (!row.feeds_dimension || !(DIMENSIONS as readonly string[]).includes(dimension)) continue;
-    addTo(dimensionLattices.get(dimension)!, String(row.region), String(row.size_bucket),
+    const [region, size] = displayPair(String(row.region), String(row.size_bucket));
+    addTo(dimensionLattices.get(dimension)!, region, size, Number(row.recruiter_id),
       Number(row.review_id), Number(row.contributor_id), Number(row.score));
   }
 
@@ -372,14 +401,21 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
   const reportCells: ReportCell[] = [];
   const emit = (cell: Cell, listed: boolean) => {
     const stats = cellStats(cell);
-    // Dimension cells publish their average only, matching the site's dimension
-    // surfaces (a profile or firm publishes dimension averages, never per-dimension
-    // counts): publishing counts would let a buyer subtract a dimension cell from
-    // the overall count and learn how many reviews that dimension hides.
+    // Dimension cells publish their average only, and a cell drawing on two or
+    // more recruiters publishes no distinct-contributor count: per-dimension
+    // and cross-recruiter union counts are not sums of public per-firm numbers,
+    // and a contributors column moving across versions would disclose whether
+    // a new reviewer of one member also reviewed another (cross-recruiter
+    // linkage). Review counts and averages are sums, or weighted means, of the
+    // members' public profile numbers; a single-recruiter cell's contributors
+    // are that firm's own public count.
+    const multiMember = cell.members.size >= 2;
     const publishedValues = cell.published
       ? cell.key.kind === 'dimension'
         ? { reviews: null, contributors: null, average: stats.average }
-        : { reviews: stats.reviews, contributors: stats.contributors, average: stats.average }
+        : multiMember
+          ? { reviews: stats.reviews, contributors: null, average: stats.average }
+          : { reviews: stats.reviews, contributors: stats.contributors, average: stats.average }
       : { reviews: null, contributors: null, average: null };
     stateCells.push({
       key: cell.key, listed, published: cell.published,
@@ -424,13 +460,18 @@ export function seriesShown(overallCell: Cell, seriesCells: Cell[]): boolean {
   return residual.length === 0 || distinctContributors(residual) >= THRESHOLD;
 }
 
-// Version stability: any cell whose true distinct-contributor count moved by 1 to 4
-// against the last issued fresh version freezes the whole report (see header).
+// Version stability: any cell whose review count or true distinct-contributor
+// count moved by 1 to 4 against the last issued fresh version freezes the whole
+// report (see header). Contributors alone would leave a review-only change
+// unfrozen and turn the fresh/frozen bit into a cross-recruiter linkage signal.
 function hasSmallChurn(truth: Map<string, { reviews: number; contributors: number }>, previous: BenchmarkState): boolean {
-  const then = new Map(previous.lastFresh.cells.map(cell => [keyString(cell.key), cell.trueContributors]));
+  const then = new Map(previous.lastFresh.cells.map(cell => [keyString(cell.key), cell]));
   for (const key of new Set([...truth.keys(), ...then.keys()])) {
-    const delta = Math.abs((truth.get(key)?.contributors ?? 0) - (then.get(key) ?? 0));
-    if (delta > 0 && delta < CHURN) return true;
+    const now = truth.get(key), was = then.get(key);
+    for (const delta of [
+      Math.abs((now?.reviews ?? 0) - (was?.trueReviews ?? 0)),
+      Math.abs((now?.contributors ?? 0) - (was?.trueContributors ?? 0)),
+    ]) if (delta > 0 && delta < CHURN) return true;
   }
   return false;
 }

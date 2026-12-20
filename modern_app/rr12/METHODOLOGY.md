@@ -71,26 +71,44 @@ rule the site already applies, extended where the host required.
 
 4. **Version stability** (differencing across issued versions). A buyer holding
    two versions must learn nothing about any sub-threshold change between
-   them. A new version is issued fresh only when every cell's true
-   distinct-contributor count changed by 0 or at least 5 since the last issued
-   *fresh* version; any smaller change anywhere re-issues the previous values
-   verbatim, whole-report. Per-cell freezing is not sound on its own: a fresh
-   cell containing a frozen one (EU vs EU+Enterprise, or the market total)
-   lets a differencer mix vintages and recover the frozen cell's small delta
-   exactly, so the freeze applies to the whole report. Churn is measured
-   against the last fresh state, never updated by frozen issues, so a sequence
-   of frozen versions cannot accumulate small steps into a leak. The rule
-   measures distinct contributors — the unit the threshold protects.
-   Review-count-only changes and value changes from a contributor replacing a
-   review are already publicly visible on profiles, so repeating them reveals
-   nothing the site does not.
+   them. A new version is issued fresh only when every cell's review count
+   **and** true distinct-contributor count each changed by 0 or at least 5
+   since the last issued *fresh* version; any smaller change anywhere
+   re-issues the previous values verbatim, whole-report. Both units are
+   measured: a review from a contributor already in the cell moves the review
+   count but not the contributor count, so a rule that watched contributors
+   alone would let the fresh/frozen bit tell a buyer whether a recruiter's
+   newest reviewer also reviewed another recruiter in the cohort or market —
+   cross-recruiter linkage the site never publishes. Freezing on both units
+   makes the review-only case and the new-reviewer case indistinguishable.
+   Per-cell freezing is not sound on its own: a fresh cell containing a frozen
+   one (EU vs EU+Enterprise, or the market total) lets a differencer mix
+   vintages and recover the frozen cell's small delta exactly, so the freeze
+   applies to the whole report. Churn is measured against the last fresh
+   state, never updated by frozen issues, so a sequence of frozen versions
+   cannot accumulate small steps into a leak.
 
-Dimension cells publish their **average only** — a profile or firm publishes
-dimension averages, never per-dimension counts, and publishing counts here
-would let a buyer subtract a dimension cell from the overall count and learn
-exactly how many reviews a dimension hides. Overall and quarter cells publish
-review count, distinct contributors and average, all of which the site already
-publishes per target (profile counts, trends contributors) or are sums of them.
+   **Liveness.** The rule trades freshness for unlinkability: a single new
+   review freezes the report until every touched cell's movement against the
+   last fresh state reaches 0 or at least 5. Small cohorts and quarterly cells
+   can therefore hold a report frozen for a long time.
+
+Dimension cells publish their **average only**, and a cell drawing on two or
+more recruiters publishes review count and average but **no
+distinct-contributor count**. The reason is the same in both cases: a
+per-dimension count and a cross-recruiter union of contributors are not sums
+of public per-firm numbers. Publishing them would let a buyer subtract one
+published cell from another and recover a below-threshold remainder (rule 3's
+subtraction argument), and a contributors column moving across versions would
+disclose cross-recruiter reviewer overlap (rule 4's linkage argument). A
+single-recruiter cell — a cohort, marginal or market whose pool is exactly
+one published recruiter — publishes review count, distinct contributors and
+average: each is that firm's own public number (profile counts and averages,
+trend contributors). A multi-recruiter cell's review count is the sum of its
+members' public counts, and its average a weighted mean of their public
+values. Profiles do publish per-dimension contribution counts, so
+average-only dimension cells are a conservatism of this sample, not site
+parity.
 
 ## Deliverables and internal state
 
@@ -102,9 +120,11 @@ gitignored here and must never be shipped with a sample.
 
 ## Provenance
 
-The sample is generated from the synthetic preview snapshot (see the summary's
-`Source` line and SHA-256) — fictional data produced by the legacy Rails
-synthetic seed, converted into RR-8 storage keeping the latest review per
-duplicate contributor/recruiter pair, with quarantined contributors excluded.
-No real person, company, recruiter, review or URL is involved; generated
-website and LinkedIn URLs are never contacted.
+The sample is generated from the synthetic preview snapshot named on the
+summary's `Source` line; the SHA-256 recorded beside it is of that exact file
+as committed — the compressed seed (`preview-seed.sql.gz`), not its
+decompressed SQL, whose hash differs. The data is fictional, produced by the
+legacy Rails synthetic seed, converted into RR-8 storage keeping the latest
+review per duplicate contributor/recruiter pair, with quarantined contributors
+excluded. No real person, company, recruiter, review or URL is involved;
+generated website and LinkedIn URLs are never contacted.
