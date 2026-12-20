@@ -9,11 +9,11 @@ let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n } });
 const hidden = { slug: 'RR-0002', displayName: 'Synthetic Name' };
 const firmHidden = (id: number) => ({ id, displayName: 'Synthetic Firm' });
-// The public aggregate always exposes all eight dimension keys, null where a dimension
-// is below the five-contributor threshold. Spelled out literally so a store change that
-// drops a key fails here instead of silently passing.
-const nullDims = { candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
-  job_match_quality: null, professionalism_respect: null, role_clarity: null, timeline_management: null };
+// The public aggregate always exposes every category on the list, null where a
+// category is below the five-contributor threshold. Spelled out literally so a list
+// change that drops a key fails here instead of silently passing.
+const nullDims = { expectation_management: null, job_match_quality: null, professionalism_respect: null,
+  role_clarity: null };
 beforeAll(async () => {
   await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));

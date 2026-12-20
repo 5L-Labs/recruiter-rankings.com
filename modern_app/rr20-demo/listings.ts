@@ -199,7 +199,7 @@ export type PublicProfile = {
   displayName: string;
   count?: number;                 // present only when the threshold is met
   average?: number;
-  // All eight dimensions, null where below the five-distinct-contributor threshold.
+  // Every category on the list, null where below the five-distinct-contributor threshold.
   dimensions?: Record<string, number | null>;
   meta?: ProfileMeta;
 };

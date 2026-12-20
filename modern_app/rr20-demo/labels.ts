@@ -1,14 +1,7 @@
-// Display labels for the eight RR-8 quality dimensions, shared by the profile page and JSON.
-export const DIMENSION_LABELS = {
-  candidate_understanding: 'Understanding candidate needs',
-  fairness_inclusivity: 'Fairness and inclusivity',
-  feedback_quality: 'Feedback quality',
-  job_match_quality: 'Job–role match quality',
-  professionalism_respect: 'Professionalism and respect',
-  responsiveness: 'Responsiveness',
-  role_clarity: 'Clarity and accuracy of role description',
-  timeline_management: 'Timeline management',
-} as const;
+// Display labels for the RR-8 categories, shared by the profile page and JSON.
+// The list itself (keys and labels) lives in one place: rr8/categories.json
+// (RR-26). This file only keeps the outcome labels.
+export { DIMENSION_LABELS } from '../rr8/categories';
 
 export const OUTCOME_LABELS = {
   hired: 'Hired',

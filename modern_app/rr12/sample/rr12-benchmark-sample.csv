@@ -16,141 +16,90 @@ overall,*,Large company,,,19,,3.79,published
 overall,*,Medium company,,,5,5,3.60,published
 overall,*,Small company,,,30,,3.53,published
 overall,*,*,,,91,,3.66,published
-dimension,APAC,Medium company,candidate_understanding,,,,,suppressed
-dimension,APAC,Medium company,fairness_inclusivity,,,,,suppressed
-dimension,APAC,Medium company,feedback_quality,,,,,suppressed
+dimension,APAC,Medium company,expectation_management,,,,,suppressed
 dimension,APAC,Medium company,job_match_quality,,,,,suppressed
 dimension,APAC,Medium company,professionalism_respect,,,,,suppressed
 dimension,APAC,Medium company,responsiveness,,,,,suppressed
 dimension,APAC,Medium company,role_clarity,,,,,suppressed
-dimension,APAC,Medium company,timeline_management,,,,,suppressed
-dimension,APAC,*,candidate_understanding,,,,,suppressed
-dimension,APAC,*,fairness_inclusivity,,,,,suppressed
-dimension,APAC,*,feedback_quality,,,,,suppressed
+dimension,APAC,*,expectation_management,,,,,suppressed
 dimension,APAC,*,job_match_quality,,,,,suppressed
 dimension,APAC,*,professionalism_respect,,,,,suppressed
 dimension,APAC,*,responsiveness,,,,,suppressed
 dimension,APAC,*,role_clarity,,,,,suppressed
-dimension,APAC,*,timeline_management,,,,,suppressed
-dimension,EU,Enterprise,candidate_understanding,,,,,suppressed
-dimension,EU,Enterprise,fairness_inclusivity,,,,3.80,published
-dimension,EU,Enterprise,feedback_quality,,,,,suppressed
+dimension,EU,Enterprise,expectation_management,,,,,suppressed
 dimension,EU,Enterprise,job_match_quality,,,,,suppressed
 dimension,EU,Enterprise,professionalism_respect,,,,3.80,published
 dimension,EU,Enterprise,responsiveness,,,,,suppressed
 dimension,EU,Enterprise,role_clarity,,,,,suppressed
-dimension,EU,Enterprise,timeline_management,,,,,suppressed
-dimension,EU,Large company,candidate_understanding,,,,4.00,published
-dimension,EU,Large company,fairness_inclusivity,,,,3.90,published
-dimension,EU,Large company,feedback_quality,,,,3.64,published
+dimension,EU,Large company,expectation_management,,,,4.17,published
 dimension,EU,Large company,job_match_quality,,,,4.17,published
 dimension,EU,Large company,professionalism_respect,,,,4.29,published
 dimension,EU,Large company,responsiveness,,,,4.20,published
 dimension,EU,Large company,role_clarity,,,,3.90,published
-dimension,EU,Large company,timeline_management,,,,4.17,published
-dimension,EU,Small company,candidate_understanding,,,,,suppressed
-dimension,EU,Small company,fairness_inclusivity,,,,,suppressed
-dimension,EU,Small company,feedback_quality,,,,,suppressed
+dimension,EU,Small company,expectation_management,,,,,suppressed
 dimension,EU,Small company,job_match_quality,,,,,suppressed
 dimension,EU,Small company,professionalism_respect,,,,,suppressed
 dimension,EU,Small company,responsiveness,,,,,suppressed
 dimension,EU,Small company,role_clarity,,,,,suppressed
-dimension,EU,Small company,timeline_management,,,,,suppressed
-dimension,EU,*,candidate_understanding,,,,4.00,published
-dimension,EU,*,fairness_inclusivity,,,,3.87,published
-dimension,EU,*,feedback_quality,,,,3.64,published
+dimension,EU,*,expectation_management,,,,4.17,published
 dimension,EU,*,job_match_quality,,,,4.17,published
 dimension,EU,*,professionalism_respect,,,,4.08,published
 dimension,EU,*,responsiveness,,,,4.20,published
 dimension,EU,*,role_clarity,,,,3.90,published
-dimension,EU,*,timeline_management,,,,4.17,published
-dimension,Remote,Small company,candidate_understanding,,,,,suppressed
-dimension,Remote,Small company,fairness_inclusivity,,,,,suppressed
-dimension,Remote,Small company,feedback_quality,,,,,suppressed
+dimension,Remote,Small company,expectation_management,,,,,suppressed
 dimension,Remote,Small company,job_match_quality,,,,,suppressed
 dimension,Remote,Small company,professionalism_respect,,,,,suppressed
 dimension,Remote,Small company,responsiveness,,,,,suppressed
 dimension,Remote,Small company,role_clarity,,,,,suppressed
-dimension,Remote,Small company,timeline_management,,,,,suppressed
-dimension,Remote,*,candidate_understanding,,,,,suppressed
-dimension,Remote,*,fairness_inclusivity,,,,,suppressed
-dimension,Remote,*,feedback_quality,,,,,suppressed
+dimension,Remote,*,expectation_management,,,,,suppressed
 dimension,Remote,*,job_match_quality,,,,,suppressed
 dimension,Remote,*,professionalism_respect,,,,,suppressed
 dimension,Remote,*,responsiveness,,,,,suppressed
 dimension,Remote,*,role_clarity,,,,,suppressed
-dimension,Remote,*,timeline_management,,,,,suppressed
-dimension,US,Enterprise,candidate_understanding,,,,,suppressed
-dimension,US,Enterprise,fairness_inclusivity,,,,,suppressed
-dimension,US,Enterprise,feedback_quality,,,,,suppressed
+dimension,US,Enterprise,expectation_management,,,,,suppressed
 dimension,US,Enterprise,job_match_quality,,,,,suppressed
 dimension,US,Enterprise,professionalism_respect,,,,,suppressed
 dimension,US,Enterprise,responsiveness,,,,4.20,published
 dimension,US,Enterprise,role_clarity,,,,,suppressed
-dimension,US,Enterprise,timeline_management,,,,,suppressed
-dimension,US,Large company,candidate_understanding,,,,,suppressed
-dimension,US,Large company,fairness_inclusivity,,,,,suppressed
-dimension,US,Large company,feedback_quality,,,,,suppressed
+dimension,US,Large company,expectation_management,,,,,suppressed
 dimension,US,Large company,job_match_quality,,,,,suppressed
 dimension,US,Large company,professionalism_respect,,,,,suppressed
 dimension,US,Large company,responsiveness,,,,,suppressed
 dimension,US,Large company,role_clarity,,,,,suppressed
-dimension,US,Large company,timeline_management,,,,,suppressed
-dimension,US,Small company,candidate_understanding,,,,,suppressed
-dimension,US,Small company,fairness_inclusivity,,,,,suppressed
-dimension,US,Small company,feedback_quality,,,,,suppressed
+dimension,US,Small company,expectation_management,,,,,suppressed
 dimension,US,Small company,job_match_quality,,,,,suppressed
 dimension,US,Small company,professionalism_respect,,,,,suppressed
 dimension,US,Small company,responsiveness,,,,4.60,published
 dimension,US,Small company,role_clarity,,,,,suppressed
-dimension,US,Small company,timeline_management,,,,,suppressed
-dimension,US,*,candidate_understanding,,,,,suppressed
-dimension,US,*,fairness_inclusivity,,,,,suppressed
-dimension,US,*,feedback_quality,,,,,suppressed
+dimension,US,*,expectation_management,,,,,suppressed
 dimension,US,*,job_match_quality,,,,,suppressed
 dimension,US,*,professionalism_respect,,,,,suppressed
 dimension,US,*,responsiveness,,,,4.40,published
 dimension,US,*,role_clarity,,,,,suppressed
-dimension,US,*,timeline_management,,,,,suppressed
-dimension,*,Enterprise,candidate_understanding,,,,,suppressed
-dimension,*,Enterprise,fairness_inclusivity,,,,3.80,published
-dimension,*,Enterprise,feedback_quality,,,,,suppressed
+dimension,*,Enterprise,expectation_management,,,,,suppressed
 dimension,*,Enterprise,job_match_quality,,,,,suppressed
 dimension,*,Enterprise,professionalism_respect,,,,3.80,published
 dimension,*,Enterprise,responsiveness,,,,4.20,published
 dimension,*,Enterprise,role_clarity,,,,,suppressed
-dimension,*,Enterprise,timeline_management,,,,,suppressed
-dimension,*,Large company,candidate_understanding,,,,4.00,published
-dimension,*,Large company,fairness_inclusivity,,,,3.90,published
-dimension,*,Large company,feedback_quality,,,,3.64,published
+dimension,*,Large company,expectation_management,,,,4.17,published
 dimension,*,Large company,job_match_quality,,,,4.17,published
 dimension,*,Large company,professionalism_respect,,,,4.29,published
 dimension,*,Large company,responsiveness,,,,4.20,published
 dimension,*,Large company,role_clarity,,,,3.90,published
-dimension,*,Large company,timeline_management,,,,4.17,published
-dimension,*,Medium company,candidate_understanding,,,,,suppressed
-dimension,*,Medium company,fairness_inclusivity,,,,,suppressed
-dimension,*,Medium company,feedback_quality,,,,,suppressed
+dimension,*,Medium company,expectation_management,,,,,suppressed
 dimension,*,Medium company,job_match_quality,,,,,suppressed
 dimension,*,Medium company,professionalism_respect,,,,,suppressed
 dimension,*,Medium company,responsiveness,,,,,suppressed
 dimension,*,Medium company,role_clarity,,,,,suppressed
-dimension,*,Medium company,timeline_management,,,,,suppressed
-dimension,*,Small company,candidate_understanding,,,,,suppressed
-dimension,*,Small company,fairness_inclusivity,,,,,suppressed
-dimension,*,Small company,feedback_quality,,,,,suppressed
+dimension,*,Small company,expectation_management,,,,,suppressed
 dimension,*,Small company,job_match_quality,,,,,suppressed
 dimension,*,Small company,professionalism_respect,,,,,suppressed
 dimension,*,Small company,responsiveness,,,,4.60,published
 dimension,*,Small company,role_clarity,,,,,suppressed
-dimension,*,Small company,timeline_management,,,,,suppressed
-dimension,*,*,candidate_understanding,,,,4.00,published
-dimension,*,*,fairness_inclusivity,,,,3.87,published
-dimension,*,*,feedback_quality,,,,3.64,published
+dimension,*,*,expectation_management,,,,4.17,published
 dimension,*,*,job_match_quality,,,,4.17,published
 dimension,*,*,professionalism_respect,,,,4.08,published
 dimension,*,*,responsiveness,,,,4.30,published
 dimension,*,*,role_clarity,,,,3.90,published
-dimension,*,*,timeline_management,,,,4.17,published
 quarter,EU,Large company,,Q4 2026,6,6,3.83,published
 quarter,*,*,,Q4 2026,6,6,3.83,published

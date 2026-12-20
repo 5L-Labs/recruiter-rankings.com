@@ -53,25 +53,25 @@ WITH inserted AS (
 )
 SELECT p.n, inserted.id::bigint AS contributor_id,
        target.id AS recruiter_id,
-       p.rating, p.jmq, p.cu, p.fi, p.fbq, p.pr, p.resp, p.rc, p.tm,
+       p.rating, p.em, p.jmq, p.pr, p.resp, p.rc,
        p.occurred_on, p.outcome, p.would_recommend
 FROM (VALUES
-  (1,  '654C7B3D', 3, 3, 4, 3, 2, 4, 3, 3, 4, DATE '2026-08-15', 'still_interviewing', false),
-  (2,  '654C7B3D', 4, 4, 3, 4, 4, 5, 3, 4, 4, DATE '2026-08-16', 'hired', true),
-  (3,  '654C7B3D', 3, 3, 3, 2, 3, 3, 4, 3, 2, DATE '2026-08-17', 'ghosted', false),
-  (4,  '654C7B3D', 4, 4, 5, 4, 3, 4, 4, 5, 3, DATE '2026-08-18', 'hired', true),
-  (5,  '654C7B3D', 3, 2, 3, 3, 4, 3, 3, 4, 3, DATE '2026-08-19', 'declined_offer', false),
-  (6,  '654C7B3D', 5, 5, 5, 4, 5, 5, 4, 5, 5, DATE '2026-11-10', 'hired', true),
-  (7,  '654C7B3D', 4, 4, 5, 4, 4, 5, 4, 4, 5, DATE '2026-11-11', 'hired', true),
-  (8,  '654C7B3D', 5, 5, 4, 5, 5, 4, 5, 5, 4, DATE '2026-11-12', 'hired', true),
-  (9,  '654C7B3D', 5, 4, 5, 5, 5, 5, 5, 4, 5, DATE '2026-11-13', 'hired', true),
-  (10, '654C7B3D', 4, 5, 4, 4, 4, 4, 5, 5, 4, DATE '2026-11-14', 'declined_offer', true),
-  (11, '0D990498', 2, 2, 3, 2, 2, 3, 2, 2, 3, DATE '2026-08-20', 'ghosted', false),
-  (12, '0D990498', 3, 3, 2, 3, 3, 2, 3, 3, 2, DATE '2026-08-21', 'still_interviewing', false),
-  (13, '0D990498', 2, 2, 2, 3, 2, 3, 2, 2, 3, DATE '2026-08-22', 'ghosted', false),
-  (14, '0D990498', 2, 3, 2, 2, 3, 2, 3, 2, 2, DATE '2026-08-23', 'declined_offer', false),
-  (15, '0D990498', 3, 3, 3, 2, 3, 3, 2, 3, 3, DATE '2026-08-24', 'still_interviewing', false)
-) AS p(n, target_slug, rating, jmq, cu, fi, fbq, pr, resp, rc, tm, occurred_on, outcome, would_recommend)
+  (1,  '654C7B3D', 3, 4, 3, 4, 3, 3, DATE '2026-08-15', 'still_interviewing', false),
+  (2,  '654C7B3D', 4, 4, 4, 5, 3, 4, DATE '2026-08-16', 'hired', true),
+  (3,  '654C7B3D', 3, 2, 3, 3, 4, 3, DATE '2026-08-17', 'ghosted', false),
+  (4,  '654C7B3D', 4, 3, 4, 4, 4, 5, DATE '2026-08-18', 'hired', true),
+  (5,  '654C7B3D', 3, 3, 2, 3, 3, 4, DATE '2026-08-19', 'declined_offer', false),
+  (6,  '654C7B3D', 5, 5, 5, 5, 4, 5, DATE '2026-11-10', 'hired', true),
+  (7,  '654C7B3D', 4, 5, 4, 5, 4, 4, DATE '2026-11-11', 'hired', true),
+  (8,  '654C7B3D', 5, 4, 5, 4, 5, 5, DATE '2026-11-12', 'hired', true),
+  (9,  '654C7B3D', 5, 5, 4, 5, 5, 4, DATE '2026-11-13', 'hired', true),
+  (10, '654C7B3D', 4, 4, 5, 4, 5, 5, DATE '2026-11-14', 'declined_offer', true),
+  (11, '0D990498', 2, 3, 2, 3, 2, 2, DATE '2026-08-20', 'ghosted', false),
+  (12, '0D990498', 3, 2, 3, 2, 3, 3, DATE '2026-08-21', 'still_interviewing', false),
+  (13, '0D990498', 2, 3, 2, 3, 2, 2, DATE '2026-08-22', 'ghosted', false),
+  (14, '0D990498', 2, 2, 3, 2, 3, 2, DATE '2026-08-23', 'declined_offer', false),
+  (15, '0D990498', 3, 3, 3, 3, 2, 3, DATE '2026-08-24', 'still_interviewing', false)
+) AS p(n, target_slug, rating, em, jmq, pr, resp, rc, occurred_on, outcome, would_recommend)
 JOIN recruiters target ON target.public_slug = p.target_slug
 JOIN inserted ON inserted.clerk_user_id = 'rr10-trend-' || p.n;
 
@@ -88,21 +88,18 @@ UPDATE rr8_slots s SET current_review_id = r.id
 FROM rr10_trend_supplement p, rr8_reviews r
 WHERE r.slot_id = s.id AND s.recruiter_id = p.recruiter_id AND s.contributor_id = p.contributor_id;
 
--- All eight canonical dimensions per review, spread from the per-persona column set.
+-- All five categories per review, spread from the per-persona column set (RR-26).
 INSERT INTO rr8_metrics (review_id, dimension, score)
 SELECT r.id, d.dimension, d.score
 FROM rr10_trend_supplement p
 JOIN rr8_slots s ON s.recruiter_id = p.recruiter_id AND s.contributor_id = p.contributor_id
 JOIN rr8_reviews r ON r.id = s.current_review_id
 CROSS JOIN LATERAL (VALUES
-  ('candidate_understanding', p.cu),
-  ('fairness_inclusivity', p.fi),
-  ('feedback_quality', p.fbq),
+  ('expectation_management', p.em),
   ('job_match_quality', p.jmq),
   ('professionalism_respect', p.pr),
   ('responsiveness', p.resp),
-  ('role_clarity', p.rc),
-  ('timeline_management', p.tm)) AS d(dimension, score);
+  ('role_clarity', p.rc)) AS d(dimension, score);
 
 -- Submission context on the occurrence date, mirroring the conversion's shape.
 INSERT INTO rr8_submissions (contributor_id, submitted_at)

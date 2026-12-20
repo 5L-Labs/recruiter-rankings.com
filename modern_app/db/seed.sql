@@ -57,8 +57,7 @@ BEGIN
   INSERT INTO review_metrics (experience_id, dimension, score, created_at, updated_at)
   SELECT e.id, d, 1 + floor(random() * 5)::int, now(), now()
   FROM experiences e
-  CROSS JOIN unnest(ARRAY['responsiveness', 'role_clarity', 'candidate_understanding',
-    'fairness_inclusivity', 'timeline_management', 'feedback_quality',
-    'professionalism_respect', 'job_match_quality']) AS d;
+  CROSS JOIN unnest(ARRAY['expectation_management', 'job_match_quality',
+    'professionalism_respect', 'responsiveness', 'role_clarity']) AS d;
 END
 $$;

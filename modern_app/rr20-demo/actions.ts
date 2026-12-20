@@ -8,6 +8,7 @@ import { resolveAppSession, isAppOwnerModerator, registerClerkUser } from './app
 import { clerkConfigured } from './clerk-keys';
 import { registerRecruiterListing, decideClaim, REGIONS } from './claims';
 import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/reviews';
+import { DIMENSIONS } from '../rr8/categories';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { submitReply, moderateReply, type ReplyAction } from '../rr8/replies';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
@@ -181,9 +182,13 @@ function wouldRecommendFrom(form: FormData): boolean | undefined {
 }
 
 function ratingFrom(form: FormData): Rating {
+  // RR-26: only categories on the one list (rr8/categories.json) are read;
+  // injected `dimension_*` fields for anything else are ignored here and would
+  // be rejected by the store anyway.
   const dimensions: Record<string, number> = {};
   for (const [key, value] of form.entries())
-    if (key.startsWith('dimension_') && value !== '' && Number.isInteger(Number(value)))
+    if (key.startsWith('dimension_') && DIMENSIONS.includes(key.slice('dimension_'.length)) &&
+        value !== '' && Number.isInteger(Number(value)))
       dimensions[key.slice('dimension_'.length)] = Number(value);
   return {
     rating: Number(form.get('rating')),

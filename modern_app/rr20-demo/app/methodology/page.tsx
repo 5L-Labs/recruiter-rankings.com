@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { canonical } from '../origin';
 import { DIMENSION_LABELS } from '../../labels';
+import { CATEGORIES } from '../../../rr8/categories';
 
 export const metadata = { title: 'Methodology · Synthetic Workflow Demo', alternates: { canonical: canonical('/methodology') } };
 export const dynamic = 'force-dynamic';
@@ -13,7 +14,7 @@ export default function Methodology() {
       <h1>Methodology</h1>
       <p>Recruiter Rankings aims to improve the recruiter–candidate experience through standardized quality signals and a safe right of reply. All firms, people and feedback in this demo are fictional.</p>
       <h2>Quality dimensions</h2>
-      <p>The framework considers eight aspects of candidate experience. Every submission scores the overall experience plus any dimensions the contributor experienced.</p>
+      <p>The framework considers {CATEGORIES.length} aspects of candidate experience. Every submission scores the overall experience plus any dimensions the contributor experienced.</p>
       <ul>{Object.values(DIMENSION_LABELS).map(dimension => <li key={dimension}>{dimension}</li>)}</ul>
       <h2>Privacy thresholds</h2>
       <p>Overall scores appear only when at least five distinct contributors have approved feedback for that target. Each category independently requires at least five distinct approved contributors who supplied that category. The threshold is applied on every public surface: directory, profile, company page, per-category cells, sitemap and JSON.</p>

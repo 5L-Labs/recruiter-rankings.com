@@ -8,11 +8,12 @@ import type { PublicProfile } from '../listings';
 import type { SessionUser } from '../session';
 import type { OwnerPanel } from '../replies';
 import { submitReplyAction } from '../actions';
+import { TIPS, tipsForRole, pickTip } from '../flash-tips';
 
 // Renders the public profile: identity always; the overall score, count and per-category
 // cells only when the store has already applied the five-distinct-approved threshold.
 // Below-threshold categories render as "not enough reviews yet" instead of disappearing,
-// so qualifying profiles always show the full eight-category picture. The quarterly
+// so qualifying profiles always show the full category picture. The quarterly
 // trend follows the same standard per quarter cell, and the store withholds the whole
 // series when publishing it would leave exactly one hidden group recoverable by
 // subtraction — the profile then says so without revealing anything.
@@ -38,6 +39,8 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
     : `/submit?kind=recruiter&key=${encodeURIComponent(submitKey)}`;
   // Signed-out visitors land on sign-in and come straight back to the review form.
   const reviewHref = user ? submitHref : `/signin?next=${encodeURIComponent(submitHref)}`;
+  // RR-27: a fresh random tip on every render of the page.
+  const tip = pickTip(tipsForRole(TIPS, user?.role));
   const data = { '@context': 'https://schema.org', '@type': kind === 'Firm' ? 'Organization' : 'Person', name: profile.displayName, url,
     ...(profile.average !== undefined && profile.count !== undefined
       ? { aggregateRating: { '@type': 'AggregateRating', ratingValue: profile.average, ratingCount: profile.count, bestRating: 5, worstRating: 1 } }
@@ -115,12 +118,17 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
             ? <p style={{ marginTop: 20 }}><Link className="button-primary" href={reviewHref}>Review this {kind.toLowerCase()} →</Link></p>
             : null}
       </section>
+      {/* RR-27 Flash Tips: one random, true tip per page view, audience-filtered —
+          recruiters see recruiter and both tips, everyone else candidate and both.
+          The tips live in rr20-demo/flash-tips.json, a plain file a non-developer
+          can edit; the loader validates it at import time, so a malformed file
+          fails the build rather than the page. */}
       <aside className="aside">
         <div className="aside-icon">⌁</div>
-        <div className="eyebrow muted">THE PRIVACY STANDARD</div>
-        <h3>Context without compromise.</h3>
-        <p>Only aggregated scores are shown. An overall score or category needs at least five distinct approved contributors.</p>
-        <div className="aside-bottom">STRUCTURED FEEDBACK <span>↗</span></div>
+        <div className="eyebrow muted">FLASH TIPS</div>
+        <h3>How this site works.</h3>
+        <p>{tip ? tip.text : ''}</p>
+        <div className="aside-bottom">ANOTHER TIP ON YOUR NEXT VISIT <span>↻</span></div>
       </aside>
     </div>
     {/* RR-15 owner panel: the verified owner sees the published feedback about their

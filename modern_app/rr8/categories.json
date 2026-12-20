@@ -1,0 +1,7 @@
+[
+  { "key": "expectation_management", "label": "Expectation management" },
+  { "key": "job_match_quality", "label": "Job–role match quality" },
+  { "key": "professionalism_respect", "label": "Professionalism and respect" },
+  { "key": "responsiveness", "label": "Responsiveness" },
+  { "key": "role_clarity", "label": "Clarity and accuracy of role description" }
+]

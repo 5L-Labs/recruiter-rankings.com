@@ -1,11 +1,15 @@
 -- RR-10 item 3: dimension-coverage supplement for the synthetic seed.
 --
 -- Cornelius Welch (public_slug F7BCFF75) is the owner's demo profile, but the legacy
--- conversion left three of the eight canonical dimensions below the five-distinct-
--- contributor threshold, so the profile rendered only "Feedback quality". This adds
+-- conversion left most of the canonical categories below the five-distinct-
+-- contributor threshold, so the profile rendered only one score. This adds
 -- six new fixture personas — continuing the provisioner's Seed Reviewer numbering —
--- each with one pre-approved synthetic review covering all eight dimensions, with
--- varied dates, ratings and outcomes so the aggregate stays an average.
+-- each with one pre-approved synthetic review covering all five categories, with
+-- varied dates, ratings and outcomes so the aggregate stays an average. RR-26 cut
+-- the categories to five (rr8/categories.json); expectation_management takes over
+-- from the retired timeline_management, and the retired
+-- candidate_understanding, fairness_inclusivity and feedback_quality are no
+-- longer seeded.
 --
 -- It never touches the approved dump or the converted legacy rows: it runs as its own
 -- provisioner step, once, after the conversion, and refuses a second run. Same shape
@@ -35,16 +39,16 @@ WITH inserted AS (
 )
 SELECT p.n, inserted.id::bigint AS contributor_id,
        target.recruiter_id,
-       p.rating, p.jmq, p.cu, p.fi, p.fbq, p.pr, p.resp, p.rc, p.tm,
+       p.rating, p.em, p.jmq, p.pr, p.resp, p.rc,
        p.days_ago, p.outcome, p.would_recommend
 FROM (VALUES
-  (1, 4, 4, 5, 4, 3, 4, 5, 3, 4, 12, 'hired', true),
-  (2, 4, 5, 4, 4, 4, 5, 4, 4, 5, 26, 'hired', true),
-  (3, 3, 3, 3, 4, 3, 3, 4, 3, 3, 41, 'still_interviewing', false),
-  (4, 4, 4, 4, 5, 4, 4, 3, 4, 4, 55, 'ghosted', false),
-  (5, 5, 5, 5, 5, 5, 5, 4, 5, 5, 71, 'declined_offer', true),
-  (6, 4, 4, 4, 3, 4, 5, 4, 5, 4, 88, 'hired', true)
-) AS p(n, rating, jmq, cu, fi, fbq, pr, resp, rc, tm, days_ago, outcome, would_recommend)
+  (1, 4, 4, 4, 4, 5, 3, 12, 'hired', true),
+  (2, 4, 5, 5, 5, 4, 4, 26, 'hired', true),
+  (3, 3, 3, 3, 3, 4, 3, 41, 'still_interviewing', false),
+  (4, 4, 4, 4, 4, 3, 4, 55, 'ghosted', false),
+  (5, 5, 5, 5, 5, 4, 5, 71, 'declined_offer', true),
+  (6, 4, 4, 4, 5, 4, 5, 88, 'hired', true)
+) AS p(n, rating, em, jmq, pr, resp, rc, days_ago, outcome, would_recommend)
 CROSS JOIN (SELECT id AS recruiter_id FROM recruiters WHERE public_slug = 'F7BCFF75') AS target
 JOIN inserted ON inserted.clerk_user_id = 'rr10-supplement-' || p.n;
 
@@ -61,21 +65,18 @@ UPDATE rr8_slots s SET current_review_id = r.id
 FROM rr10_supplement p, rr8_reviews r
 WHERE r.slot_id = s.id AND s.recruiter_id = p.recruiter_id AND s.contributor_id = p.contributor_id;
 
--- All eight canonical dimensions per review, spread from the per-persona column set.
+-- All five categories per review, spread from the per-persona column set.
 INSERT INTO rr8_metrics (review_id, dimension, score)
 SELECT r.id, d.dimension, d.score
 FROM rr10_supplement p
 JOIN rr8_slots s ON s.recruiter_id = p.recruiter_id AND s.contributor_id = p.contributor_id
 JOIN rr8_reviews r ON r.id = s.current_review_id
 CROSS JOIN LATERAL (VALUES
-  ('candidate_understanding', p.cu),
-  ('fairness_inclusivity', p.fi),
-  ('feedback_quality', p.fbq),
+  ('expectation_management', p.em),
   ('job_match_quality', p.jmq),
   ('professionalism_respect', p.pr),
   ('responsiveness', p.resp),
-  ('role_clarity', p.rc),
-  ('timeline_management', p.tm)) AS d(dimension, score);
+  ('role_clarity', p.rc)) AS d(dimension, score);
 
 -- Submission context with distinct dates, mirroring the conversion's shape.
 INSERT INTO rr8_submissions (contributor_id, submitted_at)

@@ -111,7 +111,7 @@ describe('RR-20 end-to-end synthetic workflow', () => {
     // (5) A moderator bulk-imports synthetic reviews; accepted rows land pending, rejects are reported.
     await createContributors('rr20-bulk-', 3);
     const row = (reference: string, outcome: string, responsiveness: string, overall = '4') =>
-      ['recruiter', slug, reference, overall, '2026-10-01', outcome, 'true', '', '', '', '', '', responsiveness, '', ''].join(',');
+      ['recruiter', slug, reference, overall, '2026-10-01', outcome, 'true', '', '', '', responsiveness, ''].join(',');
     const csv = [
       COLUMNS.join(','),
       row('rr20-bulk-1', 'hired', '4'),
@@ -172,7 +172,7 @@ describe('RR-20 end-to-end synthetic workflow', () => {
     const bulkReference = (await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
       VALUES ('rr20-denied-bulk', 'candidate', now(), now()) RETURNING id::int AS id, email_hmac`)).rows[0];
     const row = (reference: string, target: string, kind = 'recruiter') =>
-      [kind, target, reference, '4', '2026-10-01', 'hired', 'true', '', '', '', '', '', '4', '', ''].join(',');
+      [kind, target, reference, '4', '2026-10-01', 'hired', 'true', '', '', '', '', ''].join(',');
 
     // Reviewers cannot moderate, quarantine, bulk-import or approve batches.
     await expect(moderate(reviewer, 1, 'approve')).rejects.toThrow('Forbidden');

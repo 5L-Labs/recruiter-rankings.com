@@ -209,9 +209,10 @@ it takes to pick up `0006`.
    listing appears unverified; a pending claim waits in moderation.
 2. **Reviewer registration** — sign out, create a reviewer account.
 3. **Add a review** — from a profile page, submit the structured form: overall
-   rating, at least one of the eight dimensions, interaction date, outcome,
-   would-recommend. It lands pending; a moderator approves it, and once five
-   distinct approved contributors are reached the aggregates publish.
+   rating, at least one of the categories on the list (rr8/categories.json),
+   interaction date, outcome, would-recommend. It lands pending; a moderator
+   approves it, and once five distinct approved contributors are reached the
+   aggregates publish.
 4. **Reviews and aggregates** — the directory, profile and firm pages show the
    thresholded averages; below-threshold listings show no numbers anywhere.
 5. **Bulk reviews** — the owner uploads `rr20-demo/public/sample-bulk.csv`

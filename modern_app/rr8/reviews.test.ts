@@ -8,7 +8,7 @@ let candidates: Actor[];
 let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n } });
 const hidden = { slug: 'RR-0001', displayName: 'Synthetic Name' };
-// The published aggregate always carries all eight dimensions, null where suppressed.
+// The published aggregate always carries every category on the list, null where suppressed.
 const published = (map: Record<string, number> = {}) =>
   Object.fromEntries(DIMENSIONS.map(dimension => [dimension, map[dimension] ?? null])) as Record<string, number | null>;
 beforeAll(async () => {
@@ -181,14 +181,25 @@ describe('RR-8 owned review persistence', () => {
     await moderate(moderator, ids[4], 'remove');
     expect(await anonymousListing('RR-0001')).toEqual(hidden);
   });
-  it('never publishes a dimension outside the canonical eight, even at threshold', async () => {
-    // The store accepts any snake_case dimension (legacy conversion flexibility), but the
-    // public aggregate carries exactly the eight canonical categories.
+  it('rejects a rating for a category not on the list', async () => {
+    // RR-26: the list (rr8/categories.json) is the single source of truth — the store
+    // accepts nothing outside it: not a new snake_case name, not a retired legacy one.
+    await expect(submit(candidates[0], recruiter, { rating: 4, dimensions: { mystery_dimension: 5 } }))
+      .rejects.toThrow('Invalid rating');
+    await expect(submit(candidates[0], recruiter, { rating: 4, dimensions: { fairness_inclusivity: 5 } }))
+      .rejects.toThrow('Invalid rating');
+    await expect(submit(candidates[0], recruiter, { rating: 4, dimensions: { responsiveness: 5, timeline_management: 4 } }))
+      .rejects.toThrow('Invalid rating');
+  });
+  it('never publishes a stored dimension outside the list, even at threshold', async () => {
+    // Legacy rows may still carry retired names (they stay in the database), but the
+    // public aggregate carries exactly the categories on the list.
     for (let i = 0; i < 5; i++) {
-      const id = await submit(candidates[i], recruiter, { rating: 4, dimensions: { mystery_dimension: 5 } });
+      const id = await submit(candidates[i], recruiter, { rating: 4, dimensions: { responsiveness: 4 } });
       await moderate(moderator, id, 'approve');
+      await pool.query("INSERT INTO rr8_metrics (review_id, dimension, score) VALUES ($1, 'feedback_quality', 5)", [id]);
     }
-    expect(await anonymousListing('RR-0001')).toEqual({ ...hidden, count: 5, average: 4, dimensions: published() });
+    expect(await anonymousListing('RR-0001')).toEqual({ ...hidden, count: 5, average: 4, dimensions: published({ responsiveness: 4 }) });
   });
   it('writes an audit tombstone for a permanent delete, once, so restore replay can repeat it (RR-11)', async () => {
     const id = await submit(candidates[0], recruiter, score(3));

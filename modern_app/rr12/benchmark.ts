@@ -313,9 +313,9 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
     cohorts.get(norm(region, size)) ?? [region, size];
 
   const overall = buildLattice('overall', null, cohorts);
-  // All eight public dimensions always carry cells for every cohort, null where
-  // suppressed — the same shape a profile or firm publishes, and a stable CSV
-  // schema for a buyer diffing versions.
+  // Every category on the list (rr8/categories.json) always carries cells for
+  // every cohort, null where suppressed — the same shape a profile or firm
+  // publishes, and a stable CSV schema for a buyer diffing versions.
   const dimensionLattices = new Map<string, Lattice>();
   for (const dimension of DIMENSIONS) dimensionLattices.set(dimension, buildLattice('dimension', dimension, cohorts));
   const periods = [...new Set(reviewRows
@@ -342,8 +342,9 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
   }
   for (const row of metricRows) {
     const dimension = String(row.dimension);
-    // The report covers the store's eight public dimensions, the same set a profile
-    // can publish; metrics outside that set never feed a public surface.
+    // The report covers the store's public categories, the same list a profile
+    // can publish (rr8/categories.json); metrics outside that list never feed a
+    // public surface.
     if (!row.feeds_dimension || !(DIMENSIONS as readonly string[]).includes(dimension)) continue;
     const [region, size] = displayPair(String(row.region), String(row.size_bucket));
     addTo(dimensionLattices.get(dimension)!, region, size, Number(row.recruiter_id),

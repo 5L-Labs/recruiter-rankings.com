@@ -71,7 +71,7 @@ ON CONFLICT (user_id) DO NOTHING;
 SQL
 
 echo "== RR-10 item 3: dimension-coverage supplement for F7BCFF75 (Cornelius Welch) =="
-# Six fixture personas with one approved review each, all eight dimensions, varied
+# Six fixture personas with one approved review each, all five categories, varied
 # dates/ratings/outcomes — brings the demo profile's every dimension over the
 # five-distinct-contributor threshold without touching converted legacy rows.
 psql "$target" -X -1 -v ON_ERROR_STOP=1 -q -f rr20-demo/seed-supplement.sql

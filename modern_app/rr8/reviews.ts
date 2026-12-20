@@ -1,14 +1,14 @@
 import type { Pool, PoolClient } from 'pg';
 import pool from '../src/lib/db';
+import { DIMENSIONS } from './categories';
 
 // Identity is a synthetic test seam, not an authentication mechanism.
 export type Actor = { userId: number; role: 'candidate' | 'moderator' };
 // Structured submission context carried over from the legacy store (RR-8).
 export const OUTCOMES = ['hired', 'declined_offer', 'ghosted', 'still_interviewing'] as const;
-// The eight review dimensions kept from the legacy seed; the store accepts any snake_case
-// name, the submission and bulk-import surfaces restrict to these.
-export const DIMENSIONS = ['candidate_understanding', 'fairness_inclusivity', 'feedback_quality', 'job_match_quality',
-  'professionalism_respect', 'responsiveness', 'role_clarity', 'timeline_management'] as const;
+// The category list (rr8/categories.json, RR-26) is the single source of truth:
+// the store accepts only categories on that list.
+export { DIMENSIONS };
 export type Rating = {
   rating: number;
   dimensions: Record<string, number>;
@@ -28,7 +28,7 @@ export function validDate(value: string) {
 function validate(input: Rating) {
   const entries = Object.entries(input.dimensions);
   if (!entries.length || ![input.rating, ...entries.map(([, v]) => v)].every(v => Number.isInteger(v) && v >= 1 && v <= 5) ||
-      entries.some(([name]) => !/^[a-z_]+$/.test(name))) throw new Error('Invalid rating');
+      entries.some(([name]) => !DIMENSIONS.includes(name))) throw new Error('Invalid rating');
   if (input.occurredAt !== undefined && !validDate(input.occurredAt)) throw new Error('Invalid occurred date');
   if (input.outcome !== undefined && !(OUTCOMES as readonly string[]).includes(input.outcome)) throw new Error('Invalid outcome');
   if (input.wouldRecommend !== undefined && typeof input.wouldRecommend !== 'boolean') throw new Error('Invalid would-recommend');
@@ -163,13 +163,13 @@ export async function anonymousFirmListing(companyId: number) {
   return listing('firm', companyId);
 }
 
-// The published aggregate: all eight dimension keys, null where a dimension is below
+// The published aggregate: every category on the list, null where a category is below
 // the five-distinct-contributor threshold. Nulls disclose nothing but "not enough
 // reviews yet"; the suppressed averages never leave this function.
 export type PublishedAggregate = {
   count: number;
   average: number;
-  dimensions: Record<(typeof DIMENSIONS)[number], number | null>;
+  dimensions: Record<string, number | null>;
 };
 
 async function listing(kind: Target['kind'], identifier: string | number) {

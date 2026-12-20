@@ -273,7 +273,7 @@ describe('moderation actions gate on the owner identity', () => {
     const hmac = (await pool.query('SELECT email_hmac FROM users WHERE id = $1', [contributor])).rows[0].email_hmac;
     const csv = [
       COLUMNS.join(','),
-      ['recruiter', 'aa11bb22', hmac, '4', '2026-10-01', 'hired', 'true', '', '', '', '', '', '4', '', ''].join(','),
+      ['recruiter', 'aa11bb22', hmac, '4', '2026-10-01', 'hired', 'true', '', '', '', '4', ''].join(','),
     ].join('\n');
     cookie(owner);
     const importUrl = await redirected(importCsvAction(form({}, { name: 'batch.csv', content: csv })));
@@ -296,6 +296,22 @@ describe('permitted paths still work for their own roles', () => {
       rating: '5', dimension_responsiveness: '5', wouldRecommend: 'yes',
     })))).toBe('/recruiter/aa11bb22?submitted=1');
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
+  });
+
+  it('ignores injected dimension fields for categories not on the list (RR-26)', async () => {
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const contributor = await registerDemoUser('Tampered Reviewer', 'reviewer');
+    cookie(contributor);
+    // A tampered form adds retired and made-up categories alongside a real one;
+    // only the categories on the list (rr8/categories.json) are read or stored.
+    expect(await redirected(submitReviewAction(form({
+      kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
+      rating: '5', dimension_responsiveness: '5', dimension_fairness_inclusivity: '1',
+      dimension_timeline_management: '3', dimension_custom_hack: '2', wouldRecommend: 'yes',
+    })))).toBe('/recruiter/aa11bb22?submitted=1');
+    const metrics = (await pool.query('SELECT dimension, score::int AS score FROM rr8_metrics ORDER BY dimension')).rows;
+    expect(metrics).toEqual([{ dimension: 'responsiveness', score: 5 }]);
   });
 });
 
@@ -369,9 +385,8 @@ describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
     expect(await anonymousListing('aa11bb22')).toEqual({
       slug: 'aa11bb22', displayName: 'Target Recruiter', count: 5, average: 4,
       dimensions: {
-        candidate_understanding: null, fairness_inclusivity: null, feedback_quality: null,
-        job_match_quality: null, professionalism_respect: null, responsiveness: 4,
-        role_clarity: null, timeline_management: null,
+        expectation_management: null, job_match_quality: null, professionalism_respect: null,
+        responsiveness: 4, role_clarity: null,
       },
     });
   });

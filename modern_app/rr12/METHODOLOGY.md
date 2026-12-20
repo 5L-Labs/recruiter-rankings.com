@@ -32,9 +32,9 @@ rule the site already applies, extended where the host required.
    marginal, market, per-dimension, per-quarter — publishes only with at least
    five distinct approved contributors. A cell that does not clear the bar is
    listed with null values: it discloses only "not enough reviews yet", the
-   same contract as a suppressed profile aggregate. All eight dimensions carry
-   cells for every cohort, null where suppressed, exactly as a profile always
-   lists all eight dimensions.
+   same contract as a suppressed profile aggregate. Every category on the list
+   carries cells for every cohort, null where suppressed, exactly as a profile
+   always lists every category.
 
 2. **Published-component drawing** (RR-10 firm rollup). A cell may draw only on
    components that publish on their own: a published recruiter's reviews for

@@ -160,14 +160,14 @@ describe('RR-12 benchmark sample', () => {
     expect(cell.reviews).toBeNull();
     expect(cell.contributors).toBeNull();
     expect(cell.average).toBe(4);
-    // Every dimension always carries cells for every cohort, null where suppressed,
-    // exactly as a profile always lists all eight dimensions.
-    cell = expectCell(report, 'dimension', 'EU', 'Enterprise', 'feedback_quality');
+    // Every category on the list always carries cells for every cohort, null where
+    // suppressed, exactly as a profile always lists every category.
+    cell = expectCell(report, 'dimension', 'EU', 'Enterprise', 'expectation_management');
     expect(cell.published).toBe(false);
     expect(cell.reviews).toBeNull();
     expect(cell.contributors).toBeNull();
     expect(cell.average).toBeNull();
-    expect(report.stats).toEqual({ published: 16, suppressed: 56, omittedSeries: 0 });
+    expect(report.stats).toEqual({ published: 16, suppressed: 32, omittedSeries: 0 });
   });
 
   it('draws quarter and dimension cells only on components that publish on their own', async () => {
@@ -226,7 +226,7 @@ describe('RR-12 benchmark sample', () => {
     // The four-scorer component never feeds, and F's lone role_clarity metric
     // never publishes either: no role_clarity cell publishes anywhere.
     expect(report.cells.some(c => c.key.dimension === 'role_clarity' && c.published)).toBe(false);
-    expect(report.stats).toEqual({ published: 16, suppressed: 49, omittedSeries: 1 });
+    expect(report.stats).toEqual({ published: 16, suppressed: 28, omittedSeries: 1 });
   });
 
   it('suppresses the contained cohort when a published pair would subtract to a below-threshold remainder', () => {
@@ -555,7 +555,7 @@ describe('RR-12 benchmark sample', () => {
     expect(summary).toContain('| EU | Enterprise | 5 reviews · 5 contributors · avg 4.00 |');
     expect(summary).toContain('| responsiveness | avg 3.00 |');
     expect(summary).toContain('Source snapshot SHA-256: `abc123`');
-    expect(summary).toContain('42 of 56 listed cells are withheld');
+    expect(summary).toContain('24 of 38 listed cells are withheld');
     expect(summary).toContain('Multi-recruiter cells publish review counts and averages, never distinct-contributor counts.');
     expect(summary).toContain('**Licensing: owner approval required.**');
     expect(summary).not.toContain('RR-RENDER');

@@ -11,8 +11,8 @@ export const metadata = { title: 'Share your experience · Synthetic Workflow De
 
 type Target = { kind: 'recruiter' | 'firm'; key: string; name: string; id: number };
 
-// Structured-only review submission: overall score plus any of the eight dimensions,
-// a date and an outcome. No free-text field exists anywhere in the flow.
+// Structured-only review submission: overall score plus any of the categories on the
+// one list, a date and an outcome. No free-text field exists anywhere in the flow.
 export default async function Submit({ searchParams }: { searchParams: Promise<{ kind?: string; key?: string; error?: string }> }) {
   const query = await searchParams;
   const user = await resolveAppSession();

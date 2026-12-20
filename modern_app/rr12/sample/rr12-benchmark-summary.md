@@ -48,14 +48,11 @@ text, roster or contact data. See METHODOLOGY.md for the disclosure rules.
 
 | dimension | score |
 |---|---|
-| candidate_understanding | avg 4.00 |
-| fairness_inclusivity | avg 3.87 |
-| feedback_quality | avg 3.64 |
+| expectation_management | avg 4.17 |
 | job_match_quality | avg 4.17 |
 | professionalism_respect | avg 4.08 |
 | responsiveness | avg 4.30 |
 | role_clarity | avg 3.90 |
-| timeline_management | avg 4.17 |
 
 ## Quarterly
 
@@ -66,7 +63,7 @@ text, roster or contact data. See METHODOLOGY.md for the disclosure rules.
 
 ## Suppression
 
-95 of 155 listed cells are withheld and 7 quarterly series withheld entirely. A withheld cell spans fewer than five distinct approved contributors, or removing it keeps some pair of published cohorts from being subtracted into a below-threshold remainder. Withheld cells carry no values.
+58 of 104 listed cells are withheld and 7 quarterly series withheld entirely. A withheld cell spans fewer than five distinct approved contributors, or removing it keeps some pair of published cohorts from being subtracted into a below-threshold remainder. Withheld cells carry no values.
 
 ## Methodology and licensing
 
