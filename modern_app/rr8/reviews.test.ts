@@ -212,6 +212,30 @@ describe('RR-8 owned review persistence', () => {
     await quarantine(moderator, candidates[0].userId, 'synthetic rr-28 trait check');
     expect((await publishedTopTraits()).has(recruiter)).toBe(false);
   });
+  it('stops counting a removed review toward the top trait (RR-28)', async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      ids.push(await submit(candidates[i], recruiter, { rating: 4, dimensions: { responsiveness: 4 } }));
+      await moderate(moderator, ids[i], 'approve');
+    }
+    expect((await publishedTopTraits()).get(recruiter)).toEqual({ dimension: 'responsiveness', average: 4 });
+    // Removing one review drops its contributor below the five-distinct threshold.
+    await moderate(moderator, ids[0], 'remove');
+    expect((await publishedTopTraits()).has(recruiter)).toBe(false);
+  });
+  it('stops counting a superseded edit toward the top trait until it is approved again (RR-28)', async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      ids.push(await submit(candidates[i], recruiter, { rating: 4, dimensions: { responsiveness: 4 } }));
+      await moderate(moderator, ids[i], 'approve');
+    }
+    expect((await publishedTopTraits()).get(recruiter)).toEqual({ dimension: 'responsiveness', average: 4 });
+    // An edit demotes the slot back to pending, so the contributor no longer counts.
+    await edit(candidates[0], ids[0], { rating: 3, dimensions: { responsiveness: 3 } });
+    expect((await publishedTopTraits()).has(recruiter)).toBe(false);
+    await moderate(moderator, ids[0], 'approve');
+    expect((await publishedTopTraits()).get(recruiter)).toEqual({ dimension: 'responsiveness', average: 3.8 });
+  });
   it('rejects a rating for a category not on the list', async () => {
     // RR-26: the list (rr8/categories.json) is the single source of truth — the store
     // accepts nothing outside it: not a new snake_case name, not a retired legacy one.

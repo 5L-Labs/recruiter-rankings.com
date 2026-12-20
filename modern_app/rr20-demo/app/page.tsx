@@ -134,22 +134,25 @@ export default async function Directory({ searchParams }: { searchParams: Promis
         <span className="section-count">{total} {total === 1 ? 'LISTING' : 'LISTINGS'}</span>
       </div>
       <div className="cards">
-        {entries.map(entry => <Link className="card" key={`${entry.kind}-${entry.key}`} href={`/${entry.kind}/${encodeURIComponent(entry.key)}`}>
+        {entries.map(entry => {
+          const badge = entry.kind === 'recruiter' && entry.verification === 'linkedin' ? <span className="badge verified">Verified owner</span>
+            : entry.kind === 'recruiter' && entry.verification === 'moderator' ? <span className="badge verified">Verified by moderator</span>
+            : null;
+          return <Link className="card" key={`${entry.kind}-${entry.key}`} href={`/${entry.kind}/${encodeURIComponent(entry.key)}`}>
           <Avatar name={entry.name} kind={entry.kind}/>
           <div>
             <h3>{entry.name}</h3>
             <p className="card-meta">{cardMeta(entry.kind, entry.subtitle, entry.region, entry.size)}</p>
             {entry.average !== undefined
               ? <div className="card-signal">
-                  {entry.kind === 'recruiter' && entry.verification === 'linkedin' && <span className="badge verified">Verified owner</span>}
-                  {entry.kind === 'recruiter' && entry.verification === 'moderator' && <span className="badge verified">Verified by moderator</span>}
+                  {badge}
                   <span className="score">{entry.average.toFixed(1)} / 5</span>
                   <span className="muted">· {entry.count} contributions</span>
                 </div>
-              : <p className="awaiting">Awaiting 5 reviews</p>}
+              : <div className="card-signal">{badge}<span className="awaiting">Awaiting 5 reviews</span></div>}
             {entry.topTrait && <span className="trait-chip">Strong on {DIMENSION_LABELS[entry.topTrait.dimension].toLowerCase()}</span>}
           </div>
-        </Link>)}
+        </Link>;})}
       </div>
       {entries.length === 0 && <div className="empty-state">
         <p className="empty">No fictional listings match those filters. Try another name or clear a filter.</p>
