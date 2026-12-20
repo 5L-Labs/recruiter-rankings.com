@@ -50,8 +50,15 @@ export async function registerRecruiterListing({ user, name, region, firmId, fir
     }
     if (!recruiterRow) throw new Error('Slug collision; try again');
     const recruiterId = Number(recruiterRow.id);
-    const claim = await client.query(`INSERT INTO profile_claims (user_id, recruiter_id, verification_method, created_at, updated_at)
-      VALUES ($1, $2, 'li', now(), now()) RETURNING id`, [user.userId, recruiterId]);
+    // The claim records how identity was established at registration (RR-15
+    // follow-up): a real Clerk sign-in backs the claim with a linked identity
+    // provider (LinkedIn — the RR-7 registration invariant: the LinkedIn URL and
+    // the sign-in identity travel together), so it can later badge as
+    // LinkedIn-verified. The demo sign-in path sets no clerk id, so its claims
+    // carry NULL and rest on the moderator's judgment alone. Sign-in still never
+    // proves ownership by itself — the moderator approval does.
+    const claim = await client.query(`INSERT INTO profile_claims (user_id, recruiter_id, verification_method, identity_provider, created_at, updated_at)
+      VALUES ($1, $2, 'li', $3, now(), now()) RETURNING id`, [user.userId, recruiterId, user.clerkUserId ? 'linkedin' : null]);
     const claimId = Number(claim.rows[0].id);
     await audit(client, 'claim_submitted', user.userId, claimId, { recruiterId, name: trimmedName, slug });
     return { slug, recruiterId, claimId };
@@ -76,11 +83,15 @@ export async function decideClaim(user: SessionUser, claimId: number, decision: 
   });
 }
 
-export type ClaimRow = { claimId: number; recruiterId: number; recruiterName: string; slug: string; claimantName: string; submittedAt: Date };
+export type ClaimRow = { claimId: number; recruiterId: number; recruiterName: string; slug: string; claimantName: string;
+  // The identity provider behind the claim, if any (RR-15 follow-up): 'linkedin'
+  // when registration went through a real Clerk sign-in, null on the demo path.
+  identityProvider: string | null;
+  submittedAt: Date };
 // Pending ownership claims awaiting a moderator decision.
 export async function pendingClaims(): Promise<ClaimRow[]> {
   const result = await pool.query(`SELECT c.id::int AS claim_id, c.recruiter_id::int AS recruiter_id, r.name AS recruiter_name,
-    r.public_slug AS slug, c.created_at AS submitted_at, COALESCE(p.display_name, 'user ' || c.user_id::text) AS claimant_name
+    r.public_slug AS slug, c.created_at AS submitted_at, c.identity_provider, COALESCE(p.display_name, 'user ' || c.user_id::text) AS claimant_name
     FROM profile_claims c
     JOIN recruiters r ON r.id = c.recruiter_id
     LEFT JOIN rr20_demo_profiles p ON p.user_id = c.user_id
@@ -91,6 +102,7 @@ export async function pendingClaims(): Promise<ClaimRow[]> {
     recruiterName: String(row.recruiter_name),
     slug: String(row.slug),
     claimantName: String(row.claimant_name),
+    identityProvider: row.identity_provider ? String(row.identity_provider) : null,
     submittedAt: row.submitted_at as Date,
   }));
 }

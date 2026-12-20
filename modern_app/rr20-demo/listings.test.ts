@@ -15,7 +15,7 @@ let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n, role_clarity: n } });
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
 });
@@ -50,7 +50,7 @@ describe('threshold on every public surface', () => {
   it('hides aggregates below five distinct approved contributors everywhere at once', async () => {
     await approveFirst('recruiter', 4);
     await approveFirst('firm', 4);
-    const meta = { verified: false };
+    const meta = { verified: false, verification: null };
     const hiddenProfile = { slug: SLUG, displayName: 'Synthetic Name', meta };
     expect(await publicRecruiterProfile(SLUG)).toEqual(hiddenProfile);
     expect(await publicFirmProfile(firmId)).toEqual({ id: firmId, displayName: 'Synthetic Firm' });
@@ -60,7 +60,7 @@ describe('threshold on every public surface', () => {
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ name: 'Synthetic Name', verified: false });
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).not.toHaveProperty('average');
     expect((await directoryEntries({ q: 'synthetic firm' })).entries).toEqual([
-      { kind: 'firm', key: String(firmId), name: 'Synthetic Firm', subtitle: 'Recruiting firm', verified: true },
+      { kind: 'firm', key: String(firmId), name: 'Synthetic Firm', subtitle: 'Recruiting firm', verified: true, verification: null },
     ]);
     expect(await sitemapEntries()).toContainEqual({ kind: 'recruiter', key: SLUG });
     expect(await sitemapEntries()).toContainEqual({ kind: 'firm', key: String(firmId) });
@@ -79,9 +79,47 @@ describe('threshold on every public surface', () => {
   it('reflects verification and firm membership in profile metadata', async () => {
     await pool.query(`UPDATE recruiters SET verified_at = now(), region = 'EU', company_id = $1 WHERE public_slug = $2`, [firmId, SLUG]);
     const profile = await publicRecruiterProfile(SLUG);
-    expect(profile?.meta).toEqual({ region: 'EU', verified: true, companyName: 'Synthetic Firm', firmId });
+    // A legacy verified_at marker (the old LinkedIn verification flow) reads as
+    // LinkedIn-verified even with no claim in the new store.
+    expect(profile?.meta).toEqual({ region: 'EU', verified: true, verification: 'linkedin', companyName: 'Synthetic Firm', firmId });
     await pool.query('UPDATE recruiters SET verified_at = NULL WHERE public_slug = $1', [SLUG]);
-    expect((await publicRecruiterProfile(SLUG))?.meta).toEqual({ region: 'EU', verified: false, companyName: 'Synthetic Firm', firmId });
+    expect((await publicRecruiterProfile(SLUG))?.meta).toEqual({ region: 'EU', verified: false, verification: null, companyName: 'Synthetic Firm', firmId });
+  });
+
+  // Inserts an ownership claim directly, the way a decided registration leaves it:
+  // approve sets profile_claims.verified_at and recruiters.verified_at together
+  // (see decideClaim), and identityProvider decides whether the badge reads as a
+  // LinkedIn identity or the moderator's judgment alone.
+  async function approvedClaim(recruiter: number, identityProvider: string | null) {
+    await pool.query(`INSERT INTO profile_claims (user_id, recruiter_id, verification_method, identity_provider, verified_at, created_at, updated_at)
+      VALUES ($1, $2, 'li', $3, now(), now(), now())`, [candidates[0].userId, recruiter, identityProvider]);
+    await pool.query('UPDATE recruiters SET verified_at = now() WHERE id = $1', [recruiter]);
+  }
+
+  it('labels the verification badge from the claim evidence, not just verified_at', async () => {
+    const rid = await recruiterId();
+    // A current approved claim with a LinkedIn identity provider wins outright.
+    await approvedClaim(rid, 'linkedin');
+    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: 'linkedin' });
+    // ...on the directory card too; firm rollup cards carry no verification badge.
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ verified: true, verification: 'linkedin' });
+    expect((await directoryEntries()).entries.find(entry => entry.kind === 'firm')).toMatchObject({ verified: true, verification: null });
+
+    // An approved claim with no identity provider rests on the moderator alone.
+    await pool.query('DELETE FROM profile_claims');
+    await pool.query('UPDATE recruiters SET verified_at = NULL WHERE id = $1', [rid]);
+    await approvedClaim(rid, null);
+    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: 'moderator' });
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ verification: 'moderator' });
+
+    // A revoked claim falls back to the legacy marker; with neither, unverified.
+    await pool.query('DELETE FROM profile_claims');
+    await pool.query('UPDATE recruiters SET verified_at = NULL WHERE id = $1', [rid]);
+    await pool.query(`INSERT INTO profile_claims (user_id, recruiter_id, verification_method, identity_provider, revoked_at, created_at, updated_at)
+      VALUES ($1, $2, 'li', NULL, now(), now(), now())`, [candidates[0].userId, rid]);
+    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: false, verification: null });
+    await pool.query('UPDATE recruiters SET verified_at = now() WHERE id = $1', [rid]);
+    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: 'linkedin' });
   });
 });
 

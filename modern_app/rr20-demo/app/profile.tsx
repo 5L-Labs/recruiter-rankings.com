@@ -3,7 +3,7 @@ import { DIMENSION_LABELS } from '../labels';
 import { DIMENSIONS } from '../../rr8/reviews';
 import type { QuarterlyTrend } from '../../rr8/trends';
 import type { PublishedReply } from '../../rr8/replies';
-import { REPLY_MIN, REPLY_MAX } from '../../rr8/replies';
+import { REPLY_KINDS, REPLY_KIND_LABELS } from '../../rr8/replies';
 import type { PublicProfile } from '../listings';
 import type { SessionUser } from '../session';
 import type { OwnerPanel } from '../replies';
@@ -55,9 +55,11 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
           {meta?.region && <> · {meta.region}</>}
         </p>
         <p style={{ margin: '8px 0 0' }}>
-          {kind === 'Recruiter' && (meta?.verified
+          {kind === 'Recruiter' && (meta?.verification === 'linkedin'
             ? <span className="badge verified">VERIFIED OWNER</span>
-            : <span className="badge">OWNERSHIP NOT VERIFIED YET</span>)}
+            : meta?.verification === 'moderator'
+              ? <span className="badge verified">Moderator Approved (No IDP)</span>
+              : <span className="badge">OWNERSHIP NOT VERIFIED YET</span>)}
           {kind === 'Recruiter' && meta?.companyName && meta?.firmId && <> <Link className="badge" href={`/firm/${meta.firmId}`}>{meta.companyName} ↗</Link></>}
         </p>
       </div>
@@ -90,16 +92,20 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
                     ? <div key={cell.label}><dt>{cell.label}</dt><dd className="pending">Not enough reviews yet</dd></div>
                     : <div key={cell.label}><dt>{cell.label}</dt><dd>{cell.average.toFixed(1)} <small>/ 5 · {cell.contributors} contributions</small></dd></div>)}</dl>}
           </>}
-        {/* RR-15: the only public free text on the site — the verified owner's own
-            approved statements, rendered with no per-review anchor. */}
+        {/* RR-15: the owner's own approved statements, rendered with no
+            per-review anchor. There is no free text here either (the RR-20
+            charter: none on any public surface): each statement is one of the
+            three fixed response types, identical wording for every owner who
+            picks it — so a statement can never quote, echo or identify the
+            private experience it answers. */}
         {kind === 'Recruiter' && replies && replies.length > 0 && <>
           <div className="divider"/>
           <h3 className="breakdown-title">Response from the recruiter</h3>
-          {replies.map(reply => <blockquote className="reply" key={`${reply.createdAt}-${reply.body.slice(0, 24)}`}>
-            <p>{reply.body}</p>
+          {replies.map(reply => <blockquote className="reply" key={`${reply.createdAt}-${reply.kind}`}>
+            <p>{REPLY_KIND_LABELS[reply.kind]}</p>
             <footer>— {profile.displayName} · {reply.createdAt.slice(0, 10)}</footer>
           </blockquote>)}
-          <p style={{ color: 'var(--ink-3)', fontSize: 11, margin: '10px 0 0' }}>Moderator-approved statements from the verified listing owner. Responses never quote or reveal individual reviews.</p>
+          <p style={{ color: 'var(--ink-3)', fontSize: 11, margin: '10px 0 0' }}>Moderator-approved statements from the verified listing owner. Each statement is one of three fixed response types; responses never quote or reveal individual reviews.</p>
         </>}
         {/* The prominent review call to action: reviewers go straight to the form;
             everyone else signs in first and lands back on the same form. */}
@@ -120,37 +126,40 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
     {/* RR-15 owner panel: the verified owner sees the published feedback about their
         listing reduced to the quarter each review arrived in — a rating, an exact
         date, an outcome or a recommendation would identify its contributor to the
-        subject, so none of those are shown. The review id exists only inside the
-        reply form's hidden input (element ids stay positional; the React key
-        never reaches the DOM) and rows are ordered by quarter then id, never
-        by the review date, so row alignment cannot be matched against
-        placement records. Below the publication
-        threshold the panel shows nothing at all. Sign-in alone, or a verified
-        claim on a different listing, never renders this. */}
+        subject, so none of those are shown. Quarters holding fewer than five
+        published reviews fold into one "Earlier" bucket, and each row carries an
+        opaque form reference (never a review id: element ids stay positional and
+        the React key never reaches the DOM); rows are ordered by quarter then id,
+        never by the review date, so row alignment cannot be matched against
+        placement records. Below the publication threshold the panel shows
+        nothing at all. Sign-in alone, or a verified claim on a different listing,
+        never renders this. */}
     {ownerPanel && <section className="panel owner-panel">
       <div className="eyebrow muted">YOUR LISTING · RIGHT OF REPLY</div>
       <h2>Respond to your feedback</h2>
-      <p className="hint">Feedback about your listing publishes in aggregate once at least five distinct approved contributors exist. You see the quarter each published review arrived in — never who wrote it, what they scored, or when exactly. Responses wait for a moderator, cannot quote private feedback, and appear on your profile without linking any individual review.</p>
+      <p className="hint">Feedback about your listing publishes in aggregate once at least five distinct approved contributors exist. You see the quarter each published review arrived in — never who wrote it, what they scored, or when exactly. A response is one of three fixed statements, waits for a moderator, and appears on your profile without linking any individual review. Anything more you want to say to the moderators goes through <Link href="/feedback">private feedback</Link>.</p>
       {ownerPanel.repliesPending > 0 && <p><span className="badge pending">{ownerPanel.repliesPending} RESPONSE{ownerPanel.repliesPending === 1 ? '' : 'S'} WAITING FOR MODERATION</span></p>}
       {!ownerPanel.publishes && <p className="empty">Your listing does not publish feedback yet — the privacy threshold is at least five distinct approved contributors. Reply slots open here once it publishes; a response you already sent waits in the moderation queue meanwhile.</p>}
-      {ownerPanel.reviews.map((review, index) => <div className="owner-review" key={review.reviewId}>
+      {ownerPanel.reviews.map((review, index) => <div className="owner-review" key={review.token}>
         <div className="owner-review-head">
           <span className="badge">PUBLISHED FEEDBACK · {review.quarter}</span>
         </div>
         {review.replies.map(reply => <div className="owner-reply" key={reply.replyId}>
-          <p className="reply-quote">“{reply.body}”</p>
+          <p className="reply-quote">“{REPLY_KIND_LABELS[reply.kind]}”</p>
           {reply.status === 'pending' && <span className="badge pending">PENDING MODERATION</span>}
           {reply.status === 'approved' && <span className="badge verified">PUBLIC ON YOUR PROFILE</span>}
           {reply.status === 'hidden' && <span className="badge hidden">HIDDEN BY MODERATION</span>}
           {reply.status === 'removed' && <span className="badge removed">REMOVED BY MODERATION</span>}
         </div>)}
         {!review.replies.some(reply => reply.status !== 'removed') && <form className="mini-form" action={submitReplyAction}>
-          <input type="hidden" name="reviewId" value={review.reviewId}/>
+          <input type="hidden" name="token" value={review.token}/>
           <input type="hidden" name="slug" value={slug}/>
           <div className="field" style={{ flex: '1 1 260px', margin: 0 }}>
             <label htmlFor={`reply-${index}`}>YOUR RESPONSE</label>
-            <textarea id={`reply-${index}`} name="body" required minLength={REPLY_MIN} maxLength={REPLY_MAX} rows={2}
-              placeholder="A general response to this feedback — never one that could identify a candidate."/>
+            <select id={`reply-${index}`} name="kind" required defaultValue="">
+              <option value="" disabled>Pick one…</option>
+              {REPLY_KINDS.map(replyKind => <option key={replyKind} value={replyKind}>{REPLY_KIND_LABELS[replyKind]}</option>)}
+            </select>
           </div>
           <button type="submit" className="button-primary">Send response</button>
         </form>}

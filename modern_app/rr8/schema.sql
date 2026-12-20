@@ -88,7 +88,10 @@ CREATE TABLE rr8_replies (
   id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   review_id bigint NOT NULL REFERENCES rr8_reviews(id) ON DELETE CASCADE,
   author_id bigint NOT NULL REFERENCES users(id),
-  body text NOT NULL,
+  -- No free text: exactly one of the three fixed response types (REPLY_KINDS in
+  -- rr8/replies.ts). The store validates first; this CHECK is the backstop for
+  -- direct writes — a database row can never carry anything a response type is not.
+  kind text NOT NULL CHECK (kind IN ('mischaracterization', 'disagree', 'extenuating_circumstances')),
   status text NOT NULL CHECK (status IN ('pending', 'approved', 'hidden', 'removed')),
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
@@ -99,6 +102,13 @@ CREATE INDEX ON rr8_replies (status);
 -- owner can write a better response after a moderator removes the first.
 CREATE UNIQUE INDEX rr8_replies_one_live_per_review
   ON rr8_replies (review_id, author_id) WHERE status <> 'removed';
+-- Opaque form references for the owner reply panel (see replyTokens in
+-- rr8/replies.ts): one stable random token per answerable review, resolved back to
+-- the review inside the submission transaction. A reference, never a permission.
+CREATE TABLE rr8_reply_tokens (
+  review_id bigint PRIMARY KEY REFERENCES rr8_reviews(id) ON DELETE CASCADE,
+  token text NOT NULL UNIQUE
+);
 -- Moderator decisions on replies. Mirrors rr8_moderation_decisions: the log row has
 -- no FK on its subject so the history survives a reply hard-delete (the parent
 -- review's permanent delete cascades the reply away; the decision log stays).

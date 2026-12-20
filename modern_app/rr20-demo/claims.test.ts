@@ -9,7 +9,7 @@ let recruiterRole: SessionUser;
 let moderator: SessionUser;
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
 });
@@ -52,12 +52,25 @@ describe('RR-7 recruiter registration', () => {
     expect(slug).toMatch(/^[0-9a-f]{8}$/);
     const recruiter = (await pool.query('SELECT name, region, verified_at, linkedin_url FROM recruiters WHERE id = $1', [recruiterId])).rows[0];
     expect(recruiter).toMatchObject({ name: 'Alex Rivera', region: 'US', verified_at: null });
-    const claim = (await pool.query('SELECT user_id::int AS user_id, verification_method, verified_at, revoked_at FROM profile_claims WHERE id = $1', [claimId])).rows[0];
-    expect(claim).toMatchObject({ user_id: recruiterRole.userId, verification_method: 'li', verified_at: null, revoked_at: null });
+    const claim = (await pool.query('SELECT user_id::int AS user_id, verification_method, identity_provider, verified_at, revoked_at FROM profile_claims WHERE id = $1', [claimId])).rows[0];
+    // The demo sign-in path carries no identity provider (only a real Clerk session
+    // sets a clerk id), so the claim rests on the moderator's judgment alone.
+    expect(claim).toMatchObject({ user_id: recruiterRole.userId, verification_method: 'li', identity_provider: null, verified_at: null, revoked_at: null });
     const audit = (await pool.query('SELECT action, actor_id::int AS actor_id, subject_type, subject_id::int AS subject_id FROM rr8_audit_actions ORDER BY id')).rows[0];
     expect(audit).toEqual({ action: 'claim_submitted', actor_id: recruiterRole.userId, subject_type: 'ProfileClaim', subject_id: claimId });
     const queue = await pendingClaims();
-    expect(queue).toEqual([{ claimId, recruiterId, recruiterName: 'Alex Rivera', slug, claimantName: 'user ' + recruiterRole.userId, submittedAt: expect.any(Date) }]);
+    expect(queue).toEqual([{ claimId, recruiterId, recruiterName: 'Alex Rivera', slug, claimantName: 'user ' + recruiterRole.userId, identityProvider: null, submittedAt: expect.any(Date) }]);
+  });
+
+  it('records the identity provider when registration went through a real Clerk sign-in', async () => {
+    // A Clerk-authenticated session carries the provider id; the moderator sees
+    // "VERIFIED OWNER" evidence instead of "Moderator Approved (No IDP)".
+    const signedIn = { ...recruiterRole, clerkUserId: 'user_demoClerk' } as SessionUser;
+    const { claimId } = await registerRecruiterListing(registration({ user: signedIn }));
+    const claim = (await pool.query('SELECT identity_provider FROM profile_claims WHERE id = $1', [claimId])).rows[0];
+    expect(claim.identity_provider).toBe('linkedin');
+    const queue = await pendingClaims();
+    expect(queue).toEqual([{ claimId, recruiterId: expect.any(Number), recruiterName: 'Alex Rivera', slug: expect.stringMatching(/^[0-9a-f]{8}$/), claimantName: 'user ' + recruiterRole.userId, identityProvider: 'linkedin', submittedAt: expect.any(Date) }]);
   });
 
   it('reuses an existing firm case-insensitively, or creates the firm, and accepts all regions', async () => {

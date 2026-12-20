@@ -16,7 +16,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
 import { insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, permanentlyDelete, submit, type Actor } from '../rr8/reviews';
-import { moderateReply, submitReply } from '../rr8/replies';
+import { moderateReply, replyTokens, submitReply } from '../rr8/replies';
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { replaySha256 } from './replay-moderation-log';
 import type { ModerationLogCapture } from './capture-moderation-log';
@@ -94,7 +94,7 @@ beforeAll(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'rr11-replay-'));
   // The live store needs the schema too (a standalone run of this file must not
   // depend on other files having applied it).
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
 }, 120_000);
 
@@ -554,8 +554,8 @@ it('replays a post-backup recruiter-response hide and still replays pre-RR-15 /1
     const extraReview = await submit({ userId: Number(extra.rows[0].id), role: 'candidate' }, recruiter, score(4));
     await moderate(moderator, extraReview, 'approve');
   }
-  const reply = await submitReply({ userId: Number(users.rows[1].id) }, review,
-    'We confirm every milestone in writing.');
+  const token = (await replyTokens([review])).get(review)!;
+  const reply = await submitReply({ userId: Number(users.rows[1].id) }, token, 'extenuating_circumstances');
   await moderateReply(moderator, reply, 'approve');
   expect([review, reply]).toEqual([1, 1]); // ids match the mirrors below
   // Same-millisecond hazard: keep the pre-backup approval out of the capture
@@ -601,8 +601,8 @@ INSERT INTO rr8_metrics (review_id, dimension, score) VALUES
   (4, 'responsiveness', 4), (5, 'responsiveness', 4);
 INSERT INTO rr8_moderation_decisions (id, review_id, moderator_id, decision, decided_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 3, 'approve', now() - interval '3 minutes');
-INSERT INTO rr8_replies (id, review_id, author_id, body, status)
-  OVERRIDING SYSTEM VALUE VALUES (1, 1, 2, 'We confirm every milestone in writing.', 'approved');
+INSERT INTO rr8_replies (id, review_id, author_id, kind, status)
+  OVERRIDING SYSTEM VALUE VALUES (1, 1, 2, 'extenuating_circumstances', 'approved');
 INSERT INTO rr8_reply_decisions (id, reply_id, moderator_id, decision, decided_at)
   OVERRIDING SYSTEM VALUE VALUES (1, 1, 3, 'approve', now() - interval '2 minutes');
 SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
@@ -640,7 +640,7 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
           WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
       GROUP BY s.recruiter_id HAVING COUNT(DISTINCT s.contributor_id) >= 5
     )
-    SELECT rep.body
+    SELECT rep.kind
     FROM rr8_replies rep
     JOIN rr8_reviews r ON r.id = rep.review_id AND r.status = 'approved'
     JOIN rr8_slots s ON s.id = r.slot_id AND s.current_review_id = r.id
@@ -660,7 +660,7 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
   const { url: hideUrl, mirrorPool: hidePool } = await createMirror('rr_reply_test');
   try {
     expect((await publicReplies(hidePool)).rows)
-      .toEqual([{ body: 'We confirm every milestone in writing.' }]); // the resurrection
+      .toEqual([{ kind: 'extenuating_circumstances' }]); // the resurrection
     const { stdout } = await spawnCli(replayScript, ['--log', logPath, '--actor', '3'], hideUrl);
     expect(stdout).toContain('inserted 0 decisions, 1 reply decisions, 0 quarantines, 1 audit actions');
     expect(stdout).toContain('re-applied 0 status updates, 0 demotions, 0 deletions, 1 reply status updates');
@@ -725,8 +725,8 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
     await spawnCli(replayScript, ['--log', orphanPath, '--actor', '3'], seqUrl);
     // Review 2 has no live response (one per review+author), so the probe can
     // insert there; what matters is only the id the sequence hands out.
-    const next = await seqPool.query(`INSERT INTO rr8_replies (review_id, author_id, body, status)
-      VALUES (2, 2, 'A new response after the restore.', 'pending') RETURNING id`);
+    const next = await seqPool.query(`INSERT INTO rr8_replies (review_id, author_id, kind, status)
+      VALUES (2, 2, 'extenuating_circumstances', 'pending') RETURNING id`);
     expect(Number(next.rows[0].id)).toBeGreaterThan(7);
   } finally {
     await seqPool.end();

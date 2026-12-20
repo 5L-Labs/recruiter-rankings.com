@@ -12,6 +12,15 @@
 --     count, reversible to public), and one removed (gone from every public surface;
 --     its decision history stays in the audit trail).
 --
+-- A response is one of the three fixed types (RR-15 follow-up): the owner picks
+-- mischaracterization / disagree / extenuating_circumstances and the database
+-- stores the label, never free text — so the seed mirrors the store exactly
+-- (rr8/replies.ts REPLY_KINDS). The six rows use all three types.
+--
+-- The claim here deliberately carries no identity provider (identity_provider
+-- NULL): it stands in for a claim approved on the moderator's judgment alone, so
+-- the listing badges as Moderator Approved (No IDP) rather than LinkedIn-verified.
+--
 -- Decisions and audit rows mirror exactly what rr8/replies.ts moderateReply writes
 -- (approve/hide/remove with notes {review_id, author_id}), so the demo database is
 -- indistinguishable from one where a moderator really clicked through those states.
@@ -83,16 +92,16 @@ WITH targets AS (
   JOIN recruiters r ON r.id = s.recruiter_id AND r.public_slug = 'F7BCFF75'
   WHERE rev.status = 'approved'
 ), inserted AS (
-  INSERT INTO rr8_replies (review_id, author_id, body, status, created_at)
-  SELECT t.review_id, o.author_id, p.body, p.status, now() - (p.days_ago * interval '1 day')
+  INSERT INTO rr8_replies (review_id, author_id, kind, status, created_at)
+  SELECT t.review_id, o.author_id, p.kind, p.status, now() - (p.days_ago * interval '1 day')
   FROM (VALUES
-    (1, 21, 'approved', 'Thank you for the detailed account. The timeline pressure on that search came from the client side, and we should have set clearer expectations up front. We now confirm every stage in writing before a first interview is scheduled.'),
-    (2, 18, 'approved', 'We appreciate the honest feedback. The communication gap you describe was ours to fix, and this account now has a named point of contact from the very first call.'),
-    (3, 12, 'approved', 'Fair points throughout. We have since rebuilt the intake process for this role family, and every shortlisted candidate now hears a decision within five business days of the final conversation.'),
-    (4,  5, 'pending',  'Thank you for sharing this. The schedule you describe reflects the client''s final revision rather than our original plan, and we are reviewing how we notify candidates when a process changes mid-search.'),
-    (5,  9, 'hidden',   'We read this differently: our records show three documented follow-ups in the same week. We are happy to walk any candidate through that timeline directly.'),
-    (6, 30, 'removed',  'This reads like it comes from one specific candidate on a shortlist we can name, and we would welcome a direct conversation about the details.')
-  ) AS p(n, days_ago, status, body)
+    (1, 21, 'approved', 'extenuating_circumstances'),
+    (2, 18, 'approved', 'disagree'),
+    (3, 12, 'approved', 'mischaracterization'),
+    (4,  5, 'pending',  'extenuating_circumstances'),
+    (5,  9, 'hidden',   'disagree'),
+    (6, 30, 'removed',  'mischaracterization')
+  ) AS p(n, days_ago, status, kind)
   JOIN targets t ON t.n = p.n
   CROSS JOIN rr15_owner o
   RETURNING id, review_id, author_id

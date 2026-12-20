@@ -101,7 +101,8 @@ export default async function Directory({ searchParams }: { searchParams: Promis
             <h3>{entry.name}</h3>
             <p>{entry.subtitle}</p>
             <p style={{ margin: '8px 0 0' }}>
-              {entry.kind === 'recruiter' && entry.verified && <span className="badge verified" style={{ marginRight: 6 }}>VERIFIED OWNER</span>}
+              {entry.kind === 'recruiter' && entry.verification === 'linkedin' && <span className="badge verified" style={{ marginRight: 6 }}>VERIFIED OWNER</span>}
+              {entry.kind === 'recruiter' && entry.verification === 'moderator' && <span className="badge verified" style={{ marginRight: 6 }}>Moderator Approved (No IDP)</span>}
               {entry.average !== undefined
                 ? <span className="score">{entry.average.toFixed(1)} / 5 <small style={{ color: 'var(--ink-3)', fontWeight: 400 }}>· {entry.count} contributions</small></span>
                 : <span className="badge">NOT ENOUGH REVIEWS YET</span>}

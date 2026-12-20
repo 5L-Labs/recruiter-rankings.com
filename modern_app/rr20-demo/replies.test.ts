@@ -1,11 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
-import { publishedReplies } from '../rr8/replies';
+import { publishedReplies, replyTokens, REPLY_KINDS } from '../rr8/replies';
 import { SESSION_COOKIE, sessionValue } from './session';
 import {
   signInAction, registerRecruiterAction, decideClaimAction, submitReviewAction,
-  moderateReviewAction, submitReplyAction, moderateReplyAction, submitIntakeAction,
+  moderateReviewAction, submitReplyAction, moderateReplyAction,
 } from './actions';
 import { ownerReplyPanel, replyQueue } from './replies';
 import { dashboardCounts } from './moderation';
@@ -63,7 +63,7 @@ vi.mock('next/headers', () => ({
 
 beforeAll(async () => {
   await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests CASCADE');
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./rr9-schema.sql', import.meta.url), 'utf8'));
@@ -158,6 +158,13 @@ async function publishListing(listing: Listing, count = 5): Promise<number[]> {
   for (let i = 0; i < count; i++) reviewIds.push(await approvedReview(listing, `Riley Reviewer ${i + 1}`));
   return reviewIds;
 }
+// The opaque reference the owner panel renders for this review — exactly what the
+// reply form would carry.
+async function tokenFor(reviewId: number): Promise<string> {
+  const token = (await replyTokens([reviewId])).get(reviewId);
+  if (!token) throw new Error(`no reference ensured for review ${reviewId}`);
+  return token;
+}
 
 describe('RR-15 right-of-reply at the app boundary', () => {
   it('walks the whole flow: owner replies, moderation publishes, hide and unhide count', async () => {
@@ -166,9 +173,11 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     const reviewId = await approvedReview(listing, 'Riley Reviewer');   // the sixth: the one the owner answers
     const path = `/recruiter/${listing.slug}`;
 
-    // The verified owner answers; the reviewer identity never reaches the owner panel.
+    // The verified owner answers with one of the three fixed types; the reviewer
+    // identity never reaches the owner panel.
     cookie(listing.ownerId);
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'We have tightened our process since this experience and now confirm every milestone in writing.' })))).toBe(`${path}?replied=1`);
+    expect(await redirected(submitReplyAction(form({ token: await tokenFor(reviewId), slug: listing.slug, kind: 'disagree' }))))
+      .toBe(`${path}?replied=1`);
     expect(await publishedReplies(listing.slug)).toEqual([]);
     const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
     expect(panel).toMatchObject({ publishes: true, repliesPending: 1 });
@@ -184,7 +193,7 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect(reviewerId).toBeGreaterThan(0);
     const queue = await replyQueue();
     expect(queue).toHaveLength(1);
-    expect(queue[0]).toMatchObject({ status: 'pending', listingSlug: listing.slug, authorName: 'Quinn Owner' });
+    expect(queue[0]).toMatchObject({ status: 'pending', listingSlug: listing.slug, authorName: 'Quinn Owner', kind: 'disagree' });
     expect(JSON.stringify(queue)).not.toContain('Riley Reviewer');
 
     // The owner moderator approves; the statement goes public profile-level.
@@ -220,26 +229,27 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     const path = `/recruiter/${listing.slug}`;
 
     // Signed out, wrong role, and unverified owners all stop at the action boundary.
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'Not signed in.' }))))
+    const token = await tokenFor(reviewId);
+    expect(await redirected(submitReplyAction(form({ token, slug: listing.slug, kind: 'disagree' }))))
       .toBe(errorUrl(path, 'Sign in first'));
     const reviewer = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
     cookie(reviewer);
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'I am the reviewer.' }))))
+    expect(await redirected(submitReplyAction(form({ token, slug: listing.slug, kind: 'disagree' }))))
       .toBe(errorUrl(path, 'Your account cannot do that'));
     const moderator = await seedOwnerModerator();
     cookie(moderator);
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'I am the moderator.' }))))
+    expect(await redirected(submitReplyAction(form({ token, slug: listing.slug, kind: 'disagree' }))))
       .toBe(errorUrl(path, 'Your account cannot do that'));
     // A verified owner of a different listing cannot answer this one; an unverified
     // owner of this one (claim pending) cannot either.
     cookie(other.ownerId);
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'Wrong listing.' }))))
+    expect(await redirected(submitReplyAction(form({ token, slug: listing.slug, kind: 'disagree' }))))
       .toBe(errorUrl(path, 'Forbidden'));
     await redirected(signInAction(form({ displayName: 'Sam Unverified', role: 'recruiter' })));
     await redirected(registerRecruiterAction(form({ name: 'Sam Unverified', region: 'US', firmName: 'Sam Co', linkedinUrl: 'https://www.linkedin.com/in/sam' })));
     const unverifiedOwner = Number((await pool.query(`SELECT id FROM users WHERE role = 'recruiter' ORDER BY id DESC LIMIT 1`)).rows[0].id);
     cookie(unverifiedOwner);
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: 'Claim still pending.' }))))
+    expect(await redirected(submitReplyAction(form({ token, slug: listing.slug, kind: 'disagree' }))))
       .toBe(errorUrl(path, 'Forbidden'));
 
     // Only the owner moderator moderates responses: a bare database moderator is
@@ -258,27 +268,40 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_replies')).rows[0].count).toBe(0);
   });
 
-  it('passes the intake corpus to the store: quoting private feedback is refused through the action', async () => {
+  it('takes only the three fixed response types through the action, and only with a valid reference', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
     const baseline = await publishListing(listing);
-    const reviewId = baseline[0];
     const path = `/recruiter/${listing.slug}`;
-    // Anonymous private intake — the only free-text corpus in the store.
-    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: `recruiter:${listing.slug}`, message: 'They ghosted me after three interviews in March and never reimbursed the travel.', contact: '' }))))
-      .toBe('/feedback/thanks');
     cookie(listing.ownerId);
-    expect(await redirected(submitReplyAction(form({
-      reviewId: String(reviewId), slug: listing.slug,
-      body: 'That is simply false: nobody ghosted me after three interviews in March and never reimbursed the travel claim.',
-    })))).toBe(errorUrl(path, 'A response cannot quote private feedback verbatim'));
-    // The paraphrase is welcome; the wiring is the point of this test.
-    expect(await redirected(submitReplyAction(form({
-      reviewId: String(reviewId), slug: listing.slug,
-      body: 'I disagree with how our March process is described; travel costs were reimbursed and every candidate was told the outcome.',
-    })))).toBe(`${path}?replied=1`);
-    // Length cap through the action.
-    expect(await redirected(submitReplyAction(form({ reviewId: String(reviewId), slug: listing.slug, body: '' }))))
-      .toBe(errorUrl(path, 'A response needs at least 2 characters'));
+    // Each of the three fixed types is accepted, on its own row.
+    for (let index = 0; index < REPLY_KINDS.length; index++)
+      expect(await redirected(submitReplyAction(form({ token: await tokenFor(baseline[index]), slug: listing.slug, kind: REPLY_KINDS[index] }))))
+        .toBe(`${path}?replied=1`);
+    // Anything else refuses: wrong case, an impostor value, or none at all.
+    const token = await tokenFor(baseline[3]);
+    for (const bad of ['Disagree', 'flattery', ''])
+      expect(await redirected(submitReplyAction(form({ token, slug: listing.slug, kind: bad }))))
+        .toBe(errorUrl(path, 'Pick a response type'));
+    // A missing or garbage reference never resolves.
+    expect(await redirected(submitReplyAction(form({ slug: listing.slug, kind: 'disagree' }))))
+      .toBe(errorUrl(path, 'Invalid response reference'));
+    expect(await redirected(submitReplyAction(form({ token: 'not-a-reference', slug: listing.slug, kind: 'disagree' }))))
+      .toBe(errorUrl(path, 'Invalid response reference'));
+    // A valid reference to ANOTHER listing's feedback is forbidden for this owner.
+    const other = await verifiedListing('Avery Rival', 'Rival Search');
+    const otherReviews = await publishListing(other);
+    cookie(listing.ownerId);
+    expect(await redirected(submitReplyAction(form({ token: await tokenFor(otherReviews[0]), slug: listing.slug, kind: 'disagree' }))))
+      .toBe(errorUrl(path, 'Forbidden'));
+    // The three accepted responses round-trip: moderate them public and read them
+    // back through the public surface as the fixed types, nothing else.
+    const queue = await replyQueue();
+    const moderator = await seedOwnerModerator();
+    cookie(moderator);
+    for (const row of queue)
+      await redirected(moderateReplyAction(form({ replyId: String(row.replyId), decision: 'approve' })));
+    expect((await publishedReplies(listing.slug)).map(reply => reply.kind).sort()).toEqual([...REPLY_KINDS].sort());
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_replies')).rows[0].count).toBe(3);
   });
 
   it('answers only the owner panel of the verified owner, never another session', async () => {
@@ -288,10 +311,12 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     const ownerPanel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
     expect(ownerPanel?.publishes).toBe(true);
     expect(ownerPanel?.reviews).toHaveLength(5);
-    // The audit finding, pinned: the owner's rows carry a quarter handle and the
-    // owner's own replies, and nothing that could identify a contributor — no
-    // rating, exact date, outcome, recommendation, or dimension scores.
-    expect(Object.keys(ownerPanel!.reviews[0]).sort()).toEqual(['quarter', 'replies', 'reviewId']);
+    // The audit finding, pinned: the owner's rows carry a quarter handle, the
+    // owner's own replies, and an opaque form reference — and nothing that could
+    // identify a contributor: no rating, exact date, outcome, recommendation,
+    // dimension scores, or review id.
+    expect(Object.keys(ownerPanel!.reviews[0]).sort()).toEqual(['quarter', 'replies', 'token']);
+    expect(ownerPanel!.reviews.every(review => /^[A-Za-z0-9_-]{24}$/.test(review.token))).toBe(true);
     // Every other identity gets null: other verified owner, reviewer, moderator.
     expect(await ownerReplyPanel({ userId: other.ownerId, role: 'recruiter', displayName: 'Avery Rival' }, listing.slug)).toBeNull();
     const reviewer = Number((await pool.query(`SELECT id FROM users WHERE role = 'candidate' ORDER BY id DESC LIMIT 1`)).rows[0].id);
@@ -307,26 +332,43 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect(await ownerReplyPanel({ userId: unverified, role: 'recruiter', displayName: 'Sam Unverified' }, samSlug)).toBeNull();
   });
 
-  it('orders owner rows by quarter then review id, never by the review date (audit)', async () => {
+  it('orders owner rows by quarter then id, folds small quarters into Earlier, never by date (audit)', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
-    // The event dates deliberately run against the submission ids. Under the old
-    // occurred_at DESC ordering the rows came back by event date — 12-15, 11-20,
-    // 11-04, 10-10, 05-01 — which the subject could line up with their own
-    // placement records; the audit follow-up pins the non-date order instead.
+    // Five Q4 reviews with event dates deliberately running against their
+    // submission ids — under a date ordering the rows would come back 12-15,
+    // 12-01, 11-20, 11-04, 10-10, which the subject could line up with their own
+    // placement records; the audit follow-up pins id order instead. Then three
+    // small quarters (two rows in Q2, one in Q1 2026, one in Q1 2027) whose labels
+    // must fold into one Earlier bucket: a quarter with only a couple of reviews
+    // narrows the candidate set enough to match a row to a placement record.
     const ids = [
-      await approvedReview(listing, 'Riley Reviewer 1', '2026-11-04'),
-      await approvedReview(listing, 'Riley Reviewer 2', '2026-12-15'),
-      await approvedReview(listing, 'Riley Reviewer 3', '2026-05-01'),
-      await approvedReview(listing, 'Riley Reviewer 4', '2026-11-20'),
-      await approvedReview(listing, 'Riley Reviewer 5', '2026-10-10'),
+      await approvedReview(listing, 'Riley Reviewer 1', '2026-11-04'),   // Q4 2026
+      await approvedReview(listing, 'Riley Reviewer 2', '2026-12-15'),   // Q4 2026
+      await approvedReview(listing, 'Riley Reviewer 3', '2026-11-20'),   // Q4 2026
+      await approvedReview(listing, 'Riley Reviewer 4', '2026-10-10'),   // Q4 2026
+      await approvedReview(listing, 'Riley Reviewer 5', '2026-12-01'),   // Q4 2026
+      await approvedReview(listing, 'Riley Reviewer 6', '2026-05-01'),   // Q2 2026, small
+      await approvedReview(listing, 'Riley Reviewer 7', '2026-02-10'),   // Q1 2026, small
+      await approvedReview(listing, 'Riley Reviewer 8', '2026-05-20'),   // Q2 2026, small
+      await approvedReview(listing, 'Riley Reviewer 9', '2027-01-15'),   // Q1 2027, small and newest
     ];
     const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
     expect(panel?.publishes).toBe(true);
-    // Quarters newest first; inside a quarter submission order (review id), so
-    // no event-date order ever reaches the subject: ids[2] is the Q2 review,
-    // the other four are Q4 in id order.
-    expect(panel!.reviews.map(review => review.reviewId)).toEqual([ids[0], ids[1], ids[3], ids[4], ids[2]]);
-    expect(panel!.reviews.map(review => review.quarter)).toEqual(['Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q2 2026']);
+    // Rows carry opaque references, so the order is pinned through the references
+    // themselves: the labeled quarter first in submission (id) order — never
+    // event-date order — then every small quarter as Earlier, by id alone.
+    const tokens = await replyTokens(ids);
+    expect(panel!.reviews.map(review => review.token)).toEqual(ids.map(id => tokens.get(id)));
+    expect(panel!.reviews.map(review => review.quarter)).toEqual([
+      'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Earlier', 'Earlier', 'Earlier', 'Earlier',
+    ]);
+    // No small quarter's label leaks anywhere in the payload — and the newest
+    // review (Q1 2027) sits at the very bottom, so recency leaks no more than
+    // the label does.
+    const payload = JSON.stringify(panel);
+    expect(payload).not.toContain('Q2 2026');
+    expect(payload).not.toContain('Q1 2026');
+    expect(payload).not.toContain('Q1 2027');
   });
 
   it('shows the owner nothing below the publication threshold, and the store refuses replies there (audit)', async () => {
@@ -339,7 +381,7 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     // accepting it would tell the subject which hidden feedback exists.
     expect((await publicRecruiterProfile(listing.slug))?.average).toBeUndefined();
     cookie(listing.ownerId);
-    expect(await redirected(submitReplyAction(form({ reviewId: String(first), slug: listing.slug, body: 'Any response.' }))))
+    expect(await redirected(submitReplyAction(form({ token: await tokenFor(first), slug: listing.slug, kind: 'disagree' }))))
       .toBe(errorUrl(path, 'Reply slots open once your listing publishes'));
     // The panel still opens for the verified owner, but carries no feedback at
     // all: which reviews exist — let alone a date, outcome or score that would

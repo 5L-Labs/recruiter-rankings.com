@@ -2,6 +2,7 @@ import Link from 'next/link';
 import { appAuthStatus, resolveAppSession, isAppOwnerModerator } from '../../app-auth';
 import { dashboardCounts, pendingReviews, publishedReviews, contributorsOverview, quarantineHistory, recentActions } from '../../moderation';
 import { replyQueue } from '../../replies';
+import { REPLY_KIND_LABELS } from '../../../rr8/replies';
 import { pendingClaims } from '../../claims';
 import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
 import { moderateReviewAction, decideClaimAction, quarantineAction, liftQuarantineAction, moderateReplyAction } from '../../actions';
@@ -124,7 +125,9 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
           <p className="hint">Sign-in alone is not proof of ownership. Approve a claim to mark the listing verified.</p>
           {claims.length === 0 && <p className="empty">No claims waiting.</p>}
           {claims.map(claim => <div key={claim.claimId} style={{ borderBottom: '1px solid var(--line)', padding: '10px 0' }}>
-            <b>{claim.recruiterName}</b> — claimed by {claim.claimantName}
+            <b>{claim.recruiterName}</b> — claimed by {claim.claimantName} {claim.identityProvider === 'linkedin'
+              ? <span className="badge verified">LINKEDIN IDP</span>
+              : <span className="badge">NO IDP</span>}
             <div className="actions" style={{ marginTop: 8 }}>
               <form action={decideClaimAction}>
                 <input type="hidden" name="claimId" value={claim.claimId}/>
@@ -142,7 +145,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
         <section className="panel">
           <div className="eyebrow muted">RR-15 RIGHT OF REPLY</div>
           <h2>Recruiter responses</h2>
-          <p className="hint">Verified listing owners can respond to approved feedback. A response is pending until approved, publishes only on the profile (never linked to an individual review), hides or removes reversibly, and every decision is logged below in the audit trail. Owners never see a review&apos;s details — only the quarter it arrived in — so approve only responses that address the feedback in general, and reject any response that could identify an experience or a person.</p>
+          <p className="hint">Verified listing owners can respond to approved feedback, and a response is one of three fixed types — there is no free text, so a response can never quote or identify a private experience. It is pending until approved, publishes only on the profile (never linked to an individual review), hides or removes reversibly, and every decision is logged below in the audit trail. Owners never see a review&apos;s details — only the quarter it arrived in — so judge whether the chosen type fairly answers the feedback.</p>
           {replies.length === 0 && <p className="empty">No recruiter responses yet.</p>}
           {/* Stacked rows, like the ownership-claims panel above: the narrow .side column
               crushes a four-column table at every desktop width. */}
@@ -155,7 +158,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
                 {reply.status === 'hidden' && <span className="badge hidden">HIDDEN</span>}
               </span>
             </div>
-            <p className="reply-quote" style={{ margin: '8px 0' }}>“{reply.body}”</p>
+            <p className="reply-quote" style={{ margin: '8px 0' }}>“{REPLY_KIND_LABELS[reply.kind]}”</p>
             {reply.reviewStatus !== 'approved' && <div style={{ marginBottom: 8 }}><span className="badge">FEEDBACK {reply.reviewStatus.toUpperCase()} — NOT PUBLIC</span></div>}
             <div className="actions">
               {reply.status === 'pending' && <form action={moderateReplyAction}>

@@ -14,9 +14,31 @@ export type DirectoryEntry = {
   region?: string;             // recruiter's region, or the firm's own region
   size?: string;               // the firm's size bucket (the recruiter's company, or the firm itself)
   verified: boolean;           // moderators approved the ownership claim
+  // How that approval was obtained (RR-15 follow-up): 'linkedin' — the current
+  // approved claim came through a real Clerk sign-in (LinkedIn identity), or no
+  // claim exists and the legacy LinkedIn-verified import marker stands;
+  // 'moderator' — the current approved claim carries no identity provider, so it
+  // rests on the moderator's judgment alone; null — not verified. See
+  // VERIFICATION_BASIS below.
+  verification: 'linkedin' | 'moderator' | null;
   average?: number;           // present only when the threshold is met
   count?: number;
 };
+
+// The verification badge basis. Both queries below alias recruiters as r. A
+// verified, non-revoked claim supersedes everything (it is how ownership is
+// actually established); within claims the identity provider decides the label;
+// with no claim the legacy marker (recruiters.verified_at, set by the old
+// LinkedIn verification flow) reads as LinkedIn-verified. Revoked claims fall
+// back to the legacy marker, and with neither the listing is simply unverified.
+const VERIFICATION_BASIS = `CASE
+  WHEN EXISTS (SELECT 1 FROM profile_claims pc
+    WHERE pc.recruiter_id = r.id AND pc.verified_at IS NOT NULL AND pc.revoked_at IS NULL
+      AND pc.identity_provider = 'linkedin') THEN 'linkedin'
+  WHEN EXISTS (SELECT 1 FROM profile_claims pc
+    WHERE pc.recruiter_id = r.id AND pc.verified_at IS NOT NULL AND pc.revoked_at IS NULL) THEN 'moderator'
+  WHEN r.verified_at IS NOT NULL THEN 'linkedin'
+  ELSE NULL END`;
 
 // Joined directory filters, matching the legacy directories: name search for
 // both kinds, kind selection, company name, region and firm size bucket.
@@ -90,7 +112,8 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
   for (const aggregate of await eligibleAggregates())
     aggregates.set(`${aggregate.kind}:${aggregate.id}`, aggregate);
   const matched = `SELECT 'recruiter' AS kind, r.public_slug AS key, r.name, COALESCE(c.name, 'Independent recruiter') AS subtitle,
-      r.region, c.size_bucket AS size, (r.verified_at IS NOT NULL) AS verified, r.id::int AS id
+      r.region, c.size_bucket AS size, (r.verified_at IS NOT NULL) AS verified, r.id::int AS id,
+      ${VERIFICATION_BASIS} AS verification
     FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id
     WHERE r.public_slug IS NOT NULL
       AND position(lower($1) in lower(r.name)) > 0
@@ -99,7 +122,7 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
       AND ($4 = '' OR lower(COALESCE(c.size_bucket, '')) = lower($4))
       AND $5 IN ('', 'recruiter')
     UNION ALL
-    SELECT 'firm' AS kind, c.id::text AS key, c.name, 'Recruiting firm', c.region, c.size_bucket, true, c.id::int
+    SELECT 'firm' AS kind, c.id::text AS key, c.name, 'Recruiting firm', c.region, c.size_bucket, true, c.id::int, NULL
     FROM companies c
     WHERE position(lower($1) in lower(c.name)) > 0
       AND ($2 = '' OR position(lower($2) in lower(c.name)) > 0)
@@ -121,6 +144,7 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
         ...(row.region ? { region: String(row.region) } : {}),
         ...(row.size ? { size: String(row.size) } : {}),
         verified: Boolean(row.verified),
+        verification: (row.verification as DirectoryEntry['verification']) ?? null,
         ...(aggregate ? { average: aggregate.average, count: aggregate.count } : {}),
       };
     }),
@@ -144,13 +168,23 @@ export async function directoryFacets(): Promise<{ regions: string[]; sizes: str
   };
 }
 
-export type ProfileMeta = { region?: string; verified: boolean; companyName?: string; firmId?: number };
+export type ProfileMeta = {
+  region?: string;
+  verified: boolean;
+  // The verification badge basis (RR-15 follow-up): see VERIFICATION_BASIS above —
+  // 'linkedin', 'moderator' (approved without a linked identity provider), or null.
+  verification: 'linkedin' | 'moderator' | null;
+  companyName?: string;
+  firmId?: number;
+};
 async function recruiterMeta(slug: string): Promise<ProfileMeta | null> {
-  const { rows } = await pool.query(`SELECT r.region, (r.verified_at IS NOT NULL) AS verified, c.name AS company_name, c.id::int AS firm_id
+  const { rows } = await pool.query(`SELECT r.region, (r.verified_at IS NOT NULL) AS verified,
+      ${VERIFICATION_BASIS} AS verification, c.name AS company_name, c.id::int AS firm_id
     FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id WHERE r.public_slug = $1`, [slug]);
   if (!rows[0]) return null;
   const row = rows[0] as Record<string, unknown>;
   return { region: row.region ? String(row.region) : undefined, verified: Boolean(row.verified),
+    verification: (row.verification as ProfileMeta['verification']) ?? null,
     companyName: row.company_name ? String(row.company_name) : undefined, firmId: row.firm_id ? Number(row.firm_id) : undefined };
 }
 

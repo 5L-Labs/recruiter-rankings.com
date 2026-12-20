@@ -6,7 +6,7 @@ import { pool, resetDb } from '../src/test/db';
 import { collectFingerprint } from './verify-store';
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   // Whatever earlier files left in the shared test database changes the public
   // surface below; fingerprint an empty store for deterministic assertions.
@@ -17,7 +17,7 @@ it('fingerprints tables, constraints and the public surface with no problems on 
   const fingerprint = await collectFingerprint();
   expect(fingerprint.problems).toEqual([]);
   expect(Object.keys(fingerprint)).toEqual(['tables', 'constraints', 'publicState', 'problems']);
-  for (const table of ['rr8_slots', 'rr8_reviews', 'rr8_metrics', 'rr8_submissions', 'rr8_replies', 'rr8_reply_decisions'])
+  for (const table of ['rr8_slots', 'rr8_reviews', 'rr8_metrics', 'rr8_submissions', 'rr8_replies', 'rr8_reply_decisions', 'rr8_reply_tokens'])
     expect(fingerprint.tables[table]).toBe(0);
   expect(fingerprint.publicState).toMatchObject({ replies: [] });
   expect(fingerprint.constraints.filter(c => c.type === 'p').length).toBeGreaterThan(0);
@@ -37,7 +37,7 @@ it('surfaces an unvalidated constraint and a missing core table as problems', as
     expect(fingerprint.problems).toContain('missing core table rr8_metrics');
   } finally {
     await pool.query('DROP TABLE IF EXISTS rr_verify_probe_child, rr_verify_probe CASCADE');
-    await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions CASCADE');
+    await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
     await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   }
   expect((await collectFingerprint()).problems).toEqual([]);
