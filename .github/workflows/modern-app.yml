@@ -24,7 +24,13 @@ jobs:
 
     services:
       postgres:
-        image: postgres:15
+        # PG17, not 15: the stack targets 17 everywhere (the synthetic dump is
+        # PG17 custom format; the preview and local disposables run 17.x), and
+        # the newer pg_dump/pg_restore on GitHub runners emit
+        # `SET transaction_timeout = 0;` (a PG17 GUC) into dumps — against a
+        # postgres:15 server pg_restore fails on that line, breaking the
+        # RR-11 backup/restore tests for reasons unrelated to any app change.
+        image: postgres:17
         ports:
           - 5432:5432
         env:
