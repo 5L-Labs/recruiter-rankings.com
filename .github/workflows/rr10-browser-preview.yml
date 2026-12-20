@@ -1,0 +1,37 @@
+name: RR10 browser preview
+
+on:
+  pull_request:
+    branches: [preview/rr10-render-base]
+    paths:
+      - "modern_app/rr10-browser-preview/**"
+      - "modern_app/package.json"
+      - "modern_app/package-lock.json"
+      - "modern_app/.npmrc"
+      - "modern_app/eslint.config.mjs"
+      - "modern_app/vitest.config.ts"
+      - "modern_app/postcss.config.mjs"
+      - ".github/workflows/rr10-browser-preview.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  preview:
+    name: Lint, typecheck, test, build preview
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: modern_app
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: ./node_modules/.bin/eslint rr10-browser-preview/app rr10-browser-preview/next.config.mjs
+      - run: ./node_modules/.bin/tsc --noEmit -p rr10-browser-preview/tsconfig.json
+      - run: ./node_modules/.bin/vitest run rr10-browser-preview/app/simulation.test.ts
+      - run: NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build rr10-browser-preview

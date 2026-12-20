@@ -1,0 +1,16 @@
+.intro h1 {
+  max-width: 700px;
+  position: relative;
+  z-index: 1;
+}
+
+@media (max-width: 1200px) {
+  .intro:after { display: none; }
+}
+
+@media (max-width: 720px) {
+  .search { flex-wrap: wrap; }
+  .search input { flex: 1 1 calc(100% - 55px); }
+  .search button { flex: 1 0 100%; margin-top: 6px; }
+  .intro-foot { line-height: 1.6; }
+}
