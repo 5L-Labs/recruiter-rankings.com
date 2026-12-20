@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
+import pg from 'pg';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { RETENTION_DAYS, submitIntake } from './intake';
@@ -106,6 +107,52 @@ describe('RR-23 in-app throttled retention cleanup', () => {
       blocker.release();
     }
     expect(await maybeRunRetentionCleanup()).toEqual({ ran: true, reason: 'completed', purged: 1 });
+  });
+
+  it('destroys a client whose unlock failed, instead of pooling a still-locked connection', async () => {
+    await makeOneStale();
+    // Simulate an unlock failure on an otherwise healthy connection: every other
+    // query passes through; only the unlock statement fails.
+    const realQuery = pg.Client.prototype.query;
+    const failUnlocks = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const text = args[0];
+      if (typeof text === 'string' && text.includes('pg_advisory_unlock'))
+        return Promise.reject(new Error('simulated unlock failure')) as never;
+      return (realQuery as (...a: unknown[]) => unknown).apply(this, args) as never;
+    });
+    let attempt: Awaited<ReturnType<typeof maybeRunRetentionCleanup>>;
+    try {
+      attempt = await maybeRunRetentionCleanup();
+    } finally {
+      failUnlocks.mockRestore();
+    }
+    // The unlock failure must not mask the purge result: the run completed and reported.
+    expect(attempt).toEqual({ ran: true, reason: 'completed', purged: 1 });
+
+    // The failed unlock must not leak the session lock back into the pool: a session
+    // advisory lock dies only with its connection, so a pooled client still holding it
+    // would answer 'busy' to every later attempt for the life of the process. A fresh
+    // connection outside the pool must be able to take the lock. The server releases
+    // the lock as the destroyed connection's backend exits, so the probe retries
+    // briefly instead of racing it.
+    const probe = new pg.Client({ connectionString: process.env.DATABASE_URL });
+    await probe.connect();
+    try {
+      let acquired = false;
+      for (let attemptNumber = 0; !acquired && attemptNumber < 50; attemptNumber++) {
+        const result = await probe.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [CLEANUP_LOCK_KEY]);
+        acquired = result.rows[0].ok === true;
+        if (!acquired) await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      expect(acquired).toBe(true);
+      await probe.query('SELECT pg_advisory_unlock(hashtext($1))', [CLEANUP_LOCK_KEY]);
+    } finally {
+      await probe.end();
+    }
+
+    // And the pool is healthy: the next attempt works normally (the run above
+    // recorded the completed cleanup, so it throttles rather than purging).
+    expect(await maybeRunRetentionCleanup()).toEqual({ ran: false, reason: 'throttled', purged: 0 });
   });
 
   it('is concurrency-safe: of two simultaneous due attempts exactly one purges', async () => {

@@ -23,16 +23,24 @@ DATABASE_URL=<database> npm run migrate           # apply pending migrations
 DATABASE_URL=<database> npm run migrate -- --dir <dir>  # migrations live elsewhere
 ```
 
-- **Fresh installs**: the preview snapshot (`rr20-demo/seed/preview-seed.mjs`)
-  already carries the current schema, so after seeding record the baseline without
-  executing anything: `DATABASE_URL=<database> npm run migrate -- --baseline`.
-  Baseline is fail-closed about what it records: every pending migration must carry
-  a `-- verify:` line whose SQL returns `true` on that database (see
-  `migrations/README.md`), and a migration whose check fails — or that has no
-  check — refuses to be baselined, so an older database is migrated for real
-  instead of silently marked up to date. Baseline is not one transaction: if a
-  later migration's check fails, the earlier ones stay recorded. That is harmless —
-  they verified — and a rerun resumes at the failure.
+- **Fresh installs**: after seeding the preview snapshot
+  (`rr20-demo/seed/preview-seed.mjs`), bring the ledger to head with
+  `DATABASE_URL=<database> npm run migrate -- --baseline` followed by a plain
+  `npm run migrate`. The two commands compose fail-closed on any snapshot state:
+  the committed snapshot was last regenerated before migrations `0002`–`0006`
+  landed, so it carries `0001`'s effect but not the later ones — its baseline
+  records `0001` and refuses at `0002` (expected on a stale snapshot: baseline
+  never executes and never records a migration whose effect is missing), and the
+  plain migrate that follows applies the rest for real. On a snapshot regenerated
+  at head the baseline alone verifies and records everything, and the plain
+  migrate is a no-op. Baseline is fail-closed about what it records: every pending
+  migration must carry a `-- verify:` line whose SQL returns `true` on that
+  database (see `migrations/README.md`), and a migration whose check fails — or
+  that has no check — refuses to be baselined, so an older database is migrated
+  for real instead of silently marked up to date. Baseline is not one
+  transaction: if a later migration's check fails, the earlier ones stay
+  recorded. That is harmless — they verified — and a rerun resumes at the
+  failure.
 - **Fail-closed**: the runner refuses a directory with no migrations, a database
   without the RR-8 store tables, or a migration file that is not `.sql`. The run
   holds a session advisory lock, so two runners started together serialize

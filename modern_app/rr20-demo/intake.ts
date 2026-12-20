@@ -1,3 +1,13 @@
+// RR-23: whether the global anonymous ceiling applies is a setting, not a code change.
+// The setting lives in intake-limit-mode.ts, which imports nothing: instrumentation.ts
+// reads it at boot from every runtime (Next also compiles that file for the Edge
+// runtime, which cannot load this module's Node-only imports below). The names are
+// re-exported here so intake consumers keep importing them from './intake'.
+import { intakeLimitMode } from './intake-limit-mode';
+export {
+  INTAKE_LIMIT_MODES, INTAKE_LIMIT_MODE_ENV, InvalidIntakeLimitModeError, intakeLimitMode,
+} from './intake-limit-mode';
+export type { IntakeLimitMode } from './intake-limit-mode';
 import pool from '../src/lib/db';
 import { transaction } from '../rr8/reviews';
 import { senderBucket } from './peer';
@@ -25,31 +35,6 @@ export const INTAKE_WINDOW_HOURS = 24;
 // sender who rotates peer addresses or burns fresh identities; this keeps the total
 // work of processing anonymous intake bounded no matter what.
 export const INTAKE_GLOBAL_LIMIT = 200;
-// RR-23: whether the global anonymous ceiling applies is a setting, not a code change:
-// the owner keeps the ceiling until go-live (it bounds intake while the per-sender
-// buckets are still demo-direct-mode forgery-soft) and flips to per-sender-only at
-// launch. 'pre-launch' (the default, also when unset or empty) enforces both caps;
-// 'launch' drops only the global ceiling — the per-sender bucket limit stands, and
-// signed-in users were never subject to the ceiling. Anything else fails loudly: at
-// startup (instrumentation.ts) and, as inner defense, here, where the action layer
-// maps the error to the same generic banner as every other deployment misconfiguration.
-export const INTAKE_LIMIT_MODES = ['pre-launch', 'launch'] as const;
-export type IntakeLimitMode = (typeof INTAKE_LIMIT_MODES)[number];
-export const INTAKE_LIMIT_MODE_ENV = 'RR20_INTAKE_LIMIT_MODE';
-
-export class InvalidIntakeLimitModeError extends Error {
-  constructor() {
-    super(`${INTAKE_LIMIT_MODE_ENV} must be 'pre-launch' or 'launch' (or unset)`);
-    this.name = 'InvalidIntakeLimitModeError';
-  }
-}
-
-export function intakeLimitMode(): IntakeLimitMode {
-  const value = process.env[INTAKE_LIMIT_MODE_ENV];
-  if (value === undefined || value === '') return 'pre-launch';
-  if ((INTAKE_LIMIT_MODES as readonly string[]).includes(value)) return value as IntakeLimitMode;
-  throw new InvalidIntakeLimitModeError();
-}
 
 // Strips control characters that add nothing and cannot be stored (Postgres text
 // cannot hold NUL), then enforces the size ceiling by refusing, not truncating.

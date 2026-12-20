@@ -12,8 +12,11 @@
 //   - Each pending migration runs in its own transaction: a failing migration rolls
 //     back completely and leaves the schema untouched, and migrations before it stay
 //     applied. Fix the failing file (or restore, see the runbook) and run again.
-//   - A database seeded from the current snapshot already has every migration's
-//     changes: run once with --baseline to record them as applied without executing.
+//   - A database seeded from a snapshot regenerated at head already has every
+//     migration's changes: run once with --baseline to record them as applied
+//     without executing. The committed preview snapshot predates migrations
+//     0002-0006, so its baseline records 0001 and refuses at 0002 — expected on a
+//     stale snapshot — and the plain migrate that follows applies the rest for real.
 //     Baseline is fail-closed about it: every pending migration must carry a
 //     `-- verify:` line whose SQL proves the migration's effect is already present,
 //     and a migration that cannot prove it refuses to be baselined (run it instead

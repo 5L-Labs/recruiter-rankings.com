@@ -190,6 +190,18 @@ Postgres (internal connection), so no external database access is needed.
 Every page is `force-dynamic` and `next build` never touches the database, so
 the same branch builds with or without a live database attached.
 
+The start command deliberately runs no migrations: the service image carries
+no `psql`, and the seed snapshot is committed, versioned state. Schema
+extensions beyond the snapshot reach a preview database as operator steps
+against the preview database, exactly like the seed supplements (which also
+need `psql`): the committed snapshot predates migrations `0002`–`0006` (not
+regenerated since RR-15), so a freshly seeded or reseeded preview needs the
+runbook's baseline-then-plain-migrate (docs/BACKUP-RESTORE.md §1) before the
+right-of-reply tables and `rr9_cleanup_state` exist — until then the in-app
+cleanup logs each hourly check as failed and the reply features are absent.
+The deployed preview's ledger is already at `0005`, so a plain migrate is all
+it takes to pick up `0006`.
+
 ## Demo walkthrough
 
 1. **Recruiter registration** — sign in with the recruiter role, register a
@@ -372,12 +384,13 @@ anonymous intake in production instead of weakening the limit — the visitor
 sees only the same generic banner as any other failed submission, while
 the specific cause goes to the server log; signed-in intake is unaffected.
 
-**Production scheduling is deliberately not wired**: no cron, scheduler or
-Render job is configured anywhere in this repo — the demo policy numbers
-(per-sender 10 per 24h, global anonymous 200 per 24h, hash retention of one
-day, private-text retention of 30 days), the direct-mode ceiling-exhaustion
-limit accepted as demo-only, and any shared-infrastructure
-scheduling are owner decisions. On Render the cleanup would run as a cron job
+**Production scheduling is deliberately not wired**: no cron, external
+scheduler or Render job is configured anywhere in this repo — the in-app
+cleanup throttle above is the only wiring, and any *external* scheduling
+(the demo policy numbers: per-sender 10 per 24h, global anonymous 200 per
+24h, hash retention of one day, private-text retention of 30 days, the
+direct-mode ceiling-exhaustion limit accepted as demo-only) remains an owner
+decision. On Render the cleanup CLI would run as a cron job
 service executing `npm run cleanup` with only `DATABASE_URL` (and the same
 disposable-DB discipline as everything else in this repo) — pending that
 approval.

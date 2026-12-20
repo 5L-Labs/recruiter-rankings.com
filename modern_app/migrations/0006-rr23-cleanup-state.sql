@@ -8,9 +8,13 @@
 -- the cutoff at most once per 6-hour window, guarded by an advisory try-lock so
 -- concurrent instances never purge together. This single row records when the cleanup
 -- last completed and how many requests that run purged; the manual CLI records its
--- runs the same way. The head schema (rr20-demo/rr9-schema.sql) and every fresh
--- snapshot already include the table; this file only upgrades databases seeded from an
--- older snapshot.
+-- runs the same way. The head schema (rr20-demo/rr9-schema.sql) includes the table.
+-- The committed preview snapshot predates it (last regenerated before RR-15), so a
+-- database seeded from that snapshot reaches it only through the migration steps in
+-- docs/BACKUP-RESTORE.md §1 — baseline to record what the snapshot already carries,
+-- then a plain migrate that applies the rest, this file included. A database whose
+-- ledger is already partway up (the deployed preview, at 0001–0005) needs only the
+-- plain migrate.
 --
 -- verify: SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'rr9_cleanup_state')
 

@@ -47,6 +47,11 @@ export async function maybeRunRetentionCleanup(): Promise<CleanupAttempt> {
   // UPDATE that needs no coordination, and keeping it lock-free lets the CLI and the
   // lazy paths stay exactly as they are.
   const client = await pool.connect();
+  // If the unlock below fails, the client must not go back to the pool: a session
+  // advisory lock dies only with its connection, so a pooled client still holding one
+  // would answer 'busy' to every later attempt for the life of the process. The flag
+  // turns the release below into a destroy instead, and the lock dies with it.
+  let unlockFailed = false;
   try {
     const locked = (await client.query('SELECT pg_try_advisory_lock(hashtext($1)) AS ok', [CLEANUP_LOCK_KEY])).rows[0].ok;
     if (!locked) return { ran: false, reason: 'busy', purged: 0 };
@@ -64,12 +69,14 @@ export async function maybeRunRetentionCleanup(): Promise<CleanupAttempt> {
       await recordRetentionCleanup(purged);
       return { ran: true, reason: 'completed', purged };
     } finally {
-      // Best effort: if the unlock fails the connection is gone and the lock dies with
-      // it; this must not mask the purge result above.
-      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [CLEANUP_LOCK_KEY]).catch(() => undefined);
+      // Best effort: this must not mask the purge result above, but a failure is also
+      // not free to be forgotten — a connection that still holds the lock must never be
+      // reused, so the flag makes the release below destroy it.
+      await client.query('SELECT pg_advisory_unlock(hashtext($1))', [CLEANUP_LOCK_KEY])
+        .catch(() => { unlockFailed = true; });
     }
   } finally {
-    client.release();
+    client.release(unlockFailed);
   }
 }
 

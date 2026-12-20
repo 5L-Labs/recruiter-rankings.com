@@ -1,6 +1,5 @@
 import { clerkConfigured } from './clerk-keys';
-import { startRetentionCleanup } from './cleanup-scheduler';
-import { INTAKE_LIMIT_MODES, INTAKE_LIMIT_MODE_ENV } from './intake';
+import { INTAKE_LIMIT_MODES, INTAKE_LIMIT_MODE_ENV } from './intake-limit-mode';
 import { PREVIEW_DEMO_AUTH_ENV, previewDemoAuthEnabled } from './preview-auth';
 
 // Runs once when the Next server starts (not during `next build`, guarded by NEXT_PHASE).
@@ -15,7 +14,7 @@ import { PREVIEW_DEMO_AUTH_ENV, previewDemoAuthEnabled } from './preview-auth';
 // RR-23 also starts the in-app retention cleanup here, after every configuration check
 // has passed (below): the web service itself runs the no-traffic purge on a throttle,
 // because external schedulers and Render cron jobs are ruled out.
-export function register() {
+export async function register() {
   if (process.env.NEXT_PHASE === 'phase-production-build') return;
   const production = process.env.NODE_ENV === 'production';
   const demo = process.env.RR20_DEMO_AUTH === 'enabled';
@@ -48,5 +47,12 @@ export function register() {
   // register() is exercised directly by startup tests against the shared disposable test
   // database; the real server never runs there, and a stray boot-time purge racing the
   // tests' own backdated fixtures would be test pollution, not coverage.
-  if (!process.env.VITEST) startRetentionCleanup();
+  // The import is dynamic and guarded by NEXT_RUNTIME — Next compiles this file for the
+  // Edge runtime as well (proxy.ts runs there), and cleanup-scheduler pulls in 'pg',
+  // which the Edge runtime cannot load; NEXT_RUNTIME is a build-time define, so the Edge
+  // bundle drops this branch (and its import) entirely.
+  if (!process.env.VITEST && process.env.NEXT_RUNTIME === 'nodejs') {
+    const { startRetentionCleanup } = await import('./cleanup-scheduler');
+    startRetentionCleanup();
+  }
 }

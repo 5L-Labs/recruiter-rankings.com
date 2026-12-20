@@ -49,6 +49,13 @@ run in one transaction:
 DATABASE_URL=... RR20_PREVIEW_RESEED_CONFIRM=<SNAPSHOT_SHA256> node seed/preview-reseed.mjs
 ```
 
+The reset also wipes the schema-migrations ledger (the snapshot predates
+migrations `0002`–`0006`), so after a reseed the runbook's migration steps
+(docs/BACKUP-RESTORE.md §1: baseline, then plain migrate) must run against the
+reset database before the reply tables and the RR-23 cleanup state exist
+again — the same operator step the seed supplements below need, and the
+supplements' own "re-applies after a preview-reseed.mjs reset" rule.
+
 Regenerate the snapshot after a provisioner run (from `modern_app`):
 
 ```sh
