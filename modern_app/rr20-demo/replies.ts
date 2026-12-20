@@ -38,8 +38,8 @@ export type OwnerPanel = { publishes: boolean; repliesPending: number; reviews: 
 // Small quarters lose their labels too (audit follow-up): a quarter holding fewer
 // than five published rows narrows the candidate set enough that the subject
 // could match a row to one of their own placement records, so every such quarter
-// folds into one "Earlier" bucket (same threshold as the publication gate). The
-// bucket's rows sort by id alone — a small-but-recent quarter can never be
+// folds into one "Other quarters" bucket (same threshold as the publication gate).
+// The bucket's rows sort by id alone — a small-but-recent quarter can never be
 // recognized by sitting at the top, so recency leaks no more than the label does.
 export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<OwnerPanel | null> {
   const claim = await pool.query(`SELECT c.recruiter_id::int AS recruiter_id
@@ -62,7 +62,7 @@ export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<
     SELECT rev.id::int AS review_id,
       CASE WHEN qs.row_count >= 5
         THEN COALESCE(to_char(p.quarter, '"Q"Q YYYY'), 'Undated')
-        ELSE 'Earlier' END AS quarter,
+        ELSE 'Other quarters' END AS quarter,
       COALESCE(json_agg(json_build_object(
         'replyId', rep.id::int, 'kind', rep.kind, 'status', rep.status, 'createdAt', to_char(rep.created_at, 'YYYY-MM-DD')
       ) ORDER BY rep.id) FILTER (WHERE rep.id IS NOT NULL), '[]') AS replies
@@ -75,7 +75,7 @@ export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<
     -- follow-up): event dates plus row alignment would let the subject match rows
     -- to their own placement records. Id order is submission order, which the
     -- subject cannot observe, and quarters are already on the rows as the handle.
-    -- "Earlier" rows sort last, by id, however recent they are.
+    -- "Other quarters" rows sort last, by id, however recent they are.
     ORDER BY CASE WHEN qs.row_count >= 5 THEN p.quarter END DESC NULLS LAST, rev.id ASC
     LIMIT 20`, [slug, user.userId]);
   // One stable opaque reference per rendered row; the panel never exposes the

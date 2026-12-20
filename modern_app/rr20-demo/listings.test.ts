@@ -112,14 +112,17 @@ describe('threshold on every public surface', () => {
     expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: 'moderator' });
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ verification: 'moderator' });
 
-    // A revoked claim falls back to the legacy marker; with neither, unverified.
+    // A revoked claim leaves the listing unverified even though approve set the
+    // legacy verified_at marker alongside it (the marker is written by
+    // decideClaim too, so with a claim row present it is not independent
+    // evidence). With neither, unverified.
     await pool.query('DELETE FROM profile_claims');
     await pool.query('UPDATE recruiters SET verified_at = NULL WHERE id = $1', [rid]);
     await pool.query(`INSERT INTO profile_claims (user_id, recruiter_id, verification_method, identity_provider, revoked_at, created_at, updated_at)
       VALUES ($1, $2, 'li', NULL, now(), now(), now())`, [candidates[0].userId, rid]);
     expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: false, verification: null });
     await pool.query('UPDATE recruiters SET verified_at = now() WHERE id = $1', [rid]);
-    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: 'linkedin' });
+    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: null });
   });
 });
 

@@ -127,7 +127,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         listing reduced to the quarter each review arrived in — a rating, an exact
         date, an outcome or a recommendation would identify its contributor to the
         subject, so none of those are shown. Quarters holding fewer than five
-        published reviews fold into one "Earlier" bucket, and each row carries an
+        published reviews fold into one "Other quarters" bucket, and each row carries an
         opaque form reference (never a review id: element ids stay positional and
         the React key never reaches the DOM); rows are ordered by quarter then id,
         never by the review date, so row alignment cannot be matched against

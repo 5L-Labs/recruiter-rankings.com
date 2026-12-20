@@ -10,10 +10,13 @@
 -- provider rides an additive column instead of a new method value.
 --
 -- db/schema.sql carries the final shape for fresh installs; this file upgrades
--- databases seeded from an older snapshot.
+-- databases seeded from an older snapshot. It reproduces the schema's shape
+-- exactly (column type character varying, constraint named and written as in
+-- db/schema.sql) so a migrated database is structurally identical to a fresh
+-- one and verify-store fingerprints stay byte-comparable across both.
 --
 -- verify: SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'profile_claims' AND column_name = 'identity_provider')
 
-ALTER TABLE profile_claims ADD COLUMN identity_provider text;
-ALTER TABLE profile_claims ADD CONSTRAINT profile_claims_identity_provider_check
-  CHECK (identity_provider IS NULL OR identity_provider = 'linkedin');
+ALTER TABLE profile_claims ADD COLUMN identity_provider character varying;
+ALTER TABLE profile_claims ADD CONSTRAINT check_profile_claims_identity_provider
+  CHECK (((identity_provider)::text IS NULL) OR ((identity_provider)::text = 'linkedin'::text));

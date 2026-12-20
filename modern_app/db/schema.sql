@@ -460,7 +460,7 @@ CREATE TABLE public.profile_claims (
     -- migrations/0005-profile-claims-identity-provider.sql.
     identity_provider character varying,
     CONSTRAINT check_profile_claims_verification_method CHECK (((verification_method)::text = ANY (ARRAY[('li'::character varying)::text, ('email'::character varying)::text]))),
-    CONSTRAINT check_profile_claims_identity_provider CHECK (((identity_provider)::text IS NULL) OR ((identity_provider)::text = 'linkedin'::text)))
+    CONSTRAINT check_profile_claims_identity_provider CHECK (((identity_provider)::text IS NULL) OR ((identity_provider)::text = 'linkedin'::text))
 );
 
 

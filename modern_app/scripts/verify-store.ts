@@ -19,7 +19,8 @@ import { quarterlyTrend } from '../rr8/trends';
 import { publishedReplies } from '../rr8/replies';
 
 const CORE_TABLES = ['rr8_slots', 'rr8_reviews', 'rr8_metrics', 'rr8_submissions',
-  'rr8_moderation_decisions', 'rr8_reply_decisions', 'rr8_replies', 'rr8_quarantines', 'rr8_audit_actions'];
+  'rr8_moderation_decisions', 'rr8_reply_decisions', 'rr8_replies', 'rr8_reply_tokens',
+  'rr8_quarantines', 'rr8_audit_actions'];
 
 // restore.sh stamps rr_restore_pending; replay-moderation-log clears it. It is
 // rehearsal tooling state, not store state, so it stays out of the canonical

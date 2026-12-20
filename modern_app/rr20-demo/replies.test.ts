@@ -332,14 +332,14 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect(await ownerReplyPanel({ userId: unverified, role: 'recruiter', displayName: 'Sam Unverified' }, samSlug)).toBeNull();
   });
 
-  it('orders owner rows by quarter then id, folds small quarters into Earlier, never by date (audit)', async () => {
+  it('orders owner rows by quarter then id, folds small quarters into Other quarters, never by date (audit)', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
     // Five Q4 reviews with event dates deliberately running against their
     // submission ids — under a date ordering the rows would come back 12-15,
     // 12-01, 11-20, 11-04, 10-10, which the subject could line up with their own
     // placement records; the audit follow-up pins id order instead. Then three
     // small quarters (two rows in Q2, one in Q1 2026, one in Q1 2027) whose labels
-    // must fold into one Earlier bucket: a quarter with only a couple of reviews
+    // must fold into one Other-quarters bucket: a quarter with only a couple of reviews
     // narrows the candidate set enough to match a row to a placement record.
     const ids = [
       await approvedReview(listing, 'Riley Reviewer 1', '2026-11-04'),   // Q4 2026
@@ -356,11 +356,11 @@ describe('RR-15 right-of-reply at the app boundary', () => {
     expect(panel?.publishes).toBe(true);
     // Rows carry opaque references, so the order is pinned through the references
     // themselves: the labeled quarter first in submission (id) order — never
-    // event-date order — then every small quarter as Earlier, by id alone.
+    // event-date order — then every small quarter as Other quarters, by id alone.
     const tokens = await replyTokens(ids);
     expect(panel!.reviews.map(review => review.token)).toEqual(ids.map(id => tokens.get(id)));
     expect(panel!.reviews.map(review => review.quarter)).toEqual([
-      'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Earlier', 'Earlier', 'Earlier', 'Earlier',
+      'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Q4 2026', 'Other quarters', 'Other quarters', 'Other quarters', 'Other quarters',
     ]);
     // No small quarter's label leaks anywhere in the payload — and the newest
     // review (Q1 2027) sits at the very bottom, so recency leaks no more than

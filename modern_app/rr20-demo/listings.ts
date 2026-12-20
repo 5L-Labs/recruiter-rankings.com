@@ -15,11 +15,11 @@ export type DirectoryEntry = {
   size?: string;               // the firm's size bucket (the recruiter's company, or the firm itself)
   verified: boolean;           // moderators approved the ownership claim
   // How that approval was obtained (RR-15 follow-up): 'linkedin' — the current
-  // approved claim came through a real Clerk sign-in (LinkedIn identity), or no
-  // claim exists and the legacy LinkedIn-verified import marker stands;
-  // 'moderator' — the current approved claim carries no identity provider, so it
-  // rests on the moderator's judgment alone; null — not verified. See
-  // VERIFICATION_BASIS below.
+  // approved claim came through a real Clerk sign-in (LinkedIn identity), or the
+  // listing predates claims entirely and only the legacy LinkedIn-verified
+  // import marker stands; 'moderator' — the current approved claim carries no
+  // identity provider, so it rests on the moderator's judgment alone;
+  // null — not verified. See VERIFICATION_BASIS below.
   verification: 'linkedin' | 'moderator' | null;
   average?: number;           // present only when the threshold is met
   count?: number;
@@ -27,17 +27,21 @@ export type DirectoryEntry = {
 
 // The verification badge basis. Both queries below alias recruiters as r. A
 // verified, non-revoked claim supersedes everything (it is how ownership is
-// actually established); within claims the identity provider decides the label;
-// with no claim the legacy marker (recruiters.verified_at, set by the old
-// LinkedIn verification flow) reads as LinkedIn-verified. Revoked claims fall
-// back to the legacy marker, and with neither the listing is simply unverified.
+// actually established); within claims the identity provider decides the label.
+// The legacy marker (recruiters.verified_at) speaks only for listings the
+// claims system has never seen: decideClaim('approve') writes that marker too,
+// so once any claim row exists it is no longer independent evidence — a
+// rejected or DB-level-revoked claim leaves the listing unverified rather than
+// upgrading it back to the LinkedIn label (audit finding). With neither the
+// listing is simply unverified.
 const VERIFICATION_BASIS = `CASE
   WHEN EXISTS (SELECT 1 FROM profile_claims pc
     WHERE pc.recruiter_id = r.id AND pc.verified_at IS NOT NULL AND pc.revoked_at IS NULL
       AND pc.identity_provider = 'linkedin') THEN 'linkedin'
   WHEN EXISTS (SELECT 1 FROM profile_claims pc
     WHERE pc.recruiter_id = r.id AND pc.verified_at IS NOT NULL AND pc.revoked_at IS NULL) THEN 'moderator'
-  WHEN r.verified_at IS NOT NULL THEN 'linkedin'
+  WHEN r.verified_at IS NOT NULL
+    AND NOT EXISTS (SELECT 1 FROM profile_claims pc WHERE pc.recruiter_id = r.id) THEN 'linkedin'
   ELSE NULL END`;
 
 // Joined directory filters, matching the legacy directories: name search for

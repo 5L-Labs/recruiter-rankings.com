@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { registerRecruiterListing, decideClaim, pendingClaims, REGIONS } from './claims';
+import { publicRecruiterProfile } from './listings';
 import type { SessionUser } from './session';
 
 let user: (id: number, role: string) => SessionUser;
@@ -111,5 +112,20 @@ describe('RR-7 ownership approval', () => {
     const audit = (await pool.query('SELECT action, notes FROM rr8_audit_actions ORDER BY id')).rows.map(row => row.action);
     expect(audit).toEqual(['claim_submitted', 'claim_approved']);
     expect(await pendingClaims()).toEqual([]);
+  });
+
+  it('badges the real registration path: null while pending, moderator once approved, null after a revocation', async () => {
+    // The full lifecycle through the real store calls (audit finding): approve
+    // sets both the claim's verified_at and the legacy recruiters.verified_at
+    // marker, so a later revocation of the claim must not fall back to that
+    // marker — a revoked claim may not carry a stronger badge than the approved
+    // one had. The app has no revoke action; revocation is what a moderator
+    // does at the database, so the test does the same.
+    const { slug, claimId } = await registerRecruiterListing(registration());
+    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: false, verification: null });
+    await decideClaim(moderator, claimId, 'approve');
+    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: true, verification: 'moderator' });
+    await pool.query('UPDATE profile_claims SET revoked_at = now() WHERE id = $1', [claimId]);
+    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: true, verification: null });
   });
 });
