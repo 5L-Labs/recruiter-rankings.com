@@ -11,6 +11,7 @@
     "test": "vitest run",
     "db:setup": "bash scripts/db-setup.sh",
     "cleanup": "tsx scripts/rr20-cleanup-retention.ts",
+    "benchmark-sample": "tsx scripts/rr12-benchmark-sample.ts",
     "migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {
