@@ -15,6 +15,15 @@ describe('RR-27 flash tips', () => {
     expect(TIPS.some(tip => /five distinct approved contributors/.test(tip.text))).toBe(true);
   });
 
+  it('keeps owner-panel-only claims on recruiter tips, never on shared ones', () => {
+    // The "Other quarters" bucket exists only in a listing owner's panel; public
+    // trends instead suppress small quarters outright. A tip may claim it only
+    // where it is true, so it must never ride on a tip shared with candidates.
+    for (const tip of TIPS) {
+      if (tip.text.includes('Other quarters')) expect(tip.audience).toBe('recruiter');
+    }
+  });
+
   it('filters by audience: recruiters never see candidate-only tips and vice versa', () => {
     const candidateTips = tipsForRole(TIPS, 'candidate');
     const recruiterTips = tipsForRole(TIPS, 'recruiter');

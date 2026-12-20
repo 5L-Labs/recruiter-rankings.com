@@ -142,6 +142,45 @@ it('migrates the deployed preview shape forward: fixture column, flag, ledger, i
   }
 });
 
+it('refuses 0007 on a pre-RR-26 collision with a clear message, then recovers once resolved', async () => {
+  // Before RR-26 the form accepted any dimension_* field and the store any
+  // snake_case key, so a crafted post could already store expectation_management
+  // beside timeline_management on one review. 0007 must refuse that with a clear
+  // pre-check instead of dying on rr8_metrics_pkey, keep the ledger at 0006, and
+  // let the operator resolve the collision (keeping the pre-existing old-key
+  // score) before a plain re-run applies it.
+  const { client, url } = await createdb(`rr_migrate_collision_${process.pid}`);
+  try {
+    await client.query(OLD_SCHEMA);
+    // The crafted post: the new key beside the old one on review 1.
+    await client.query(`INSERT INTO rr8_metrics (review_id, dimension, score) VALUES (1, 'expectation_management', 5)`);
+    const failure = await run(process.execPath, [script], { env: { ...process.env, DATABASE_URL: url } }).catch(error => error);
+    expect(failure.code).toBe(1);
+    expect(String(failure.stderr)).toContain('0007-rr26-expectation-management.sql failed and rolled back');
+    expect(String(failure.stderr)).toContain("already holds 1 row(s) with dimension = 'expectation_management'");
+    // Fail-closed: 0007 applied nothing, the ledger stops at 0006, and both
+    // rows are still there, untouched.
+    expect((await client.query('SELECT name FROM rr_schema_migrations')).rows).toEqual([
+      { name: '0001-rr20-demo-profiles-fixture.sql' },
+      { name: '0002-rr15-recruiter-replies.sql' },
+      { name: '0003-rr15-reply-kind.sql' },
+      { name: '0004-rr8-reply-tokens.sql' },
+      { name: '0005-profile-claims-identity-provider.sql' },
+      { name: '0006-rr23-cleanup-state.sql' },
+    ]);
+    expect((await client.query('SELECT dimension, score FROM rr8_metrics WHERE review_id = 1 ORDER BY dimension')).rows)
+      .toEqual([{ dimension: 'expectation_management', score: 5 }, { dimension: 'timeline_management', score: 4 }]);
+    // The operator resolves the collision — the old-key score is the one to
+    // keep — and re-runs: 0007 then applies and renames it in place.
+    await client.query(`DELETE FROM rr8_metrics WHERE dimension = 'expectation_management'`);
+    expect(await migrate(url)).toBe('migrate: applied 1, already applied 6');
+    expect((await client.query('SELECT dimension, score FROM rr8_metrics')).rows)
+      .toEqual([{ dimension: 'expectation_management', score: 4 }]);
+  } finally {
+    await client.end();
+  }
+});
+
 it('records a current-shape database as baseline without executing anything', async () => {
   const { client, url } = await createdb(`rr_migrate_baseline_${process.pid}`);
   try {
