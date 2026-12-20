@@ -71,16 +71,26 @@ rule the site already applies, extended where the host required.
 
 4. **Version stability** (differencing across issued versions). A buyer holding
    two versions must learn nothing about any sub-threshold change between
-   them. A new version is issued fresh only when every cell's review count
-   **and** true distinct-contributor count each changed by 0 or at least 5
-   since the last issued *fresh* version; any smaller change anywhere
-   re-issues the previous values verbatim, whole-report. Both units are
-   measured: a review from a contributor already in the cell moves the review
-   count but not the contributor count, so a rule that watched contributors
-   alone would let the fresh/frozen bit tell a buyer whether a recruiter's
-   newest reviewer also reviewed another recruiter in the cohort or market —
-   cross-recruiter linkage the site never publishes. Freezing on both units
-   makes the review-only case and the new-reviewer case indistinguishable.
+   them. A new version is issued fresh only when every cell's true review
+   count changed by 0 or at least 5 since the last issued *fresh* version;
+   any smaller change anywhere re-issues the previous values verbatim,
+   whole-report. Review counts are the only unit measured, for three reasons:
+   - A cell's review count is a sum of its members' public per-recruiter
+     counts, so freezing on it discloses only what recruiter profiles already
+     show.
+   - On a single-recruiter cell, reviews equal distinct contributors exactly
+     (one slot per contributor per recruiter, one current review per slot),
+     so review churn covers contributor churn there with nothing extra.
+   - On a multi-recruiter cell, contributor churn **is** the cross-recruiter
+     linkage signal — how many of a recruiter's newest reviewers also
+     reviewed another recruiter in the cell is exactly what this rule must
+     never reveal — so the contributor term must not be measured at all, not
+     OR-ed in alongside reviews. A rule that watched contributors (alone or
+     alongside reviews) lets the fresh/frozen bit count repeats among a batch
+     of new reviews: five brand-new reviewers, a mixed batch, and five
+     repeat reviewers each move reviews by five and must issue identically,
+     while a contributor-watching rule freezes the mixed batch and thereby
+     reveals that some of the five were repeats.
    Per-cell freezing is not sound on its own: a fresh cell containing a frozen
    one (EU vs EU+Enterprise, or the market total) lets a differencer mix
    vintages and recover the frozen cell's small delta exactly, so the freeze
@@ -114,9 +124,9 @@ parity.
 
 `rr12-benchmark-sample.csv` and `rr12-benchmark-summary.md` are the buyer-facing
 deliverables. The generator also writes `rr12-benchmark-state.json` — the
-seller-side state carried between versions, holding true counts for suppressed
-cells. The state file is internal bookkeeping, never a deliverable: it is
-gitignored here and must never be shipped with a sample.
+seller-side state carried between versions, holding true review counts for every
+cell, suppressed ones included. The state file is internal bookkeeping, never a
+deliverable: it is gitignored here and must never be shipped with a sample.
 
 ## Provenance
 

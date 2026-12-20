@@ -27,21 +27,28 @@ import { DIMENSIONS } from '../rr8/reviews';
 //     exactly. When a pair violates it, the contained cell is suppressed and the
 //     check re-runs until no published pair violates it.
 //   - Version stability (differencing across report versions): a new version is
-//     issued fresh only when every cell's review count and true
-//     distinct-contributor count each changed by 0 or at least 5 since the last
-//     issued fresh version; any smaller change anywhere re-issues the previous
-//     values unchanged. Both units are measured: a review from a contributor
-//     already in the cell moves the review count but not the contributor count,
-//     so freezing on contributors alone would let the fresh/frozen bit tell a
-//     buyer whether a recruiter's newest reviewer also reviewed another
-//     recruiter in the cell — cross-recruiter linkage the site never publishes.
-//     Per-cell freezing is not sound on its own: a fresh cell containing a
-//     frozen cell (EU vs EU+Enterprise, or the market total) lets a differencer
-//     mix vintages and recover the frozen cell's small delta exactly, so the
-//     freeze applies to the whole report. A buyer holding two versions
-//     therefore learns nothing about any sub-threshold change between them.
-//     The cost is liveness: a single new review freezes the report until every
-//     touched cell's movement against the last fresh state reaches 0 or 5+.
+//     issued fresh only when every cell's true review count changed by 0 or at
+//     least 5 since the last issued fresh version; any smaller change anywhere
+//     re-issues the previous values unchanged. Review counts are the only unit
+//     measured. A cell's review count is a sum of its members' public
+//     per-recruiter counts, so freezing on it discloses only what profiles
+//     already show. On a single-recruiter cell, reviews equal distinct
+//     contributors exactly (one slot per contributor per recruiter, one current
+//     review per slot), so review churn covers contributor churn there. On a
+//     multi-recruiter cell, contributor churn is itself the cross-recruiter
+//     linkage signal — how many of a recruiter's newest reviewers also reviewed
+//     another recruiter in the cell — so the contributor term must not be
+//     measured at all: a rule that watched it, alone or alongside reviews,
+//     lets the fresh/frozen bit count repeats among a batch of new reviews,
+//     where five brand-new reviewers and five repeat reviewers must issue
+//     identically. Per-cell freezing is not sound on its own: a fresh cell
+//     containing a frozen cell (EU vs EU+Enterprise, or the market total) lets
+//     a differencer mix vintages and recover the frozen cell's small delta
+//     exactly, so the freeze applies to the whole report. A buyer holding two
+//     versions therefore learns nothing about any sub-threshold change between
+//     them. The cost is liveness: a single new review freezes the report until
+//     every touched cell's review movement against the last fresh state reaches
+//     0 or 5+.
 //   - Published quantities (which columns a cell may carry): a single-recruiter
 //     cell — a cohort, marginal or market whose pool is exactly one published
 //     recruiter — publishes review count, distinct contributors and average,
@@ -82,13 +89,15 @@ export type BenchmarkReport = {
   stats: { published: number; suppressed: number; omittedSeries: number };
 };
 
-// The seller-side state carried between versions. It holds true counts for every
-// cell key, including suppressed ones, so it is internal bookkeeping, never a
-// deliverable: it must not be shipped or committed with a sample.
+// The seller-side state carried between versions. It holds true review counts
+// for every cell key, including suppressed ones, so it is internal
+// bookkeeping, never a deliverable: it must not be shipped or committed with
+// a sample. True distinct contributors are deliberately absent: on
+// multi-recruiter cells they are the cross-recruiter linkage the
+// version-stability rule must never depend on.
 export type StateCell = ReportCell & {
   listed: boolean;          // the row appears in the report even when suppressed
-  trueReviews: number;
-  trueContributors: number;
+  trueReviews: number;      // the cell's true review count, published or not
 };
 
 export type BenchmarkState = {
@@ -341,12 +350,15 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
       Number(row.review_id), Number(row.contributor_id), Number(row.score));
   }
 
-  // True counts for every cell before any gate: the version-stability rule
-  // measures change on these, published or not.
-  const truth = new Map<string, { reviews: number; contributors: number }>();
+  // True review counts for every cell before any gate: the version-stability rule
+  // measures change on these, published or not. Distinct contributors are
+  // deliberately not tracked (see StateCell) — measuring them would make the
+  // fresh/frozen bit depend on pool composition, which is cross-recruiter
+  // linkage on multi-recruiter cells.
+  const truth = new Map<string, number>();
   for (const lattice of [overall, ...dimensionLattices.values(), quarterly])
     for (const cell of lattice.cells)
-      truth.set(keyString(cell.key), { reviews: cell.elems.size, contributors: distinctContributors(cell.elems.values()) });
+      truth.set(keyString(cell.key), cell.elems.size);
 
   // Gate 1 — the five-distinct threshold on every cell.
   for (const lattice of [overall, ...dimensionLattices.values(), quarterly])
@@ -419,7 +431,7 @@ export async function benchmarkReport(previous: BenchmarkState | null, version: 
       : { reviews: null, contributors: null, average: null };
     stateCells.push({
       key: cell.key, listed, published: cell.published,
-      trueReviews: stats.reviews, trueContributors: stats.contributors,
+      trueReviews: stats.reviews,
       reviews: publishedValues.reviews, contributors: publishedValues.contributors, average: publishedValues.average,
     });
     if (!listed) return;
@@ -460,18 +472,17 @@ export function seriesShown(overallCell: Cell, seriesCells: Cell[]): boolean {
   return residual.length === 0 || distinctContributors(residual) >= THRESHOLD;
 }
 
-// Version stability: any cell whose review count or true distinct-contributor
-// count moved by 1 to 4 against the last issued fresh version freezes the whole
-// report (see header). Contributors alone would leave a review-only change
-// unfrozen and turn the fresh/frozen bit into a cross-recruiter linkage signal.
-function hasSmallChurn(truth: Map<string, { reviews: number; contributors: number }>, previous: BenchmarkState): boolean {
-  const then = new Map(previous.lastFresh.cells.map(cell => [keyString(cell.key), cell]));
+// Version stability: any cell whose true review count moved by 1 to 4 against
+// the last issued fresh version freezes the whole report (see header). Review
+// counts only — contributor churn equals review churn exactly on
+// single-recruiter cells (one current review per contributor per recruiter)
+// and is the cross-recruiter linkage signal itself on multi-recruiter cells,
+// so it is never measured.
+function hasSmallChurn(truth: Map<string, number>, previous: BenchmarkState): boolean {
+  const then = new Map(previous.lastFresh.cells.map(cell => [keyString(cell.key), cell.trueReviews]));
   for (const key of new Set([...truth.keys(), ...then.keys()])) {
-    const now = truth.get(key), was = then.get(key);
-    for (const delta of [
-      Math.abs((now?.reviews ?? 0) - (was?.trueReviews ?? 0)),
-      Math.abs((now?.contributors ?? 0) - (was?.trueContributors ?? 0)),
-    ]) if (delta > 0 && delta < CHURN) return true;
+    const delta = Math.abs((truth.get(key) ?? 0) - (then.get(key) ?? 0));
+    if (delta > 0 && delta < CHURN) return true;
   }
   return false;
 }

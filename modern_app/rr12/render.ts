@@ -69,7 +69,7 @@ export function renderSummary(report: BenchmarkReport, meta: { version: string; 
   lines.push('# Recruiter Rankings — B2B Benchmark Sample', '');
   lines.push(`Version: ${meta.version} · generated ${report.generatedAt.slice(0, 10)}`);
   lines.push(report.frozen
-    ? `**Values unchanged from version ${report.basedOn}**: some cell's review or contributor count moved by fewer than five since that version, and this report never reveals which (version-stability rule).`
+    ? `**Values unchanged from version ${report.basedOn}**: some cell's review count moved by fewer than five since that version, and this report never reveals which (version-stability rule).`
     : `Values freshly computed for version ${report.basedOn}.`);
   if (meta.source) lines.push(`Source: ${meta.source}`);
   if (meta.sourceSha256) lines.push(`Source snapshot SHA-256: \`${meta.sourceSha256}\``);

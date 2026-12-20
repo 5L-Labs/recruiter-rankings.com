@@ -282,7 +282,7 @@ describe('RR-12 benchmark sample', () => {
     expect(seriesShown(smallOverall, [q1])).toBe(false); // residual spans only four
   });
 
-  it('reissues the last fresh version verbatim when any cell moves by fewer than five reviews or contributors', async () => {
+  it('reissues the last fresh version verbatim when any cell moves by fewer than five reviews', async () => {
     const company = await cohortCompany('Freeze EU', 'EU', 'Enterprise');
     const specs = Array.from({ length: 5 }, (_, i): ReviewSpec => ({
       rating: 4,
@@ -299,7 +299,7 @@ describe('RR-12 benchmark sample', () => {
     expect(cell.average).toBeNull();
 
     // One more contributor would push role_clarity over the bar and the overall
-    // cell to six, but every cell moved by fewer than five contributors, so the
+    // cell to six, but every cell moved by fewer than five reviews, so the
     // whole report repeats v1 verbatim — a per-cell freeze would let a buyer mix
     // vintages and recover this delta exactly.
     const sixth = await candidate();
@@ -313,7 +313,7 @@ describe('RR-12 benchmark sample', () => {
     expect(v2.state.lastFresh.version).toBe('v1');
     expect(renderSummary(v2.report, { version: 'v2' })).toContain('**Values unchanged from version v1**');
 
-    // Six contributors since the last fresh issue: v3 is computed fresh, the
+    // Six reviews since the last fresh issue: v3 is computed fresh, the
     // frozen window never accumulates small steps into a leak.
     for (let i = 0; i < 5; i++) {
       const user = await candidate();
@@ -349,10 +349,11 @@ describe('RR-12 benchmark sample', () => {
     expect(expectCell(v1.report, 'overall', 'EU', 'Enterprise').reviews).toBe(10);
     expect(expectCell(v1.report, 'overall', 'EU', 'Medium company').reviews).toBe(10);
 
-    // A reviewer of A now also reviews B: the cell's review count moves but its
-    // distinct contributors do not. Under a contributors-only churn rule this
-    // would issue FRESH — and with a contributors column, disclose that the
-    // newest reviewer also reviewed another recruiter in the cell.
+    // A reviewer of A now also reviews B: the cell's review count moves by one.
+    // Under a rule that ignored small review movement (e.g. watched only
+    // contributors) this would issue FRESH — and with a contributors column,
+    // disclose that the newest reviewer also reviewed another recruiter in the
+    // cell.
     const cross = await submit(a.users[0], b.id, { rating: 4, dimensions: { responsiveness: 4 } });
     await moderate(moderator, cross, 'approve');
     const v2 = await benchmarkReport(v1.state, 'v2');
@@ -360,8 +361,9 @@ describe('RR-12 benchmark sample', () => {
     expect(v2.report.basedOn).toBe('v1');
     expect(v2.report.cells).toEqual(v1.report.cells);
 
-    // A brand-new person reviewing D instead moves both counts by one. Both
-    // cases freeze identically, so the fresh/frozen bit distinguishes nothing.
+    // A brand-new person reviewing D instead also moves one review by one.
+    // Both cases freeze identically, so the fresh/frozen bit distinguishes
+    // nothing: repeat reviewer and first-time reviewer look the same.
     const freshFace = await candidate();
     const freshReview = await submit(freshFace, d.id, { rating: 3, dimensions: { responsiveness: 3 } });
     await moderate(moderator, freshReview, 'approve');
@@ -369,9 +371,9 @@ describe('RR-12 benchmark sample', () => {
     expect(v3.report.frozen).toBe(true);
     expect(v3.report.cells).toEqual(v1.report.cells);
 
-    // Liveness: the report stays frozen until every touched cell moved by 0 or
-    // at least 5 against v1, the last fresh state — six more reviewers on B
-    // and on D clear every cell they touch.
+    // Liveness: the report stays frozen until every touched cell's review
+    // movement against v1, the last fresh state, reaches 0 or at least 5 —
+    // five more reviewers on B and on D make every touched cell move by six.
     for (let i = 0; i < 5; i++) {
       for (const target of [b, d]) {
         const user = await candidate();
@@ -384,6 +386,74 @@ describe('RR-12 benchmark sample', () => {
     expect(v4.report.basedOn).toBe('v4');
     expect(expectCell(v4.report, 'overall', 'EU', 'Enterprise').reviews).toBe(16);
     expect(expectCell(v4.report, 'overall', 'EU', 'Medium company').reviews).toBe(16);
+  });
+
+  it('issues fresh identically for five new reviewers, a mixed batch, and an all-repeat batch', async () => {
+    // Three cohorts, each two recruiters with five fresh reviewers: every cell
+    // starts at 10 reviews across two members, so each scenario below lands
+    // +5 reviews on a different multi-member cell.
+    const ent = await cohortCompany('Batch EU Ent', 'EU', 'Enterprise');
+    const med = await cohortCompany('Batch EU Med', 'EU', 'Medium company');
+    const lrg = await cohortCompany('Batch EU Lrg', 'EU', 'Large company');
+    const five = Array.from({ length: 5 }, () => ({ rating: 4 }));
+    // A1 only needs to exist so its cohort cell spans two recruiters.
+    await cohortRecruiter(ent, 'EU', 'RR-B1A', five);
+    const b1 = await cohortRecruiter(ent, 'EU', 'RR-B1B', five);
+    const a2 = await cohortRecruiter(med, 'EU', 'RR-B2A', five);
+    const b2 = await cohortRecruiter(med, 'EU', 'RR-B2B', five);
+    const a3 = await cohortRecruiter(lrg, 'EU', 'RR-B3A', five);
+    const b3 = await cohortRecruiter(lrg, 'EU', 'RR-B3B', five);
+
+    const v1 = await benchmarkReport(null, 'v1');
+    expect(v1.report.frozen).toBe(false);
+
+    // Scenario 1: five brand-new people review B1 — reviews +5, contributors +5.
+    for (let i = 0; i < 5; i++) {
+      const user = await candidate();
+      const id = await submit(user, b1.id, { rating: 4, dimensions: { responsiveness: 4 } });
+      await moderate(moderator, id, 'approve');
+    }
+    const v2 = await benchmarkReport(v1.state, 'v2');
+    expect(v2.report.frozen).toBe(false);
+    expect(v2.report.basedOn).toBe('v2');
+
+    // Scenario 2: four people who already reviewed A2 plus one new person
+    // review B2 — reviews +5, contributors +1. A rule that also watched
+    // contributor churn froze exactly this batch while the other two issued
+    // fresh, letting the fresh/frozen bit count how many of B's five newest
+    // reviewers also reviewed another recruiter in the cell. Review-only
+    // churn must not be able to tell the three scenarios apart.
+    for (const user of a2.users.slice(0, 4)) {
+      const id = await submit(user, b2.id, { rating: 4, dimensions: { responsiveness: 4 } });
+      await moderate(moderator, id, 'approve');
+    }
+    const latecomer = await candidate();
+    const lateReview = await submit(latecomer, b2.id, { rating: 4, dimensions: { responsiveness: 4 } });
+    await moderate(moderator, lateReview, 'approve');
+    const v3 = await benchmarkReport(v2.state, 'v3');
+    expect(v3.report.frozen).toBe(false);
+    expect(v3.report.basedOn).toBe('v3');
+
+    // Scenario 3: all five people who already reviewed A3 review B3 —
+    // reviews +5, contributors +0.
+    for (const user of a3.users) {
+      const id = await submit(user, b3.id, { rating: 4, dimensions: { responsiveness: 4 } });
+      await moderate(moderator, id, 'approve');
+    }
+    const v4 = await benchmarkReport(v3.state, 'v4');
+    expect(v4.report.frozen).toBe(false);
+    expect(v4.report.basedOn).toBe('v4');
+
+    // All three batches issued fresh, and the three cells read identically:
+    // 15 reviews at average 4 with no contributors column, so no buyer
+    // holding the versions can count repeats among the newest reviews.
+    for (const size of ['Enterprise', 'Medium company', 'Large company']) {
+      const cell = expectCell(v4.report, 'overall', 'EU', size);
+      expect(cell.published).toBe(true);
+      expect(cell.reviews).toBe(15);
+      expect(cell.contributors).toBeNull();
+      expect(cell.average).toBe(4);
+    }
   });
 
   it('matches cohorts case-insensitively, so lower-case regions feed the cells they belong to', async () => {
