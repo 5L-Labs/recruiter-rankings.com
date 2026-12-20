@@ -59,6 +59,7 @@ describe('threshold on every public surface', () => {
     // No directory card, JSON directory entry, sitemap key or firm row leaks a count or average.
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ name: 'Synthetic Name', verified: false });
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).not.toHaveProperty('average');
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).not.toHaveProperty('topTrait');
     expect((await directoryEntries({ q: 'synthetic firm' })).entries).toEqual([
       { kind: 'firm', key: String(firmId), name: 'Synthetic Firm', subtitle: 'Recruiting firm', verified: true, verification: null },
     ]);
@@ -74,6 +75,19 @@ describe('threshold on every public surface', () => {
     expect(await publicJson('firm', firmId)).toMatchObject({ count: 5, average: 5 });
     expect(await publicFirmProfile(firmId)).toMatchObject({ count: 5, average: 5 });
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ average: 4, count: 5, verified: false });
+  });
+
+  it('carries the top-trait chip only on a published recruiter card (RR-28)', async () => {
+    await approveFirst('recruiter', 5);
+    await approveFirst('firm', 5);
+    const entries = (await directoryEntries()).entries;
+    // Every publishable category ties at 4, so the chip resolves to the earlier
+    // category on the list: responsiveness, not role_clarity.
+    expect(entries.find(entry => entry.key === SLUG)).toMatchObject({
+      topTrait: { dimension: 'responsiveness', average: 4 },
+    });
+    // A firm card never carries a trait, even when it publishes.
+    expect(entries.find(entry => entry.key === String(firmId))).not.toHaveProperty('topTrait');
   });
 
   it('reflects verification and firm membership in profile metadata', async () => {

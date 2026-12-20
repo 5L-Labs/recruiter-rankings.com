@@ -1,5 +1,5 @@
 import pool from '../src/lib/db';
-import { eligibleAggregates, anonymousListing, anonymousFirmListing, type TargetAggregate } from '../rr8/reviews';
+import { eligibleAggregates, anonymousListing, anonymousFirmListing, publishedTopTraits, type TargetAggregate, type TopTrait } from '../rr8/reviews';
 
 // Every public surface goes through these functions so the five-distinct-approved-contributor
 // threshold is applied everywhere: directory, profile, firm page, sitemap and JSON.
@@ -23,6 +23,9 @@ export type DirectoryEntry = {
   verification: 'linkedin' | 'moderator' | null;
   average?: number;           // present only when the threshold is met
   count?: number;
+  // RR-28: the strongest category that publishes on its own, shown as the card's
+  // human signal ("Strong on …"). Present only for recruiters with an average.
+  topTrait?: TopTrait;
 };
 
 // The verification badge basis. Both queries below alias recruiters as r. A
@@ -112,8 +115,9 @@ export function firmFilterSuggestion(filters: DirectoryFilters): { href: string;
 
 export async function directoryEntries(filters: DirectoryFilters = {}, page = 1): Promise<DirectoryPage> {
   const { filters: f, page: pageNo } = normalizeDirectoryFilters({ ...filters, page });
+  const [aggregateList, traits] = await Promise.all([eligibleAggregates(), publishedTopTraits()]);
   const aggregates = new Map<string, TargetAggregate>([]);
-  for (const aggregate of await eligibleAggregates())
+  for (const aggregate of aggregateList)
     aggregates.set(`${aggregate.kind}:${aggregate.id}`, aggregate);
   const matched = `SELECT 'recruiter' AS kind, r.public_slug AS key, r.name, COALESCE(c.name, 'Independent recruiter') AS subtitle,
       r.region, c.size_bucket AS size, (r.verified_at IS NOT NULL) AS verified, r.id::int AS id,
@@ -140,6 +144,9 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
   return {
     entries: rows.map((row: Record<string, unknown>) => {
       const aggregate = aggregates.get(`${row.kind}:${row.id}`);
+      // The chip rides only on a published aggregate and only when a category
+      // publishes on its own, so a sub-threshold card carries no trait at all.
+      const trait = row.kind === 'recruiter' && aggregate ? traits.get(Number(row.id)) : undefined;
       return {
         kind: row.kind as DirectoryEntry['kind'],
         key: String(row.key),
@@ -150,6 +157,7 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
         verified: Boolean(row.verified),
         verification: (row.verification as DirectoryEntry['verification']) ?? null,
         ...(aggregate ? { average: aggregate.average, count: aggregate.count } : {}),
+        ...(trait ? { topTrait: trait } : {}),
       };
     }),
     page: pageNo,

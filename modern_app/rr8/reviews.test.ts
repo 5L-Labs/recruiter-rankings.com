@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
-import { anonymousFirmListing, anonymousListing, edit, eligibleAggregates, moderate, permanentlyDelete, submit, submitFirm, DIMENSIONS, type Actor } from './reviews';
+import { anonymousFirmListing, anonymousListing, edit, eligibleAggregates, moderate, permanentlyDelete, publishedTopTraits, submit, submitFirm, DIMENSIONS, type Actor } from './reviews';
 import { quarantine, liftQuarantine } from './quarantine';
 let recruiter: number;
 let candidates: Actor[];
@@ -181,6 +181,37 @@ describe('RR-8 owned review persistence', () => {
     await moderate(moderator, ids[4], 'remove');
     expect(await anonymousListing('RR-0001')).toEqual(hidden);
   });
+  it('publishes only the strongest category that clears the five-distinct threshold (RR-28)', async () => {
+    // Five contributors rate responsiveness 3 and expectation management 4; only four
+    // rate role clarity — and they rate it a perfect 5. The top trait may not borrow
+    // the suppressed 5, so the strongest publishable category is expectation management.
+    for (let i = 0; i < 5; i++) {
+      const dimensions: Record<string, number> = { responsiveness: 3, expectation_management: 4 };
+      if (i < 4) dimensions.role_clarity = 5;
+      const id = await submit(candidates[i], recruiter, { rating: 4, dimensions });
+      await moderate(moderator, id, 'approve');
+    }
+    const traits = await publishedTopTraits();
+    expect(traits.get(recruiter)).toEqual({ dimension: 'expectation_management', average: 4 });
+    expect(traits.size).toBe(1);
+  });
+  it('breaks exact trait ties toward the earlier category, deterministically (RR-28)', async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = await submit(candidates[i], recruiter, { rating: 4, dimensions: { responsiveness: 4, expectation_management: 4 } });
+      await moderate(moderator, id, 'approve');
+    }
+    const traits = await publishedTopTraits();
+    expect(traits.get(recruiter)).toEqual({ dimension: 'expectation_management', average: 4 });
+  });
+  it('drops a top trait once quarantine pushes its contributor count below threshold (RR-28)', async () => {
+    for (let i = 0; i < 5; i++) {
+      const id = await submit(candidates[i], recruiter, { rating: 4, dimensions: { responsiveness: 4 } });
+      await moderate(moderator, id, 'approve');
+    }
+    expect((await publishedTopTraits()).get(recruiter)).toEqual({ dimension: 'responsiveness', average: 4 });
+    await quarantine(moderator, candidates[0].userId, 'synthetic rr-28 trait check');
+    expect((await publishedTopTraits()).has(recruiter)).toBe(false);
+  });
   it('rejects a rating for a category not on the list', async () => {
     // RR-26: the list (rr8/categories.json) is the single source of truth — the store
     // accepts nothing outside it: not a new snake_case name, not a retired legacy one.
@@ -200,6 +231,9 @@ describe('RR-8 owned review persistence', () => {
       await pool.query("INSERT INTO rr8_metrics (review_id, dimension, score) VALUES ($1, 'feedback_quality', 5)", [id]);
     }
     expect(await anonymousListing('RR-0001')).toEqual({ ...hidden, count: 5, average: 4, dimensions: published({ responsiveness: 4 }) });
+    // The top-trait chip draws from the same rule: a retired name may not become a
+    // trait even when it averages higher, because it has no display label (RR-28).
+    expect((await publishedTopTraits()).get(recruiter)).toEqual({ dimension: 'responsiveness', average: 4 });
   });
   it('writes an audit tombstone for a permanent delete, once, so restore replay can repeat it (RR-11)', async () => {
     const id = await submit(candidates[0], recruiter, score(3));

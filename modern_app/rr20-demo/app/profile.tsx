@@ -1,4 +1,5 @@
 import Link from 'next/link';
+import Avatar from './avatar';
 import { DIMENSION_LABELS } from '../labels';
 import { DIMENSIONS } from '../../rr8/reviews';
 import type { QuarterlyTrend } from '../../rr8/trends';
@@ -49,7 +50,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
     <script type="application/ld+json" dangerouslySetInnerHTML={{ __html: JSON.stringify(data).replace(/</g, '\\u003c') }} />
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     <section className="profile-head">
-      <div className={`avatar large ${kind.toLowerCase()}`}>{kind === 'Firm' ? '✦' : profile.displayName.split(' ').map(s => s[0]).join('').slice(0, 2)}</div>
+      <Avatar name={profile.displayName} kind={kind === 'Firm' ? 'firm' : 'recruiter'} large/>
       <div>
         <div className="eyebrow muted">{kind.toUpperCase()} PROFILE <span> / SYNTHETIC</span></div>
         <h1>{profile.displayName}</h1>
@@ -59,10 +60,10 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         </p>
         <p style={{ margin: '8px 0 0' }}>
           {kind === 'Recruiter' && (meta?.verification === 'linkedin'
-            ? <span className="badge verified">VERIFIED OWNER</span>
+            ? <span className="badge verified">Verified owner</span>
             : meta?.verification === 'moderator'
-              ? <span className="badge verified">Moderator Approved (No IDP)</span>
-              : <span className="badge">OWNERSHIP NOT VERIFIED YET</span>)}
+              ? <span className="badge verified">Verified by moderator</span>
+              : <span className="badge">Ownership not verified yet</span>)}
           {kind === 'Recruiter' && meta?.companyName && meta?.firmId && <> <Link className="badge" href={`/firm/${meta.firmId}`}>{meta.companyName} ↗</Link></>}
         </p>
       </div>

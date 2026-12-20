@@ -250,6 +250,38 @@ async function listing(kind: Target['kind'], identifier: string | number) {
     : identity;
 }
 
+// RR-28: the strongest published category per recruiter, for the directory's top-trait
+// chip. A trait may draw only on a category that publishes on its own — the same
+// per-dimension five-distinct-approved-contributor threshold listing() applies to each
+// cell — so the chip can never reveal a suppressed dimension or its average. Only
+// categories on the canonical list can become a trait: legacy rows may still carry
+// retired dimension names, and a retired name has no display label (RR-26). Averaging
+// only runs on the same eligible rows every other public aggregate uses (approved,
+// current, not quarantined), and ties resolve to the earlier category on the list so the
+// pick is deterministic for a given dataset.
+export type TopTrait = { dimension: string; average: number };
+export async function publishedTopTraits(): Promise<Map<number, TopTrait>> {
+  const result = await pool.query(`SELECT s.recruiter_id::int AS recruiter_id, m.dimension, AVG(m.score)::float AS average
+    FROM rr8_slots s
+    JOIN rr8_reviews r ON r.id = s.current_review_id AND r.slot_id = s.id
+    JOIN rr8_metrics m ON m.review_id = r.id
+    WHERE r.status = 'approved' AND s.recruiter_id IS NOT NULL
+      AND m.dimension = ANY($1::text[])
+      AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
+    GROUP BY s.recruiter_id, m.dimension
+    HAVING COUNT(DISTINCT s.contributor_id) >= 5`, [DIMENSIONS]);
+  const traits = new Map<number, TopTrait>();
+  for (const row of result.rows as { recruiter_id: number; dimension: string; average: number }[]) {
+    const current = traits.get(row.recruiter_id);
+    // Highest average wins; an exact tie keeps the category that appears earlier on
+    // the canonical list, so two equal cells never swap the chip between runs.
+    if (!current || row.average > current.average
+      || (row.average === current.average && DIMENSIONS.indexOf(row.dimension) < DIMENSIONS.indexOf(current.dimension)))
+      traits.set(row.recruiter_id, { dimension: row.dimension, average: row.average });
+  }
+  return traits;
+}
+
 // Public aggregates for every eligible target, used by directory, sitemap and JSON surfaces.
 // Same eligibility as listing(): approved, current, not quarantined, at least 5 distinct
 // contributors — and for firms, the same rollup over the firm's recruiters.

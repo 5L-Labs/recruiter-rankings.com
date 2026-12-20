@@ -25,6 +25,10 @@
 .field input:focus,.field select:focus,.field textarea:focus{outline:2px solid var(--accent);outline-offset:1px}
 .field-row{display:flex;gap:14px;flex-wrap:wrap}
 .field-row .field{flex:1 1 180px}
+/* Category labels vary from one word to a long phrase; reserving two label lines
+   keeps every control in the row on the same baseline instead of the longest
+   label pushing its select lower than its neighbours. */
+.field-row .field label{min-height:28px}
 .choices{display:flex;flex-direction:column;gap:8px}
 .choices label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:400}
 .choices input{width:auto}
