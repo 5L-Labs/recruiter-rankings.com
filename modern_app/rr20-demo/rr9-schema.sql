@@ -47,3 +47,13 @@ CREATE TABLE rr9_intake_events (
   created_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
 CREATE INDEX ON rr9_intake_events (bucket, created_at);
+-- RR-23: the in-app cleanup throttle. One row (the CHECK pins the id) recording when
+-- the retention cutoff last completed and how many requests that run purged. The web
+-- service runs the cleanup itself on a throttle (rr20-demo/cleanup-scheduler.ts)
+-- because external schedulers and Render cron jobs are ruled out, and the manual CLI
+-- records its run the same way. Timestamps and counts only: no content, nothing public.
+CREATE TABLE rr9_cleanup_state (
+  id int PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+  last_completed_at timestamptz,
+  last_purged int NOT NULL DEFAULT 0
+);

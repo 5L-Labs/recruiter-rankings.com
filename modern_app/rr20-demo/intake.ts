@@ -25,6 +25,31 @@ export const INTAKE_WINDOW_HOURS = 24;
 // sender who rotates peer addresses or burns fresh identities; this keeps the total
 // work of processing anonymous intake bounded no matter what.
 export const INTAKE_GLOBAL_LIMIT = 200;
+// RR-23: whether the global anonymous ceiling applies is a setting, not a code change:
+// the owner keeps the ceiling until go-live (it bounds intake while the per-sender
+// buckets are still demo-direct-mode forgery-soft) and flips to per-sender-only at
+// launch. 'pre-launch' (the default, also when unset or empty) enforces both caps;
+// 'launch' drops only the global ceiling — the per-sender bucket limit stands, and
+// signed-in users were never subject to the ceiling. Anything else fails loudly: at
+// startup (instrumentation.ts) and, as inner defense, here, where the action layer
+// maps the error to the same generic banner as every other deployment misconfiguration.
+export const INTAKE_LIMIT_MODES = ['pre-launch', 'launch'] as const;
+export type IntakeLimitMode = (typeof INTAKE_LIMIT_MODES)[number];
+export const INTAKE_LIMIT_MODE_ENV = 'RR20_INTAKE_LIMIT_MODE';
+
+export class InvalidIntakeLimitModeError extends Error {
+  constructor() {
+    super(`${INTAKE_LIMIT_MODE_ENV} must be 'pre-launch' or 'launch' (or unset)`);
+    this.name = 'InvalidIntakeLimitModeError';
+  }
+}
+
+export function intakeLimitMode(): IntakeLimitMode {
+  const value = process.env[INTAKE_LIMIT_MODE_ENV];
+  if (value === undefined || value === '') return 'pre-launch';
+  if ((INTAKE_LIMIT_MODES as readonly string[]).includes(value)) return value as IntakeLimitMode;
+  throw new InvalidIntakeLimitModeError();
+}
 
 // Strips control characters that add nothing and cannot be stored (Postgres text
 // cannot hold NUL), then enforces the size ceiling by refusing, not truncating.
@@ -88,16 +113,20 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
   // Nothing in-band is trustworthy identity: a signed-in user gets a personal bucket, and
   // an anonymous sender gets a per-sender bucket keyed by a salted hash of the peer
   // address (RR-23), so one abusive sender can no longer exhaust the intake for every
-  // other visitor. A global anonymous cap bounds intake against rotating senders.
+  // other visitor. A global anonymous cap bounds intake against rotating senders —
+  // but only while the limit mode says so (see intakeLimitMode).
   const bucket = user ? `user:${user.userId}` : senderBucket(typeof peer === 'string' ? peer : '');
+  const globalCeiling = !user && intakeLimitMode() === 'pre-launch';
 
   await transaction(async client => {
     // Serialize the count-then-insert. Under READ COMMITTED, concurrent submissions
     // would each read the same sub-limit count and blow past the cap. Anonymous
     // submissions take the global lock first and then the sender lock, in one fixed
     // order, so concurrent submissions can never deadlock; signed-in submissions touch
-    // only their own bucket lock.
-    if (!user) await client.query("SELECT pg_advisory_xact_lock(hashtext('rr20-intake-global'))");
+    // only their own bucket lock, and in launch mode the global ceiling is off so its
+    // lock is not taken at all — a transaction that never waits on the global lock
+    // cannot be part of a wait cycle with one that does.
+    if (globalCeiling) await client.query("SELECT pg_advisory_xact_lock(hashtext('rr20-intake-global'))");
     await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [bucket]);
     let recruiterId: number | null = null;
     let companyId: number | null = null;
@@ -117,8 +146,9 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
     );
     if (rate.rows[0].count >= INTAKE_LIMIT) throw new Error('Too many requests right now; try again later');
     // The same generic refusal for the global ceiling: which limit tripped is not the
-    // sender's business, and signed-in submissions never reach this check.
-    if (!user) {
+    // sender's business, and signed-in submissions never reach this check. In launch
+    // mode the check is gone entirely — per-sender buckets are the only anonymous cap.
+    if (globalCeiling) {
       const global = await client.query(
         `SELECT count(*)::int AS count FROM rr9_intake_events
          WHERE bucket LIKE 'anon:%' AND created_at > clock_timestamp() - ($1 || ' hours')::interval`,

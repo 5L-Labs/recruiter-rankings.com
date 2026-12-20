@@ -175,6 +175,10 @@ vars, never in git):
 - `RR20_PEER_TRUST=proxy` — behind Render (and Cloudflare in front of it)
   client IPs arrive in `cf-connecting-ip`; this is the production-run-time
   peer-trust mode the rate limits read.
+- `RR20_INTAKE_LIMIT_MODE` — optional; unset (the preview's state) keeps the
+  pre-launch anonymous caps (per-sender 10/24h plus the global 200/24h
+  ceiling), and the owner flips it to `launch` at go-live. Any other value
+  refuses to start.
 
 The preview database seeds itself at service start: the start command runs
 `rr20-demo/seed/preview-seed.mjs` before `next start`, which applies the
@@ -234,13 +238,18 @@ Abuse controls: a rolling 10-per-24h limit per signed-in user and, for anonymous
 senders, per-sender buckets keyed by a hash of the peer address (never the
 address itself), together with a service-wide 200-per-24h anonymous ceiling so
 a rotating or distributed attacker still cannot make intake unbounded
-(RR-23, `rr20-demo/peer.ts`). Submitted values are never identity, server-side
+(RR-23, `rr20-demo/peer.ts`). Which caps apply is the owner's setting, not a
+code change: `RR20_INTAKE_LIMIT_MODE=pre-launch` (the default) keeps the
+ceiling, and the owner flips it to `launch` at go-live to leave per-sender
+buckets as the only anonymous cap (`rr20-demo/intake.ts`; an unknown value
+refuses to start). Submitted values are never identity, server-side
 size and shape validation refuses rather than truncates, files in text fields
 are refused outright, and stored content is rendered inert. The 30-day
 retention cutoff (`RETENTION_DAYS` in `rr20-demo/intake.ts`) is a provisional
 synthetic-demo policy, not an approved production or legal policy; it runs on
 every submission and whenever the owner opens the queue, and — since RR-23 —
-also as a standalone command (`npm run cleanup`, below), deleting stale
+also on a throttled in-app schedule and as a standalone command
+(`npm run cleanup`, below), deleting stale
 private text and recording the purge as a system action. No public page, API
 route, sitemap or aggregate reads the intake tables —
 `rr20-demo/intake.test.ts`
@@ -270,8 +279,22 @@ Two RR-9 gaps this closes:
    PR description, and does not exist in production, which runs proxy mode
    behind Render's edge (`cf-connecting-ip`). Signed-in
    users keep their own personal buckets and are not counted against it.
+   The ceiling itself is the owner's explicit setting, not a hard-coded fact:
+   `RR20_INTAKE_LIMIT_MODE` (`rr20-demo/intake.ts`) selects `pre-launch` —
+   the default, also when the variable is unset or empty: the 200/24h
+   anonymous ceiling plus the per-sender 10/24h cap — or `launch`: the
+   go-live setting that drops only the global ceiling, leaving per-sender
+   buckets as the sole anonymous cap. An unknown value refuses to start
+   (`instrumentation.ts`), and the store refuses again as inner defense,
+   mapped to the same generic visitor banner as every other deployment
+   misconfiguration. `intake.test.ts` pins all four behaviors: launch keeps
+   the per-sender cap while a fresh sender is served over a full ceiling,
+   the unset and empty defaults keep the ceiling, and an unknown value
+   refuses without storing anything.
    Anonymous submissions take the global limiter lock before their sender lock
-   in one fixed order, so concurrency cannot deadlock or double-spend a cap.
+   in one fixed order, so concurrency cannot deadlock or double-spend a cap
+   (in launch mode the global lock is simply not taken, which cannot
+   deadlock: a transaction that never waits on it cannot join a wait cycle).
    Tests: an independent sender is never blocked while an attacker races 30
    concurrent submissions at their own cap (`intake.test.ts`), a negative
    control pins that this exact volume exhausts one shared bucket (the
@@ -281,13 +304,38 @@ Two RR-9 gaps this closes:
 
 2. **Retention cleanup runs with no traffic.** The cutoff used to run only on
    a submission or an owner queue read, so a quiet site kept stale private
-   text past the promised window. `npm run cleanup`
-   (`modern_app/scripts/rr20-cleanup-retention.ts`) now applies the same
-   store function — the single purge implementation — with zero HTTP traffic,
-   prints counts and booleans only (never private text), refuses to run
-   without `DATABASE_URL`, and is idempotent, so it can run on any schedule.
-   `rr20-demo/cleanup.test.ts` executes the real command against the
-   disposable test database with the app serving no requests.
+   text past the promised window. Two paths now close that gap, both applying
+   the same store function — the single purge implementation — and both
+   recording the run in `rr9_cleanup_state` (timestamps and counts only):
+
+   - `npm run cleanup`
+     (`modern_app/scripts/rr20-cleanup-retention.ts`) applies the cutoff with
+     zero HTTP traffic, prints counts and booleans only (never private text),
+     refuses to run without `DATABASE_URL`, and is idempotent, so it can run
+     on any schedule. A manual run counts as the latest cleanup: the in-app
+     scheduler sees it and does not double-run within its window.
+     `rr20-demo/cleanup.test.ts` executes the real command against the
+     disposable test database with the app serving no requests.
+   - The web service itself runs the cleanup on a throttle
+     (`rr20-demo/cleanup-scheduler.ts`, started by `instrumentation.ts` once
+     every configuration check has passed), because external schedulers are
+     out of scope and Render cron jobs are a paid service type the owner
+     ruled out. One attempt at boot, then hourly checks that run the cutoff
+     at most once per 6-hour window: the window is stored and compared in
+     database time, so app-server clock skew cannot widen or narrow it, and
+     a completely quiet site purges a request at most
+     `RETENTION_DAYS + 6h + one check` after submission — while any real
+     traffic still purges immediately through the lazy paths. A non-blocking
+     advisory try-lock makes it concurrency-safe across instances: a second
+     caller that arrives while one is running skips, and a failed attempt is
+     logged (SQL and constraint names, never row values) and retried on the
+     next check, never taking the server down.
+     `rr20-demo/cleanup-scheduler.test.ts` covers the permitted path (a due
+     run purges and records), the denied paths (a recent run throttles with
+     the text surviving, a concurrent runner is skipped, the CLI's manual
+     run throttles the scheduler), the one-second window boundary, and that
+     no path ever logs private text. The state table arrives on older
+     databases through migration `0006-rr23-cleanup-state.sql`.
 
 **Peer trust modes** (`RR20_PEER_TRUST`, default `direct`): which forwarded
 header names a sender is a property of the runtime. In `direct` mode the app

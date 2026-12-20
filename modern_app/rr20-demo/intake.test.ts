@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb, insertCompany, insertRecruiter } from '../src/test/db';
 import {
   INTAKE_KINDS, INTAKE_LIMIT, INTAKE_GLOBAL_LIMIT, MESSAGE_MAX, CONTACT_MAX, RETENTION_DAYS,
+  INTAKE_LIMIT_MODE_ENV, intakeLimitMode, InvalidIntakeLimitModeError,
   submitIntake, decideIntake, purgeIntake, applyRetentionCutoff, ownerIntakeQueue, intakeEvents, intakeCounts,
 } from './intake';
 import { directoryEntries, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
@@ -15,7 +16,7 @@ import type { SessionUser } from './session';
 // audit facts; and nothing private ever reaches a public surface or a log line.
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests, rr9_cleanup_state CASCADE');
   await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
@@ -374,5 +375,57 @@ describe('RR-9 private intake store', () => {
     const stored = await intakeRows();
     expect(stored.filter(row => row.target_recruiter_id === String(recruiterId))).toHaveLength(3);
     expect(stored.filter(row => row.target_recruiter_id === null)).toHaveLength(3);
+  });
+});
+
+// RR-23: the anonymous limit mode is an explicit setting the owner flips at go-live.
+// 'pre-launch' (the default) keeps both the per-sender cap and the global anonymous
+// ceiling; 'launch' drops only the ceiling. Anything else must fail loudly, here as
+// inner defense behind the startup check, and never cost a visitor a stored request.
+describe('RR-23 anonymous limit mode (RR20_INTAKE_LIMIT_MODE)', () => {
+  afterEach(() => { delete process.env[INTAKE_LIMIT_MODE_ENV]; });
+
+  // Fills the service-wide anonymous ceiling without INTAKE_GLOBAL_LIMIT real
+  // submissions: limiter rows are exactly what the global check counts, so seeding
+  // them directly is the honest fast path to a full window.
+  const fillGlobalCeiling = () =>
+    pool.query(
+      'INSERT INTO rr9_intake_events (bucket) SELECT \'anon:seed\' || n FROM generate_series(1, $1) n',
+      [INTAKE_GLOBAL_LIMIT]
+    );
+
+  it("in 'launch' mode the per-sender cap stands but the global ceiling is gone", async () => {
+    process.env[INTAKE_LIMIT_MODE_ENV] = 'launch';
+    await fillGlobalCeiling();
+    // Ten submissions from one sender are fine, and the eleventh is refused by the
+    // per-sender cap exactly as before.
+    for (let i = 0; i < INTAKE_LIMIT; i += 1) {
+      await submitIntake(base({ peer: '203.0.113.70', message: `sender note ${i}` }));
+    }
+    await expect(submitIntake(base({ peer: '203.0.113.70', message: 'one too many' })))
+      .rejects.toThrow('Too many requests right now; try again later');
+    // The service-wide ceiling is at its limit, but a fresh sender is still served:
+    // in launch mode per-sender buckets are the only anonymous cap.
+    await submitIntake(base({ peer: '198.51.100.80', message: 'fresh sender over the old ceiling' }));
+    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT + 1);
+  });
+
+  it("defaults to 'pre-launch': unset or empty keeps the global ceiling", async () => {
+    await fillGlobalCeiling();
+    await expect(submitIntake(base({ peer: '198.51.100.90', message: 'unset: the ceiling holds' })))
+      .rejects.toThrow('Too many requests right now; try again later');
+    process.env[INTAKE_LIMIT_MODE_ENV] = '';
+    await expect(submitIntake(base({ peer: '198.51.100.91', message: 'empty: the ceiling holds' })))
+      .rejects.toThrow('Too many requests right now; try again later');
+    expect(await intakeRows()).toHaveLength(0);
+  });
+
+  it('refuses an unknown value loudly instead of guessing a mode', async () => {
+    process.env[INTAKE_LIMIT_MODE_ENV] = 'golive';
+    expect(() => intakeLimitMode()).toThrow(InvalidIntakeLimitModeError);
+    expect(() => intakeLimitMode()).toThrow('RR20_INTAKE_LIMIT_MODE must be');
+    await expect(submitIntake(base({ message: 'never stored' }))).rejects.toThrow('RR20_INTAKE_LIMIT_MODE must be');
+    expect(await intakeRows()).toHaveLength(0);
+    expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events'))[0].count).toBe(0);
   });
 });

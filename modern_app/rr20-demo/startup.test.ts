@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import * as cleanupScheduler from './cleanup-scheduler';
 import { register } from './instrumentation';
+import { INTAKE_LIMIT_MODE_ENV } from './intake';
 
 // RR-7/RR-10 startup guard: the two sign-in paths coexist. Production accepts real Clerk,
 // and the demo personas only behind RR20_PREVIEW_DEMO_AUTH plus the declared preview
@@ -15,6 +17,7 @@ function clearEnv() {
   delete process.env.RR20_DEMO_MODERATOR_TOKEN;
   delete process.env.RR20_PREVIEW_DEMO_AUTH;
   delete process.env.RR20_PREVIEW_ORIGIN;
+  delete process.env[INTAKE_LIMIT_MODE_ENV];
   delete process.env.CLERK_PUBLISHABLE_KEY;
   delete process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY;
   delete process.env.CLERK_SECRET_KEY;
@@ -173,5 +176,45 @@ describe('startup guard: hosted-preview switch (RR-23)', () => {
     process.env.RR20_DEMO_AUTH_SECRET = 's';
     process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
     expect(register()).toBeUndefined();
+  });
+});
+
+describe('startup guard: in-app cleanup and limit mode (RR-23)', () => {
+  it('refuses an unknown limit mode everywhere; accepts both real ones, and empty as unset', () => {
+    process.env[INTAKE_LIMIT_MODE_ENV] = 'golive';
+    expect(() => register()).toThrow("RR20_INTAKE_LIMIT_MODE must be 'pre-launch' or 'launch' (or unset)");
+    vi.stubEnv('NODE_ENV', 'production');
+    expect(() => register()).toThrow("RR20_INTAKE_LIMIT_MODE must be 'pre-launch' or 'launch' (or unset)");
+    enableClerk();
+    process.env[INTAKE_LIMIT_MODE_ENV] = 'pre-launch';
+    expect(register()).toBeUndefined();
+    process.env[INTAKE_LIMIT_MODE_ENV] = 'launch';
+    expect(register()).toBeUndefined();
+    process.env[INTAKE_LIMIT_MODE_ENV] = '';
+    expect(register()).toBeUndefined();
+  });
+
+  it('starts the in-app retention cleanup once configuration checks pass — and never inside tests', () => {
+    enableClerk();
+    const start = vi.spyOn(cleanupScheduler, 'startRetentionCleanup').mockReturnValue(() => {});
+    try {
+      // Under Vitest the runner sets VITEST, exactly like it does for the real startup
+      // tests: register() validates without starting a background purge against the
+      // shared disposable test database.
+      expect(register()).toBeUndefined();
+      expect(start).not.toHaveBeenCalled();
+      // With VITEST absent — the real server's situation — the same configuration
+      // starts the throttled cleanup exactly once, after every check has passed.
+      const vitest = process.env.VITEST;
+      delete process.env.VITEST;
+      try {
+        expect(register()).toBeUndefined();
+        expect(start).toHaveBeenCalledTimes(1);
+      } finally {
+        if (vitest !== undefined) process.env.VITEST = vitest;
+      }
+    } finally {
+      start.mockRestore();
+    }
   });
 });

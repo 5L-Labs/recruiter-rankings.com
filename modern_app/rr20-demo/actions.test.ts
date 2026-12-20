@@ -65,7 +65,7 @@ vi.mock('next/headers', () => ({
 }));
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests CASCADE');
+  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests, rr9_cleanup_state CASCADE');
   await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
   await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
@@ -78,6 +78,7 @@ beforeEach(async () => {
   process.env.RR20_DEMO_AUTH = 'enabled';
   process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
   process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
+  delete process.env.RR20_INTAKE_LIMIT_MODE;
   await resetDb();
   // The intake limiter holds no foreign keys, so resetDb's CASCADE cannot reach it.
   await pool.query('DELETE FROM rr9_intake_events');
@@ -486,6 +487,21 @@ describe('RR-9 intake actions', () => {
     process.env.RR20_SENDER_KEY_SECRET = 'stable-action-secret';
     expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'key configured', contact: '' }))))
       .toBe('/feedback/thanks');
+  });
+
+  it('hides an invalid limit mode from the visitor the same way, logging the cause server-side', async () => {
+    // The startup guard refuses an unknown RR20_INTAKE_LIMIT_MODE at boot; this pins
+    // the inner-defense path if the store ever runs anyway: the banner must stay
+    // generic, the env var named only in the server log, nothing stored.
+    process.env.RR20_INTAKE_LIMIT_MODE = 'golive';
+    const logged: string[] = [];
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(...args.map(arg => String(arg))); });
+    expect(await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'during a bad deploy', contact: '' }))))
+      .toBe(errorUrl('/feedback', 'Could not submit the request'));
+    expect(logged.join('\n')).toContain('RR20_INTAKE_LIMIT_MODE');
+    expect(logged.join('\n')).not.toContain('during a bad deploy');
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_private_requests')).rows[0].count).toBe(0);
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr9_intake_events')).rows[0].count).toBe(0);
   });
 
   it('keeps every queue decision and deletion owner-only, then lets the owner act', async () => {

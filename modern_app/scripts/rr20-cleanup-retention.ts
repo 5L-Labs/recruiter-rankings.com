@@ -7,10 +7,14 @@
 // Usage (from modern_app/): DATABASE_URL=<disposable database> npm run cleanup
 //
 // Production scheduling is deliberately NOT wired anywhere: the demo policy and the
-// scheduler are owner decisions. On Render the same command would run as a cron job
-// service with only DATABASE_URL set; see the RR-23 section in rr20-demo/README.md.
+// scheduler are owner decisions. The web service itself now runs the cutoff on a
+// throttle (rr20-demo/cleanup-scheduler.ts, started by instrumentation.ts), which is
+// why this command also records its run in rr9_cleanup_state: a manual run counts as
+// the latest cleanup, so the in-app throttle knows the window is already served. The
+// command needs the current rr9 schema (the state table comes with it).
 
 import { applyRetentionCutoff, RETENTION_DAYS } from '../rr20-demo/intake';
+import { recordRetentionCleanup } from '../rr20-demo/cleanup-scheduler';
 import pool from '../src/lib/db';
 
 async function main(): Promise<void> {
@@ -18,6 +22,7 @@ async function main(): Promise<void> {
 
   // Counts and booleans only: this tool never prints private text.
   const purged = await applyRetentionCutoff();
+  await recordRetentionCleanup(purged);
   const stale = await pool.query(
     `SELECT count(*)::int AS count FROM rr9_private_requests
      WHERE purged_at IS NULL AND submitted_at < clock_timestamp() - make_interval(days => $1)`,

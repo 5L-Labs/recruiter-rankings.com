@@ -11,7 +11,7 @@ import { submit, submitFirm, moderate, type Rating, type Actor } from '../rr8/re
 import { quarantine, liftQuarantine } from '../rr8/quarantine';
 import { submitReply, moderateReply, type ReplyAction } from '../rr8/replies';
 import { importCsv, approveAllFromBatch, type ImportReport } from '../rr8/bulk';
-import { submitIntake, decideIntake, purgeIntake } from './intake';
+import { submitIntake, decideIntake, purgeIntake, InvalidIntakeLimitModeError } from './intake';
 import { peerFromHeaders, MissingSenderSecretError } from './peer';
 import { safeNextPath } from './app/origin';
 
@@ -329,7 +329,7 @@ export async function submitIntakeAction(form: FormData) {
     // banner stays generic and the specific cause (which names the missing env var)
     // goes to the server log only. Like the rate-limit refusal, the visitor learns
     // nothing about which check tripped or how the deployment is configured.
-    if (error instanceof MissingSenderSecretError) {
+    if (error instanceof MissingSenderSecretError || error instanceof InvalidIntakeLimitModeError) {
       console.error(`anonymous intake refused: ${error.message}`);
       back(path, 'Could not submit the request');
     }
