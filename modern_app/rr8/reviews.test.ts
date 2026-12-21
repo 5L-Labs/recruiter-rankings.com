@@ -403,13 +403,16 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
       await moderate(moderator, id, 'approve');
     }
     // Two contributors review r2: below the threshold, so r2 stays out of the rollup —
-    // were it counted, the firm would show count 12 / average 3.83 instead.
+    // were it rolled in, its two 1-star rows would drag the firm average toward scores
+    // that publish nowhere.
     for (const candidate of candidates.slice(0, 2)) {
       const id = await submit(candidate, r2, { rating: 1, dimensions: { responsiveness: 1 } });
       await moderate(moderator, id, 'approve');
     }
+    // The same five people reviewed r1 and the firm directly: the firm counts five
+    // distinct contributors, not the ten rows behind its average (RR-29 owner decision).
     expect(await anonymousFirmListing(firm)).toEqual({
-      id: firm, displayName: 'Combined Firm', count: 10, average: 4.5,
+      id: firm, displayName: 'Combined Firm', count: 5, average: 4.5,
       dimensions: published({ responsiveness: 4.5 }),
     });
     expect(await anonymousListing('COMBINED-1')).toEqual({
@@ -423,9 +426,12 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
       await moderate(moderator, id, 'approve');
     }
     expect(await anonymousFirmListing(firm)).toEqual({
-      id: firm, displayName: 'Combined Firm', count: 10, average: 4.5,
+      id: firm, displayName: 'Combined Firm', count: 5, average: 4.5,
       dimensions: published({ responsiveness: 4.5 }),
     });
+    // The directory's source counts the same distinct people, not the same rows.
+    expect((await eligibleAggregates()).find(aggregate => aggregate.kind === 'firm' && aggregate.id === firm))
+      .toEqual({ kind: 'firm', id: firm, count: 5, average: 4.5 });
     expect(await anonymousListing('RR-0001')).toEqual({ ...hidden, count: 5, average: 4, dimensions: published({ responsiveness: 4 }) });
   });
 
@@ -496,8 +502,10 @@ describe("RR-10 firm aggregates roll up the firm's recruiters", () => {
     // 3.857 the old cell showed by averaging in Bob's hidden one, which integer
     // arithmetic would have recovered as exactly 1.0. Responsiveness stays null:
     // its only cell, Bob's, is hidden, so there is nothing published to roll up.
+    // The same five people stand behind both published recruiters: the firm counts
+    // them once (RR-29 owner decision), not as the ten rows its average draws on.
     expect(await anonymousFirmListing(firm)).toEqual({
-      id: firm, displayName: 'Cell Leak Firm', count: 10, average: 5,
+      id: firm, displayName: 'Cell Leak Firm', count: 5, average: 5,
       dimensions: published({ role_clarity: 5 }),
     });
   });

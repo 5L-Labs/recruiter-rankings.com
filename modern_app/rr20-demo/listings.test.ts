@@ -345,11 +345,13 @@ describe('firm rollup aggregates in the directory (RR-10)', () => {
     const firms = await directoryEntries({ kind: 'firm' });
     const card = firms.entries.find(entry => entry.name === 'Rollup Firm');
     expect(card).toBeDefined();
-    expect(card).toMatchObject({ kind: 'firm', average: 4, count: 15 });
+    // The same five people stand behind all fifteen rows, so every surface counts
+    // them once — never the rows (RR-29 owner decision).
+    expect(card).toMatchObject({ kind: 'firm', average: 4, count: 5 });
     // The firm profile and JSON surfaces agree with the directory card.
     const profile = await publicFirmProfile(rollupFirm);
-    expect(profile).toMatchObject({ average: 4, count: 15 });
-    expect(await publicJson('firm', rollupFirm)).toMatchObject({ average: 4, count: 15 });
+    expect(profile).toMatchObject({ average: 4, count: 5 });
+    expect(await publicJson('firm', rollupFirm)).toMatchObject({ average: 4, count: 5 });
   });
 
   it('never publishes a firm rollup from fewer than five distinct contributors, however many reviews', async () => {
@@ -471,12 +473,12 @@ describe('profile context and listing options (RR-29)', () => {
 
   it('offers every public recruiter and firm as a pick target', async () => {
     await insertRecruiter({ name: 'Picked One', slug: 'picked-one', companyId: firmId });
-    const id = await recruiterId();
     // Ordered by name: "Picked One" < "Synthetic Firm" < "Synthetic Name".
+    // Rows stay free of internal ids: they flow into the client picker.
     expect(await listingOptions()).toEqual([
-      { kind: 'recruiter', key: 'picked-one', name: 'Picked One', id: expect.any(Number) },
-      { kind: 'firm', key: String(firmId), name: 'Synthetic Firm', id: firmId },
-      { kind: 'recruiter', key: SLUG, name: 'Synthetic Name', id },
+      { kind: 'recruiter', key: 'picked-one', name: 'Picked One' },
+      { kind: 'firm', key: String(firmId), name: 'Synthetic Firm' },
+      { kind: 'recruiter', key: SLUG, name: 'Synthetic Name' },
     ]);
   });
 });

@@ -266,14 +266,16 @@ export async function firmRecruiterCount(firmId: number): Promise<number> {
 }
 
 // Every public listing offered as a pick target: the feedback form's About
-// field and the review form's target picker share this one query.
-export type ListingOption = { kind: 'recruiter' | 'firm'; key: string; name: string; id: number };
+// field and the review form's target picker share this one query. Rows carry
+// only the public picking fields — no internal ids ride along into the page
+// payload or the client picker.
+export type ListingOption = { kind: 'recruiter' | 'firm'; key: string; name: string };
 export async function listingOptions(): Promise<ListingOption[]> {
-  const { rows } = await pool.query(`SELECT 'recruiter' AS kind, public_slug AS key, name, id::int AS id
+  const { rows } = await pool.query(`SELECT 'recruiter' AS kind, public_slug AS key, name
     FROM recruiters WHERE public_slug IS NOT NULL
-    UNION ALL SELECT 'firm', id::text, name, id FROM companies ORDER BY name LIMIT 500`);
+    UNION ALL SELECT 'firm', id::text, name FROM companies ORDER BY name LIMIT 500`);
   return rows.map((row: Record<string, unknown>) =>
-    ({ kind: row.kind as ListingOption['kind'], key: String(row.key), name: String(row.name), id: Number(row.id) }));
+    ({ kind: row.kind as ListingOption['kind'], key: String(row.key), name: String(row.name) }));
 }
 
 // RR-29 profile rows: only the category and quarter cells that publish on their

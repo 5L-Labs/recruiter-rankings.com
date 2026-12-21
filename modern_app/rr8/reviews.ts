@@ -165,7 +165,8 @@ export async function anonymousFirmListing(companyId: number) {
 
 // The published aggregate: every category on the list, null where a category is below
 // the five-distinct-contributor threshold. Nulls disclose nothing but "not enough
-// reviews yet"; the suppressed averages never leave this function.
+// reviews yet"; the suppressed averages never leave this function. count is the number
+// of distinct approved contributors — the same people the threshold counts (RR-29).
 export type PublishedAggregate = {
   count: number;
   average: number;
@@ -225,7 +226,11 @@ async function listing(kind: Target['kind'], identifier: string | number) {
       -- RR-19: an active quarantine removes every contribution of the quarantined account.
       AND NOT EXISTS (SELECT 1 FROM rr8_quarantines q WHERE q.user_id = s.contributor_id AND q.lifted_at IS NULL)
   ), overall AS (
-    SELECT COUNT(*)::int count, COUNT(DISTINCT contributor_id)::int contributors, AVG(rating)::float average FROM eligible
+    -- RR-29 (owner decision): the public "N reviews" is a count of distinct people,
+    -- not rows. A firm's rollup holds one current review per person per recruiter plus
+    -- any direct reviews, so raw rows overstate the crowd; a recruiter's slot invariant
+    -- — one current review per contributor — makes the two counts identical there.
+    SELECT COUNT(DISTINCT contributor_id)::int count, AVG(rating)::float average FROM eligible
   ), dimensions AS (SELECT m.dimension, AVG(m.score)::float average FROM rr8_metrics m
     JOIN eligible e ON e.id = m.review_id
     -- A firm's cell draws only on component cells that publish on their own (RR-10
@@ -238,13 +243,13 @@ async function listing(kind: Target['kind'], identifier: string | number) {
         AND ((e.recruiter_id IS NOT NULL AND c.recruiter_id = e.recruiter_id)
           OR (e.company_id IS NOT NULL AND c.company_id = e.company_id)))
     GROUP BY m.dimension HAVING COUNT(DISTINCT e.contributor_id) >= 5)
-  SELECT t.id, t.name, t.public_slug, o.count, o.contributors, o.average,
+  SELECT t.id, t.name, t.public_slug, o.count, o.average,
     COALESCE((SELECT json_object_agg(dimension, average) FROM dimensions), '{}'::json) dimensions
   FROM target t CROSS JOIN overall o`, [kind, identifier]);
   const row = result.rows[0];
   if (!row) return null;
   const identity = kind === 'recruiter' ? { slug: row.public_slug, displayName: row.name } : { id: Number(row.id), displayName: row.name };
-  return row.contributors >= 5
+  return row.count >= 5
     ? { ...identity, count: row.count, average: row.average,
         dimensions: Object.fromEntries(DIMENSIONS.map(dimension => [dimension, row.dimensions[dimension] ?? null])) as PublishedAggregate['dimensions'] }
     : identity;
@@ -284,7 +289,8 @@ export async function publishedTopTraits(): Promise<Map<number, TopTrait>> {
 
 // Public aggregates for every eligible target, used by directory, sitemap and JSON surfaces.
 // Same eligibility as listing(): approved, current, not quarantined, at least 5 distinct
-// contributors — and for firms, the same rollup over the firm's recruiters.
+// contributors — and for firms, the same rollup over the firm's recruiters. count is the
+// distinct-contributor number, so every public surface shows the same "N reviews" (RR-29).
 export type TargetAggregate = { kind: 'recruiter' | 'firm'; id: number; count: number; average: number };
 export async function eligibleAggregates(): Promise<TargetAggregate[]> {
   const result = await pool.query(`WITH eligible AS (
@@ -305,7 +311,7 @@ export async function eligibleAggregates(): Promise<TargetAggregate[]> {
     -- listing('firm') aggregates the firm's published recruiters plus its direct
     -- reviews when that group publishes alone; the directory card must show exactly
     -- the same number.
-    SELECT firm_id, COUNT(*)::int AS count, AVG(rating)::float AS average FROM (
+    SELECT firm_id, COUNT(DISTINCT contributor_id)::int AS count, AVG(rating)::float AS average FROM (
       SELECT e.company_id AS firm_id, e.contributor_id, e.rating FROM eligible e
         JOIN published_direct d ON d.company_id = e.company_id
       UNION ALL
@@ -315,7 +321,7 @@ export async function eligibleAggregates(): Promise<TargetAggregate[]> {
       WHERE rc.company_id IS NOT NULL
     ) rolled GROUP BY firm_id HAVING COUNT(DISTINCT contributor_id) >= 5
   )
-  SELECT 'recruiter' AS kind, e.recruiter_id::int AS id, COUNT(*)::int AS count, AVG(e.rating)::float AS average
+  SELECT 'recruiter' AS kind, e.recruiter_id::int AS id, COUNT(DISTINCT e.contributor_id)::int AS count, AVG(e.rating)::float AS average
     FROM eligible e WHERE e.recruiter_id IS NOT NULL
     GROUP BY e.recruiter_id HAVING COUNT(DISTINCT e.contributor_id) >= 5
   UNION ALL

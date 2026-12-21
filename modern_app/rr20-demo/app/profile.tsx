@@ -148,7 +148,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         {context?.type === 'firm' && <section className="context-card">
           <span className="eyebrow muted">Profile context</span>
           <h3>Works at {context.name}</h3>
-          <p>Reviews about this recruiter also roll up into {context.name}, which carries its own score once enough candidates rate the firm directly.</p>
+          <p>Reviews about this recruiter also roll up into {context.name}, which carries its own score once enough candidates have rated the firm itself or its recruiters.</p>
           <Link className="context-link" href={`/firm/${context.firmId}`}>
             View {context.name}&apos;s profile ↗
             {context.average !== undefined && context.count !== undefined &&
@@ -159,7 +159,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         {context?.type === 'roster' && <section className="context-card">
           <span className="eyebrow muted">Profile context</span>
           <h3>{context.recruiterCount} {context.recruiterCount === 1 ? 'recruiter' : 'recruiters'} listed</h3>
-          <p>Each recruiter on this firm&apos;s roster carries their own score. The firm page shows the shared picture once enough candidates rate it directly.</p>
+          <p>Each recruiter on this firm&apos;s roster carries their own score. The firm page folds reviews of those recruiters — and of the firm itself — into one shared picture once enough candidates have weighed in.</p>
           <Link className="context-link" href="/methodology">How scoring works ↗</Link>
           <p className="context-note">Scores appear on a profile only after five distinct approved contributors have rated it — a quiet page means thin data, not a clean record.</p>
         </section>}
