@@ -233,3 +233,59 @@ export async function sitemapEntries(): Promise<{ kind: 'recruiter' | 'firm'; ke
     UNION ALL SELECT 'firm' AS kind, id::text AS key FROM companies ORDER BY key LIMIT 5000`);
   return rows.map((row: Record<string, unknown>) => ({ kind: row.kind as 'recruiter' | 'firm', key: String(row.key) }));
 }
+
+// RR-29 Profile Context. One shape feeds both card kinds: a recruiter's card
+// names their firm (with the firm's own published score, never a hidden one);
+// a firm's card counts the recruiters listed under it. The note copy lives in
+// the profile view.
+export type ProfileContext =
+  | { type: 'firm'; firmId: number; name: string; average?: number; count?: number }
+  | { type: 'roster'; recruiterCount: number };
+
+// The firm behind a recruiter profile: its name, and its aggregate only when
+// the store already publishes it. A below-threshold firm shares its name and
+// nothing else — the same threshold as every public surface.
+export async function firmContext(firmId: number): Promise<Extract<ProfileContext, { type: 'firm' }> | null> {
+  const profile = await publicFirmProfile(firmId);
+  if (!profile) return null;
+  return {
+    type: 'firm',
+    firmId,
+    name: profile.displayName,
+    ...(profile.average !== undefined && profile.count !== undefined
+      ? { average: profile.average, count: profile.count }
+      : {}),
+  };
+}
+
+// How many of the firm's recruiters appear in the public directory.
+export async function firmRecruiterCount(firmId: number): Promise<number> {
+  const { rows } = await pool.query(
+    'SELECT COUNT(*)::int AS count FROM recruiters WHERE company_id = $1 AND public_slug IS NOT NULL', [firmId]);
+  return Number(rows[0].count);
+}
+
+// Every public listing offered as a pick target: the feedback form's About
+// field and the review form's target picker share this one query.
+export type ListingOption = { kind: 'recruiter' | 'firm'; key: string; name: string; id: number };
+export async function listingOptions(): Promise<ListingOption[]> {
+  const { rows } = await pool.query(`SELECT 'recruiter' AS kind, public_slug AS key, name, id::int AS id
+    FROM recruiters WHERE public_slug IS NOT NULL
+    UNION ALL SELECT 'firm', id::text, name, id FROM companies ORDER BY name LIMIT 500`);
+  return rows.map((row: Record<string, unknown>) =>
+    ({ kind: row.kind as ListingOption['kind'], key: String(row.key), name: String(row.name), id: Number(row.id) }));
+}
+
+// RR-29 profile rows: only the category and quarter cells that publish on their
+// own render, each with its score; the hidden rest folds into one calm sentence
+// that never counts them. Pure so tests pin the shape the profile view renders.
+export function splitPublishedRows<Row>(rows: readonly Row[], average: (row: Row) => number | null): { published: Row[]; hasHidden: boolean } {
+  const published: Row[] = [];
+  let hasHidden = false;
+  for (const row of rows) {
+    const value = average(row);
+    if (value === null || value === undefined) hasHidden = true;
+    else published.push(row);
+  }
+  return { published, hasHidden };
+}

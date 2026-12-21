@@ -20,7 +20,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
   if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
-    <section className="panel"><div className="eyebrow muted">BULK IMPORT</div>
+    <section className="panel"><div className="eyebrow muted">Bulk import</div>
       <h2>Owner moderation only</h2>
       <p className="hint">{auth.clerk
         ? <>Sign in with the one configured owner Clerk account to bulk-import synthetic reviews.</>
@@ -36,7 +36,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
     {query.error && <div className="banner error">{query.error}</div>}
     <div className="split">
       <section className="panel">
-        <div className="eyebrow muted">RR-18 BULK IMPORT · SYNTHETIC</div>
+        <div className="eyebrow muted">Bulk import · synthetic</div>
         <h2>Upload a CSV of synthetic reviews</h2>
         <p className="hint">
           Every row is validated before anything is stored: accepted rows land pending with the same rules as manual submissions, rejected rows are reported with line numbers and are not imported, and uploading the exact same file twice is a no-op. Up to {MAX_ROWS} rows, 1 MB.
@@ -44,7 +44,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
         <p className="hint">The CSV header must be exactly, in order:<br/><code style={{ fontSize: 11 }}>{COLUMNS.join(', ')}</code></p>
         <form action={importCsvAction}>
           <div className="field">
-            <label htmlFor="csv">CSV FILE</label>
+            <label htmlFor="csv">CSV file</label>
             <input id="csv" name="csv" type="file" accept=".csv,text/csv" required/>
           </div>
           <button className="button-primary" type="submit">Validate and import</button>
@@ -55,7 +55,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
         {report?.batch && <div className="report-rejects">
           <h3>Batch #{report.batch.batchId} · {report.batch.acceptedCount} accepted, {report.batch.rejectedCount} rejected</h3>
           {report.batch.rejectedCount > 0 && <div className="table-scroll sm"><table className="queue">
-            <thead><tr><th>CSV LINE</th><th>REASON IT WAS REJECTED</th></tr></thead>
+            <thead><tr><th>CSV line</th><th>Reason it was rejected</th></tr></thead>
             <tbody>{report.rejectedRows.map(row => <tr key={row.line}>
               <td className="num">{row.line}</td>
               <td className="reason">{row.reason}</td>
@@ -65,7 +65,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
           {report.lastApproval && <div className="report-rejects" style={{ marginTop: 14 }}>
             <h3>Last approval run · {report.lastApproval.approved} approved, {report.lastApproval.skipped.length} skipped</h3>
             {report.lastApproval.skipped.length > 0 && <div className="table-scroll sm"><table className="queue">
-              <thead><tr><th>REVIEW</th><th>REASON IT WAS SKIPPED</th></tr></thead>
+              <thead><tr><th>Review</th><th>Reason it was skipped</th></tr></thead>
               <tbody>{report.lastApproval.skipped.map(row => <tr key={row.reviewId}>
                 <td className="num">#{row.reviewId}</td>
                 <td className="reason">{row.reason}</td>
@@ -82,14 +82,14 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
       </section>
       <div className="side">
         <section className="panel">
-          <div className="eyebrow muted">HISTORY</div>
+          <div className="eyebrow muted">History</div>
           <h2>Recent batches</h2>
           {batches.length === 0 && <p className="empty">No imports yet.</p>}
           <div className="table-scroll sm"><table className="queue">
             <tbody>{batches.map(batch => <tr key={batch.batchId}>
               <td><b>#{batch.batchId}</b> {batch.filename}
                 <div style={{ color: 'var(--ink-3)' }}>{formatDate(batch.importedAt)} · {batch.acceptedCount} accepted, {batch.rejectedCount} rejected</div></td>
-              <td><Link className="badge" href={`/moderate/bulk?batch=${batch.batchId}`}>REPORT</Link></td>
+              <td><Link className="badge" href={`/moderate/bulk?batch=${batch.batchId}`}>Report</Link></td>
             </tr>)}</tbody>
           </table></div>
         </section>

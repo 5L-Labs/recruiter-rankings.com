@@ -1,157 +1,200 @@
-/* rr20-demo global styles. One token palette: warm charcoal ink on paper/cream
-   surfaces, a softened warm plum accent for actions, links and data highlights,
-   terracotta reserved for positive human signals (the top-trait chip), red/amber
-   for errors and warnings. Contrast verified >= 4.5:1 for normal text and >= 3:1
-   for large text and non-text elements (RR-28 gate script). */
+/* rr20-demo global styles. RR-29 warm editorial system, per the designer's spec:
+   warm paper/cream surfaces, deep fig-plum (#421C3F) for primary actions, warm
+   terracotta (#A23E18) for rating warmth and score anchors, forest sage (#C7EBD0)
+   for verified trust badges. Sentence case everywhere except acronyms (US, EU).
+   Fonts are self-hosted through next/font (layout.tsx): Playfair Display for
+   display and headline sizes, Montserrat for titles, body and labels, Source Code
+   Pro for numeric readouts. Contrast pairs are gate-checked >= 4.5:1. */
 :root {
-  --ink: #2f2617;       /* primary text (warm charcoal) */
-  --ink-2: #5c4f3a;     /* secondary text */
-  --ink-3: #6f6350;     /* muted meta text */
-  --surface: #fffcf6;   /* warm paper surfaces */
-  --surface-2: #f8f2e7; /* cream page background */
-  --chip: #f2ead9;      /* chips and quiet fills */
-  --line: #e8ddc6;      /* hairline borders */
-  --line-2: #d9caa9;   /* input borders, dashed outlines */
-  --accent: #6c4295;    /* the one warm plum: actions, links, highlights */
-  --accent-ink: #553073;/* accent hover/pressed */
-  --terra: #9d4b1e;     /* positive human signals (top-trait chip) */
-  --terra-bg: #f7e9d9;
-  --terra-line: #e7cfae;
-  --ok-bg: #e9efdd;     /* success tint (sage) */
-  --ok-line: #d3debb;
-  --danger: #8e3129;    /* error text */
-  --danger-ink: #7a2a23;/* error hover/pressed */
-  --danger-bg: #faecea; /* error tint */
+  --page: #FFF8F5;        /* background / page surface */
+  --surface-low: #FCF2EB;  /* hero, methodology callout, footer, unselected chips */
+  --surface: #FFFFFF;     /* cards, search bar, inputs, secondary buttons */
+  --surface-high: #F0E6E0; /* card dividers, firm monogram backgrounds, bar tracks */
+  --surface-variant: #EEDEE7; /* recruiter initials avatar backgrounds */
+  --ink: #1F1B17;         /* headings, names, primary copy (never pure black) */
+  --ink-2: #4E444B;       /* subtitles, secondary copy, metadata */
+  --ink-3: #4E444B;       /* quiet metadata shares the AA-safe muted ink */
+  --line: #D1C2CB;        /* card borders, input borders, dividers */
+  --accent: #421C3F;      /* primary buttons, active chips, brand mark */
+  --accent-ink: #5B3256;  /* primary hover */
+  --terra: #A23E18;       /* rating stars, score emphasis, featured eyebrow */
+  --terra-bg: #FFDBCF;    /* warm highlight pills (hero eyebrow, trait chips) */
+  --terra-ink: #5C1900;   /* text inside warm highlight pills */
+  --ok-bg: #C7EBD0;       /* verified badge background (forest sage container) */
+  --ok-ink: #022110;      /* text inside verified badges */
+  --inverse: #352F2B;     /* top synthetic demo banner */
+  --inverse-ink: #F9EFE8;
+  --danger: #8e3129;
+  --danger-ink: #7a2a23;
+  --danger-bg: #faecea;
   --danger-line: #ecc7c0;
-  --warn: #7c5f1c;      /* warning text */
-  --warn-bg: #f7ecd4;   /* warning tint */
+  --warn: #7c5f1c;
+  --warn-bg: #f7ecd4;
+  /* The font variables (--font-display, --font-body, --font-mono) come from
+     next/font classes on <html> (layout.tsx) and are deliberately NOT redefined
+     here: a self-referential fallback like var(--font-display, Georgia) is a
+     cycle that poisons the token and silently drops every display heading back
+     to the body face. */
 }
 *{box-sizing:border-box}
-body{margin:0;color:var(--ink);background:var(--surface-2);font-family:Arial,Helvetica,sans-serif}
+body{margin:0;color:var(--ink);background:var(--page);font-family:var(--font-body);font-size:14px;line-height:22px}
 a{color:var(--accent);text-decoration:none}
 a:hover{text-decoration:underline}
-.notice{background:var(--ink);color:var(--surface);text-align:center;padding:10px 20px;font-size:10px;font-weight:800;letter-spacing:.12em}
-.notice span{font-weight:400;letter-spacing:.02em;margin-left:12px;color:rgba(255,255,255,.82)}
-.header{height:76px;display:flex;align-items:center;justify-content:space-between;padding:0 7%;border-bottom:1px solid var(--line);background:var(--surface)}
-.brand{display:flex;align-items:center;gap:11px;font-size:19px;font-weight:800;letter-spacing:-.06em;color:var(--ink)}
+/* Numeric readouts — scores, counts, pagination — print in the tabular mono. */
+.score,.overall strong,.of,.counts .count strong,.sample-rows strong,.dims-list li b,.pagination .muted,.owner-review-head .score{font-family:var(--font-mono);font-variant-numeric:tabular-nums}
+.notice{background:var(--inverse);color:var(--inverse-ink);text-align:center;padding:10px 24px;font-size:12px;font-weight:600}
+.notice span{font-weight:400;letter-spacing:0;margin-left:12px;color:var(--inverse-ink);opacity:.85}
+.header{height:76px;display:flex;align-items:center;justify-content:space-between;max-width:1200px;margin:auto;padding:0 24px;background:var(--surface)}
+.brand{display:flex;align-items:center;gap:11px;font-size:18px;font-weight:600;color:var(--ink)}
 .brand:hover{text-decoration:none}
 .brand-light{font-weight:400}
-.mark{background:var(--accent);color:#fff;border-radius:9px;padding:9px;font-size:13px;letter-spacing:-.12em}
-.mark span{color:rgba(255,255,255,.82)}
-.header-tag,.eyebrow,.section-count,.aside-bottom{font-size:10px;font-weight:800;letter-spacing:.14em}
-.header-tag{color:var(--ink-3)}
-/* RR-28 hero: the tagline, search and a clearly-labelled example review card
-   side by side; the example is illustrative ratings only, never a real listing. */
-.intro{padding:82px 5% 66px;background:var(--surface);display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,0.85fr);gap:48px;align-items:start;position:relative}
+.mark{background:var(--accent);color:#fff;border-radius:10px;padding:9px;font-size:13px;letter-spacing:-.06em}
+.mark span{color:rgba(255,255,255,.85)}
+.eyebrow{font-size:12px;font-weight:600;letter-spacing:.1em;color:var(--ink-2)}
+.eyebrow.muted{color:var(--ink-3)}
+.section-count,.aside-bottom{font-size:12px;font-weight:500;letter-spacing:.02em}
+/* RR-28 hero, restyled warm: the tagline, search and a clearly-labelled example
+   review card side by side; the example is illustrative ratings only, never a
+   real listing. The section sits on the low cream surface. */
+.intro{padding:64px 24px 56px;background:var(--surface-low);display:grid;grid-template-columns:minmax(0,1.45fr) minmax(280px,.85fr);gap:48px;align-items:start;position:relative;max-width:1200px;margin:auto}
 .intro-copy{max-width:720px}
-.intro h1{font-family:Georgia,serif;font-weight:400;letter-spacing:-.055em;line-height:1.03;font-size:clamp(43px,5vw,68px);margin:0 0 22px}
-.intro h1 em{font-weight:400;color:var(--accent)}
-.intro>p{color:var(--ink-2);line-height:1.7;max-width:510px;font-size:16px;margin:0 0 30px}
-.eyebrow{color:var(--accent);display:flex;align-items:center;gap:9px}
+.hero-pill{display:inline-block;background:var(--terra-bg);color:var(--terra-ink);border-radius:999px;padding:5px 13px;font-size:12px;font-weight:500;letter-spacing:.02em;margin-bottom:22px}
+.intro h1{font-family:var(--font-display);font-weight:600;letter-spacing:-.5px;line-height:54px;font-size:48px;margin:0 0 16px}
+.intro h1 em{color:var(--terra)}
+.intro>p{color:var(--ink-2);line-height:26px;max-width:510px;font-size:16px;margin:0 0 30px}
 .dot{width:8px;height:8px;background:var(--accent);border-radius:50%}
-.search{position:relative;z-index:1;background:var(--surface);border:1px solid var(--line-2);border-radius:14px;max-width:720px;padding:8px;box-shadow:0 10px 34px rgba(47,38,23,.07)}
+.search{position:relative;z-index:1;background:var(--surface);border:1px solid var(--line);border-radius:12px;max-width:720px;padding:8px;box-shadow:0 10px 34px rgba(63,47,66,.07)}
 .search-row{display:flex;align-items:center;gap:6px}
 .search-row>span{font-size:26px;color:var(--ink-3);padding:0 8px}
 .search-row input{font:inherit;font-size:15px;border:0;outline:0;min-width:0;flex:1;color:var(--ink);background:transparent}
-.search-row button{background:var(--accent);border:0;border-radius:9px;color:#fff;font-size:13px;font-weight:700;padding:12px 16px;cursor:pointer;white-space:nowrap}
+.search-row button{background:var(--accent);border:0;border-radius:12px;color:#fff;font-size:14px;font-weight:600;padding:12px 18px;cursor:pointer;white-space:nowrap}
 .search-row button:hover{background:var(--accent-ink)}
 .search-row button span{margin-left:10px}
-/* The Everyone/Recruiters/Firms toggle lives inside the search row (RR-28). Each
-   segment is a real radio input, so keyboard focus and form submission need no
-   script; :has carries the checked state to the pill. */
-.kind-toggle{display:inline-flex;background:var(--chip);border-radius:999px;padding:3px;gap:2px;flex-shrink:0}
-.segment{display:inline-flex;align-items:center;border-radius:999px;padding:8px 11px;font-size:12px;font-weight:700;color:var(--ink-2);cursor:pointer;white-space:nowrap}
-.segment:has(input:checked){background:var(--surface);color:var(--accent);box-shadow:0 1px 4px rgba(47,38,23,.12)}
+/* The Everyone/Recruiters/Firms toggle lives inside the search row. Each segment
+   is a real radio input, so keyboard focus and form submission need no script;
+   :has carries the checked state to the pill. Unselected chips sit on the low
+   cream surface; the selected chip is the primary plum. */
+.kind-toggle{display:inline-flex;background:var(--surface-low);border-radius:999px;padding:3px;gap:2px;flex-shrink:0}
+.segment{display:inline-flex;align-items:center;border-radius:999px;padding:8px 12px;font-size:12px;font-weight:600;color:var(--ink-2);cursor:pointer;white-space:nowrap;letter-spacing:.1px}
+.segment:has(input:checked){background:var(--accent);color:#fff}
 .segment:focus-within{outline:3px solid var(--accent);outline-offset:2px}
 .segment input{position:absolute;width:1px;height:1px;opacity:0}
 .filter-row{display:flex;flex-wrap:wrap;gap:8px 18px;align-items:center;border-top:1px solid var(--line);margin-top:8px;padding:12px 12px 6px}
-.filter-row label{font-size:9px;font-weight:800;letter-spacing:.1em;color:var(--ink-3);white-space:nowrap}
-.filter-row select,.filter-row input{background:transparent;border:1px solid transparent;border-radius:7px;color:var(--ink);font:inherit;font-size:12px;padding:6px 8px;outline:0}
+.filter-row label{font-size:12px;font-weight:600;letter-spacing:.1px;color:var(--ink-2);white-space:nowrap}
+.filter-row select,.filter-row input{background:transparent;border:1px solid transparent;border-radius:8px;color:var(--ink);font:inherit;font-size:12px;padding:6px 8px;outline:0}
 .filter-row select:hover,.filter-row input:hover{border-color:var(--line)}
-.filter-row select{max-width:150px}
+.filter-row select{width:auto;max-width:none}
 .filter-group{display:flex;gap:8px;align-items:center}
 /* The firm-name input grows into the row's remaining space and only wraps when
    the row runs out of room, so on desktop all three filters read as one line. */
 .filter-group.wide{flex:1 1 auto;min-width:0}
 .filter-group.wide input{flex:1;min-width:0}
 .hero-actions{margin:26px 0 0;display:flex;align-items:center;gap:14px;flex-wrap:wrap}
-.hero-actions .hint{color:var(--ink-3);font-size:13px;margin:0}
-.button-secondary{display:inline-block;background:var(--surface);border:1.5px solid var(--accent);border-radius:9px;color:var(--accent);font-size:13px;font-weight:700;padding:12px 18px;cursor:pointer}
-.button-secondary:hover{background:var(--terra-bg);border-color:var(--accent-ink);color:var(--accent-ink);text-decoration:none}
+.hero-actions .hint{color:var(--ink-3);font-size:13px;line-height:19px;margin:0}
+.button-secondary{display:inline-block;background:var(--surface);border:1.5px solid var(--line);border-radius:12px;color:var(--accent);font-size:14px;font-weight:600;padding:12px 18px;cursor:pointer}
+.button-secondary:hover{background:var(--surface-low);border-color:var(--accent);color:var(--accent);text-decoration:none}
 /* The example review card: ratings only, flagged as an example in three ways —
    the flag, the caption, and the note under the numbers. */
-.hero-sample{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:26px 26px 22px;box-shadow:0 14px 40px rgba(47,38,23,.08);position:sticky;top:96px;justify-self:end;max-width:480px;width:100%}
-.sample-flag{display:inline-block;background:var(--terra-bg);border:1px solid var(--terra-line);color:var(--terra);border-radius:999px;padding:4px 11px;font-size:10px;font-weight:800;letter-spacing:.12em}
-.hero-sample h2{font:400 22px Georgia,serif;letter-spacing:-.02em;margin:14px 0 4px}
-.sample-sub{color:var(--ink-2);font-size:13px;margin:0 0 14px}
+.hero-sample{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:26px 26px 22px;box-shadow:0 14px 40px rgba(63,47,66,.08);position:sticky;top:96px;justify-self:end;max-width:480px;width:100%}
+.sample-flag{display:inline-block;background:var(--terra-bg);color:var(--terra-ink);border-radius:999px;padding:4px 11px;font-size:12px;font-weight:500;letter-spacing:.02em}
+.hero-sample h2{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px;margin:14px 0 4px}
+.sample-sub{color:var(--ink-2);font-size:13px;line-height:19px;margin:0 0 14px}
 .sample-rows{display:flex;flex-direction:column;gap:9px;margin:0 0 16px}
-.sample-rows>div{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;color:var(--ink-2)}
-.sample-rows strong{font-variant-numeric:tabular-nums;color:var(--accent)}
-.sample-rows .overall-row{border-top:1px solid var(--line);padding-top:11px;color:var(--ink);font-weight:700}
-.sample-note{color:var(--ink-3);font-size:12px;line-height:1.6;margin:0;border-top:1px solid var(--line);padding-top:12px}
-.directory{padding:70px 7%}
+.sample-rows>div{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;line-height:19px;color:var(--ink-2)}
+.sample-rows strong{color:var(--terra)}
+.sample-rows .overall-row{border-top:1px solid var(--surface-high);padding-top:11px;color:var(--ink);font-weight:600}
+.sample-note{color:var(--ink-3);font-size:12px;line-height:19px;margin:0;border-top:1px solid var(--surface-high);padding-top:12px}
+.directory{padding:56px 24px;max-width:1200px;margin:auto}
 .section-head{display:flex;align-items:end;justify-content:space-between;margin-bottom:28px}
 .muted{color:var(--ink-3)}
-.section-head h2,.summary h2{font:400 38px Georgia,serif;letter-spacing:-.04em;margin:10px 0}
-.section-head p,.card p,.profile-head p,.aside p{color:var(--ink-2);font-size:14px;line-height:1.6}
+.section-head h2,.summary h2{font-family:var(--font-display);font-size:34px;font-weight:600;line-height:40px;letter-spacing:-.25px;margin:10px 0}
+.section-head p,.card p,.profile-head p,.aside p{color:var(--ink-2);font-size:14px;line-height:22px}
 .section-count{color:var(--ink-3)}
-/* minmax(0,1fr): the meta line is clamped to one line with ellipsis, so its full
-   text width must not become the track's minimum — otherwise one long "Recruiter
-   at … · Enterprise company" line stretches every column past the viewport. */
-.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px}
-/* RR-28 cards: one illustrated lockup — avatar, name, one readable meta line —
-   and a quiet signal row. The whole card is the link; no separate affordance. */
-.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:16px;transition:transform .15s,border-color .15s,box-shadow .15s;color:var(--ink);min-height:180px}
-.card:hover{transform:translateY(-3px);border-color:var(--accent);box-shadow:0 12px 30px rgba(47,38,23,.09);text-decoration:none}
+.cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
+/* RR-29 cards: white surface, one lockup — avatar, name, a wrapping subtitle
+   ("Recruiter at Firm · Region") — a signal row, and a quiet footer row with the
+   rating on the left and the company size on the right. The whole card is the
+   link; no separate affordance. */
+.card{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:24px;display:flex;flex-direction:column;gap:14px;transition:transform .15s,border-color .15s,box-shadow .15s;color:var(--ink);min-height:180px}
+.card:hover{transform:translateY(-3px);border-color:var(--accent);box-shadow:0 12px 30px rgba(63,47,66,.09);text-decoration:none}
 .card .avatar-illustration{width:52px;height:52px;flex-shrink:0}
-.card h3{font:400 23px Georgia,serif;letter-spacing:-.025em;margin:0}
-.card-meta{margin:5px 0 0;color:var(--ink-3);font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.card-signal{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:14px 0 0}
-.card-signal .score{font-size:15px}
-.card-signal .muted{font-size:12px;font-weight:400}
-.card-signal .awaiting{color:var(--ink-3);font-size:13px;margin:0}
-.trait-chip{display:inline-block;background:var(--terra-bg);border:1px solid var(--terra-line);color:var(--terra);border-radius:999px;padding:4px 11px;font-size:11px;font-weight:700;margin-top:10px;align-self:flex-start}
+.card h3{font-size:18px;font-weight:600;line-height:24px;margin:0}
+.card-meta{margin:4px 0 0;color:var(--ink-3);font-size:13px;line-height:19px;overflow-wrap:break-word}
+.card-signal{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:2px 0 0}
+.card-signal .awaiting{color:var(--ink-3);font-size:13px;line-height:19px;margin:0}
+.card-foot{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-top:auto;padding-top:10px;border-top:1px solid var(--surface-high);flex-wrap:wrap}
+.card-foot .rating{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:var(--ink);white-space:nowrap}
+.card-foot .rating .score{color:var(--terra);font-size:14px}
+.card-foot .rating .reviews{color:var(--ink-3);font-size:12px;font-weight:400}
+.card-foot .company-size{color:var(--ink-3);font-size:12px;font-weight:500;letter-spacing:.2px;white-space:nowrap}
+.card-foot .awaiting{color:var(--ink-3);font-size:13px;line-height:19px}
+.trait-chip{display:inline-block;background:var(--terra-bg);color:var(--terra-ink);border-radius:999px;padding:4px 11px;font-size:12px;font-weight:500;letter-spacing:.2px;margin-top:10px;align-self:flex-start}
 .pagination{display:flex;justify-content:space-between;align-items:center;margin-top:26px;font-size:12px}
-.pagination a{color:var(--accent);font-weight:700}
-.privacy{display:flex;align-items:center;gap:20px;margin:0 7% 80px;padding:26px 30px;background:var(--surface);border:1px solid var(--line);border-radius:16px}
-.privacy-icon{font-size:30px;color:var(--accent)}
-.privacy strong{font:20px Georgia,serif}
-.privacy p{font-size:13px;color:var(--ink-2);margin:7px 0 0}
-.privacy>span{margin-left:auto;font-size:9px;color:var(--ink-3);letter-spacing:.1em;white-space:nowrap}
-footer{border-top:1px solid var(--line);display:flex;justify-content:space-between;padding:30px 7%;font-size:11px;color:var(--ink-3)}
+.pagination a{color:var(--accent);font-weight:600}
+.privacy{display:flex;align-items:center;gap:20px;margin:0 auto 80px;max-width:1152px;padding:26px 30px;background:var(--surface-low);border:1px solid var(--line);border-radius:24px}
+.privacy-icon{font-size:30px;color:var(--terra)}
+.privacy strong{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px}
+.privacy p{font-size:13px;line-height:19px;color:var(--ink-2);margin:7px 0 0}
+.privacy>span{margin-left:auto;font-size:12px;color:var(--ink-3);white-space:nowrap}
+footer{border-top:1px solid var(--line);display:flex;justify-content:space-between;max-width:1200px;margin:auto;padding:30px 24px;font-size:13px;line-height:19px;color:var(--ink-3);background:var(--surface-low)}
 footer b{color:var(--ink-2)}
-.profile{max-width:1180px;margin:auto;padding:45px 32px 90px}
+.profile{max-width:1200px;margin:auto;padding:40px 24px 90px}
 .back{font-size:12px;color:var(--accent)}
-.profile-head{display:flex;gap:24px;align-items:center;padding:50px 0 42px}
+/* The quiet path into private intake, under the profile badges. */
+.report-link{font-size:13px;color:var(--ink-2)}
+.report-link:hover{color:var(--accent);text-decoration:underline}
+.profile-head{display:flex;gap:24px;align-items:center;padding:44px 0 36px}
 .avatar-illustration{display:block;width:48px;height:48px}
 .avatar-illustration.large{width:86px;height:86px}
-.avatar-illustration.firm{border-radius:14px}
-.avatar-illustration text{font-family:Arial,Helvetica,sans-serif}
-.profile-head h1{font:400 clamp(38px,5vw,56px) Georgia,serif;letter-spacing:-.04em;margin:12px 0 5px}
+.avatar-illustration.firm{border-radius:12px}
+.profile-head h1{font-family:var(--font-display);font-size:clamp(26px,4vw,34px);font-weight:600;line-height:40px;letter-spacing:-.25px;margin:12px 0 5px}
 .profile-head p{margin:0}
 .profile-head .eyebrow span{font-weight:400}
-.profile-grid{display:grid;grid-template-columns:2fr 1fr;gap:22px}
-.summary,.aside{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:36px}
-.summary h2{margin-bottom:32px}
-.overall{display:flex;align-items:center;gap:25px}
-.overall strong{font:64px Georgia,serif;color:var(--accent)}
-.overall span{font-size:10px;letter-spacing:.14em;font-weight:bold;color:var(--ink-3)}
-.overall p{color:var(--ink-2);font-size:13px}
-.divider{border-top:1px solid var(--line);margin:28px 0}
-.breakdown-title{font:20px Georgia,serif}
-.dimensions>div{display:flex;justify-content:space-between;padding:14px 0;border-bottom:1px solid var(--line)}
-.dimensions dt{text-transform:capitalize;color:var(--ink-2);font-size:14px}
-.dimensions dd{margin:0;font-weight:bold;color:var(--accent);white-space:nowrap}
-.dimensions small{color:var(--ink-3);font-weight:normal}
+.profile-grid{display:grid;grid-template-columns:2fr 1fr;gap:24px}
+.summary,.aside{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:32px}
+.summary h2{margin-bottom:28px}
+.summary h2,.aside h3{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px}
+.overall{display:flex;align-items:center;gap:16px;flex-wrap:wrap}
+.overall .star-icon{width:34px;height:34px;flex-shrink:0}
+.overall strong{font-family:var(--font-mono);font-size:56px;line-height:1;color:var(--terra)}
+.overall .of{color:var(--ink-3);font-size:15px;line-height:24px}
+.overall-copy{display:flex;flex-direction:column;gap:2px}
+.overall-copy span{font-size:12px;font-weight:600;letter-spacing:.1px;color:var(--ink-2)}
+.overall-copy p{color:var(--ink-2);font-size:13px;line-height:19px}
+.divider{border-top:1px solid var(--surface-high);margin:28px 0}
+.breakdown-title{font-size:16px;font-weight:600;line-height:22px;margin:0 0 6px}
+/* RR-29: only categories and quarters that publish on their own render, each
+   with a subtle terracotta bar on the high-cream track; the hidden rest folds
+   into one calm sentence that never says how many are hidden. */
+.dim-row{padding:10px 0 12px}
+.dim-head{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.dimensions dt,.trend dt{color:var(--ink-2);font-size:14px;line-height:22px}
+.dimensions dd{margin:0;font-weight:600;color:var(--terra);white-space:nowrap}
+.dimensions dd small{color:var(--ink-3);font-weight:400}
+.bar{height:6px;border-radius:999px;background:var(--surface-high);margin-top:8px;overflow:hidden}
+.bar span{display:block;height:100%;border-radius:999px;background:var(--terra)}
+.summary-line{color:var(--ink-3);font-size:13px;line-height:19px;margin:12px 0 0}
+.aside-col{display:flex;flex-direction:column;gap:24px}
 .aside{align-self:start}
-.aside-icon{font-size:30px;color:var(--accent);margin-bottom:30px}
-.aside h3{font:26px Georgia,serif;line-height:1.15}
-.aside-bottom{color:var(--ink-2);margin-top:35px;border-top:1px solid var(--line);padding-top:20px}
+.aside-icon{font-size:30px;color:var(--terra);margin-bottom:24px}
+.aside p{font-size:14px;line-height:22px}
+.aside-bottom{color:var(--ink-2);margin-top:30px;border-top:1px solid var(--surface-high);padding-top:18px}
 .aside-bottom span{float:right}
-.not-enough{background:var(--surface-2);border:1px dashed var(--line-2);padding:28px;border-radius:12px}
-.not-enough span{color:var(--accent);font-size:24px}
-.not-enough h3{font:23px Georgia,serif;margin:14px 0 8px}
-.not-enough p{color:var(--ink-2);font-size:14px;line-height:1.6;margin:0}
+/* RR-29 Profile Context: the calm card above the Flash Tips — who this
+   recruiter works for (with the firm's own published score) on recruiter
+   profiles, or the firm's roster on firm profiles. */
+.context-card{background:var(--surface);border:1px solid var(--line);border-radius:24px;padding:28px;align-self:start}
+.context-card .eyebrow{display:block;margin-bottom:10px}
+.context-card h3{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px;margin:0 0 8px}
+.context-card p{color:var(--ink-2);font-size:13px;line-height:19px;margin:0 0 12px}
+.context-card .context-link{display:block;font-size:14px;font-weight:600;line-height:22px}
+.context-score{display:inline-flex;align-items:center;gap:6px;color:var(--terra);font-size:13px}
+.context-score .score{font-size:14px}
+.context-note{border-top:1px solid var(--surface-high);margin-top:14px;padding-top:12px;color:var(--ink-3);font-size:12px;line-height:19px;margin-bottom:0}
+.not-enough{background:var(--surface-low);border:1px solid var(--line);padding:28px;border-radius:24px}
+.not-enough span{color:var(--terra);font-size:24px}
+.not-enough h3{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px;margin:14px 0 8px}
+.not-enough p{color:var(--ink-2);font-size:14px;line-height:22px;margin:0}
 .sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0,0,0,0)}
 :focus-visible{outline:3px solid var(--accent);outline-offset:3px}
 @media(max-width:980px){
@@ -160,20 +203,19 @@ footer b{color:var(--ink-2)}
 }
 @media(max-width:720px){
   .header{height:64px}
-  .header-tag{display:none}
-  .intro{padding:60px 6% 48px}
-  .intro h1{font-size:clamp(38px,9vw,48px)}
-  .directory{padding:52px 6%}
+  .intro{padding:40px 24px 40px}
+  .intro h1{font-size:32px;line-height:38px}
+  .directory{padding:40px 24px}
   .cards{grid-template-columns:minmax(0,1fr)}
-  .privacy{margin:0 6% 55px;padding:20px}
+  .privacy{margin:0 24px 55px;padding:20px;flex-direction:column;align-items:flex-start;gap:12px}
   .privacy>span{display:none}
-  .section-count{font-size:8px}
-  .section-head h2{font-size:32px}
-  .profile{padding:30px 6% 60px}
-  .profile-head{padding:40px 0 30px;gap:16px}
+  .section-count{font-size:12px}
+  .section-head h2,.summary h2{font-size:26px;line-height:32px}
+  .profile{padding:24px 24px 60px}
+  .profile-head{padding:32px 0 28px;gap:16px}
   .avatar-illustration.large{width:64px;height:64px;flex-shrink:0}
   .profile-grid{grid-template-columns:1fr}
-  .summary,.aside{padding:26px}
+  .summary,.aside,.context-card{padding:24px}
   footer{gap:15px;flex-direction:column}
   .notice span{display:block;margin:5px 0 0}
   .search-row{flex-wrap:wrap;gap:8px}
@@ -186,25 +228,25 @@ footer b{color:var(--ink-2)}
    Single-row widths are unchanged (min-height keeps the 64px box, padding only adds height
    once the nav actually wraps). */
 @media(max-width:600px){
-  .header{height:auto;min-height:64px;padding:10px 7%;flex-wrap:wrap;row-gap:8px}
+  .header{height:auto;min-height:64px;padding:10px 24px;flex-wrap:wrap;row-gap:8px}
   .auth-nav{margin-left:auto;flex-wrap:wrap;justify-content:flex-end}
 }
 .dimensions dd.pending{color:var(--ink-3);font-weight:400;font-size:13px;white-space:normal}
-.empty-state{border:1px dashed var(--line-2);border-radius:12px;padding:22px;margin-top:4px}
+.empty-state{border:1px dashed var(--line);border-radius:16px;padding:22px;margin-top:4px}
 .empty-state .empty{margin:0}
 .empty-state .empty+.empty{margin-top:10px}
-.empty-state a{color:var(--accent);font-weight:700}
+.empty-state a{color:var(--accent);font-weight:600}
 
 /* RR-15 recruiter right-of-reply. The one public free-text surface: the verified
-   owner's approved statements, styled as a quiet blockquote in the profile accent
-   (warm plum), never linked to an individual review. */
-.reply{margin:14px 0;padding:14px 18px;border-left:3px solid var(--accent);background:var(--chip);border-radius:0 10px 10px 0}
-.reply p{margin:0;line-height:1.6;font-size:14px;color:var(--ink)}
-.reply footer{margin-top:8px;font-size:10px;font-weight:800;letter-spacing:.12em;color:var(--ink-3)}
-.reply-quote{margin:0;line-height:1.5;font-size:13px;color:var(--ink-2)}
+   owner's approved statements, styled as a quiet blockquote in the fig plum,
+   never linked to an individual review. */
+.reply{margin:14px 0;padding:14px 18px;border-left:3px solid var(--accent);background:var(--surface-low);border-radius:0 12px 12px 0}
+.reply p{margin:0;line-height:22px;font-size:14px;color:var(--ink)}
+.reply footer{margin-top:8px;font-size:12px;font-weight:600;color:var(--ink-3);background:none;border:0;padding:0;max-width:none}
+.reply-quote{margin:0;line-height:19px;font-size:13px;color:var(--ink-2)}
 /* The verified owner's own listing panel, below the public profile grid. */
 .owner-panel{margin-top:26px}
-.owner-review{border-top:1px solid var(--line);padding:16px 0 4px}
+.owner-review{border-top:1px solid var(--surface-high);padding:16px 0 4px}
 .owner-review-head{display:flex;gap:10px;align-items:center;flex-wrap:wrap;font-size:12px;color:var(--ink-2)}
-.owner-review-head .score{color:var(--accent);font-weight:800;font-variant-numeric:tabular-nums}
-.owner-reply{margin:10px 0;padding:10px 14px;border-left:3px solid var(--line-2)}
+.owner-review-head .score{color:var(--accent);font-weight:600}
+.owner-reply{margin:10px 0;padding:10px 14px;border-left:3px solid var(--line)}

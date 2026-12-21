@@ -9,7 +9,7 @@ export const metadata = { title: 'Thank you · Synthetic Workflow Demo', alterna
 export default function FeedbackThanks() {
   return <main className="profile">
     <section className="panel">
-      <div className="eyebrow muted">PRIVATE · NO RECEIPT</div>
+      <div className="eyebrow muted">Private · no receipt</div>
       <h2>Thank you.</h2>
       <p className="hint">If your request needs a response or action, the site owner will review it privately. There is no receipt number and no tracking link: the request is visible only to the site owner and never appears on any public page.</p>
       <p className="hint">You can <Link href="/feedback">send another request</Link> or return to the <Link href="/">directory</Link>.</p>

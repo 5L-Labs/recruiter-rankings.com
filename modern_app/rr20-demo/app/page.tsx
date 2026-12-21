@@ -1,6 +1,7 @@
 import Link from 'next/link';
 import { redirect } from 'next/navigation';
 import Avatar from './avatar';
+import Star from './star';
 import { canonical } from './origin';
 import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters } from '../listings';
 import { DIMENSIONS } from '../../rr8/reviews';
@@ -26,13 +27,14 @@ const SAMPLE_RATINGS: Record<string, number> = {
   role_clarity: 4,
 };
 
-// One readable line under the name (RR-28): "Recruiter at Goldner and Sons · EU ·
-// Small company" for people, "Recruiting firm · EU · Medium company" for firms.
-function cardMeta(kind: 'recruiter' | 'firm', subtitle: string, region?: string, size?: string): string {
+// One readable line under the name (RR-29): "Recruiter at Goldner and Sons · EU"
+// for people and "Recruiting firm · EU" for firms, allowed to wrap naturally.
+// The company size moved to the card footer, opposite the rating.
+function cardMeta(kind: 'recruiter' | 'firm', subtitle: string, region?: string): string {
   const role = kind === 'recruiter'
     ? subtitle === 'Independent recruiter' ? subtitle : `Recruiter at ${subtitle}`
     : 'Recruiting firm';
-  return [role, region, size].filter(Boolean).join(' · ');
+  return [role, region].filter(Boolean).join(' · ');
 }
 
 export default async function Directory({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
@@ -52,6 +54,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
     <Banner error={typeof params.error === 'string' ? params.error : undefined} success={params.signedOut === '1' ? 'Signed out.' : undefined} />
     <section className="intro">
       <div className="intro-copy">
+        <span className="hero-pill">Candidate-first recruiting</span>
         <h1>You are the product - <em>at least enjoy the ride</em></h1>
         <p>Discover which partners prioritize candidate experience over quotas. Explore fictional quality signals focused on communication, transparency and professional ethics.</p>
         <form className="search" action="/" method="get">
@@ -80,21 +83,21 @@ export default async function Directory({ searchParams }: { searchParams: Promis
           </div>
           <div className="filter-row">
             <span className="filter-group">
-              <label htmlFor="region">REGION</label>
+              <label htmlFor="region">Region</label>
               <select id="region" name="region" defaultValue={filters.region}>
                 <option value="">All regions</option>
                 {facets.regions.map(region => <option key={region} value={region}>{region}</option>)}
               </select>
             </span>
             <span className="filter-group">
-              <label htmlFor="size">FIRM SIZE</label>
+              <label htmlFor="size">Firm size</label>
               <select id="size" name="size" defaultValue={filters.size}>
                 <option value="">Any size</option>
                 {facets.sizes.map(size => <option key={size} value={size}>{size}</option>)}
               </select>
             </span>
             <span className="filter-group wide">
-              <label htmlFor="company">FIRM NAME</label>
+              <label htmlFor="company">Firm name</label>
               <input id="company" name="company" defaultValue={filters.company} placeholder="Filter by firm, e.g. Becker"/>
             </span>
           </div>
@@ -111,7 +114,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
         </p>
       </div>
       <div className="hero-sample" aria-label="Example review card, illustrative ratings only">
-        <span className="sample-flag">EXAMPLE</span>
+        <span className="sample-flag">Example</span>
         <h2>What a review looks like</h2>
         <p className="sample-sub">How one candidate rated a fictional recruiter.</p>
         <div className="sample-rows">
@@ -127,11 +130,11 @@ export default async function Directory({ searchParams }: { searchParams: Promis
     <section className="directory">
       <div className="section-head">
         <div>
-          <div className="eyebrow muted">PUBLIC DIRECTORY · SYNTHETIC</div>
+          <div className="eyebrow muted">Public directory · synthetic</div>
           <h2>{filtered ? 'Filtered results' : 'Find a recruiter or firm'}</h2>
           <p>Named fictional profiles and privacy-protected aggregate feedback. Scores appear only past the five-contributor threshold.</p>
         </div>
-        <span className="section-count">{total} {total === 1 ? 'LISTING' : 'LISTINGS'}</span>
+        <span className="section-count">{total} {total === 1 ? 'listing' : 'listings'}</span>
       </div>
       <div className="cards">
         {entries.map(entry => {
@@ -142,15 +145,22 @@ export default async function Directory({ searchParams }: { searchParams: Promis
           <Avatar name={entry.name} kind={entry.kind}/>
           <div>
             <h3>{entry.name}</h3>
-            <p className="card-meta">{cardMeta(entry.kind, entry.subtitle, entry.region, entry.size)}</p>
-            {entry.average !== undefined
-              ? <div className="card-signal">
-                  {badge}
-                  <span className="score">{entry.average.toFixed(1)} / 5</span>
-                  <span className="muted">· {entry.count} contributions</span>
-                </div>
-              : <div className="card-signal">{badge}<span className="awaiting">Awaiting 5 reviews</span></div>}
+            <p className="card-meta">{cardMeta(entry.kind, entry.subtitle, entry.region)}</p>
+            {badge && <div className="card-signal">{badge}</div>}
             {entry.topTrait && <span className="trait-chip">Strong on {DIMENSION_LABELS[entry.topTrait.dimension].toLowerCase()}</span>}
+          </div>
+          {/* RR-29 card footer: the rating (a terracotta star, the score, and the
+              distinct-contributor review count) sits on the left; the company
+              size sits opposite it on the right. */}
+          <div className="card-foot">
+            {entry.average !== undefined
+              ? <span className="rating">
+                  <Star size={14}/>
+                  <span className="score">{entry.average.toFixed(1)}</span>
+                  <span className="reviews">/ 5 · {entry.count} {entry.count === 1 ? 'review' : 'reviews'}</span>
+                </span>
+              : <span className="awaiting">Awaiting 5 reviews</span>}
+            {entry.size && <span className="company-size">{entry.size}</span>}
           </div>
         </Link>;})}
       </div>
@@ -174,7 +184,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
         <strong>Privacy is built into the picture.</strong>
         <p>Scores appear only when at least five distinct contributors have been approved. Each category has its own threshold. <Link href="/methodology">Read the methodology →</Link></p>
       </div>
-      <span>OUR APPROACH</span>
+      <span>Our approach</span>
     </section>
   </main>;
 }

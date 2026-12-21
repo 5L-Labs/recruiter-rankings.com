@@ -17,13 +17,13 @@ export default async function RegisterRecruiter({ searchParams }: { searchParams
   const signInHref = `/signin?next=${encodeURIComponent('/register/recruiter')}`;
   if (!user) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    <section className="panel"><div className="eyebrow muted">RECRUITER REGISTRATION</div>
+    <section className="panel"><div className="eyebrow muted">Recruiter registration</div>
       <h2>Sign in first</h2><p className="hint"><Link href={signInHref}>{signInHint}</Link></p></section>
   </main>;
   if (user.role !== 'recruiter') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
-    <section className="panel"><div className="eyebrow muted">RECRUITER REGISTRATION</div>
+    <section className="panel"><div className="eyebrow muted">Recruiter registration</div>
       <h2>Only recruiter accounts can register listings</h2>
       <p className="hint">You are signed in as a {user.role === 'candidate' ? 'reviewer' : user.role}. Sign in with a recruiter-role account, or create one on the sign-in page.</p></section>
   </main>;
@@ -32,33 +32,33 @@ export default async function RegisterRecruiter({ searchParams }: { searchParams
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel">
-      <div className="eyebrow muted">RECRUITER REGISTRATION · SYNTHETIC</div>
+      <div className="eyebrow muted">Recruiter registration · synthetic</div>
       <h2>Register a recruiter listing</h2>
       <p className="hint">Your listing appears immediately with an “ownership not verified” note. A moderator then checks the ownership claim; approval marks the listing verified.</p>
       <form action={registerRecruiterAction}>
         <div className="field">
-          <label htmlFor="name">YOUR NAME AS IT SHOULD APPEAR</label>
+          <label htmlFor="name">Your name as it should appear</label>
           <input id="name" name="name" required minLength={2} maxLength={60} placeholder="e.g. Alex Rivera"/>
         </div>
         <div className="field">
-          <label htmlFor="region">REGION</label>
+          <label htmlFor="region">Region</label>
           <select id="region" name="region" defaultValue="US">
             {REGIONS.map(region => <option key={region} value={region}>{region}</option>)}
           </select>
         </div>
         <div className="field">
-          <label htmlFor="firmId">FIRM</label>
+          <label htmlFor="firmId">Firm</label>
           <select id="firmId" name="firmId" defaultValue="">
             <option value="">Register a new firm…</option>
             {firms.rows.map((firm: { id: number; name: string }) => <option key={firm.id} value={firm.id}>{firm.name}</option>)}
           </select>
         </div>
         <div className="field">
-          <label htmlFor="firmName">NEW FIRM NAME (ONLY IF REGISTERING A NEW FIRM)</label>
+          <label htmlFor="firmName">New firm name (only if registering a new firm)</label>
           <input id="firmName" name="firmName" maxLength={60} placeholder="e.g. Northwind Talent Partners"/>
         </div>
         <div className="field">
-          <label htmlFor="linkedinUrl">LINKEDIN PROFILE URL (USED ONLY FOR THE OWNERSHIP CLAIM)</label>
+          <label htmlFor="linkedinUrl">LinkedIn profile URL (used only for the ownership claim)</label>
           <input id="linkedinUrl" name="linkedinUrl" type="url" placeholder="https://www.linkedin.com/in/…"/>
         </div>
         <button className="button-primary" type="submit">Register the listing</button>

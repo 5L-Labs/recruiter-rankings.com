@@ -1,7 +1,7 @@
 [
-  { "key": "expectation_management", "label": "Expectation management" },
-  { "key": "job_match_quality", "label": "Job–role match quality" },
-  { "key": "professionalism_respect", "label": "Professionalism and respect" },
-  { "key": "responsiveness", "label": "Responsiveness" },
-  { "key": "role_clarity", "label": "Clarity and accuracy of role description" }
+  { "key": "expectation_management", "label": "Expectation management", "blurb": "Whether the recruiter set honest expectations about the role, the process and the timeline." },
+  { "key": "job_match_quality", "label": "Job–role match quality", "blurb": "How well the roles you were shown matched your skills, seniority and goals." },
+  { "key": "professionalism_respect", "label": "Professionalism and respect", "blurb": "How respectfully you were treated at every step of the process." },
+  { "key": "responsiveness", "label": "Responsiveness", "blurb": "How quickly and clearly the recruiter kept you informed." },
+  { "key": "role_clarity", "label": "Clarity and accuracy of role description", "blurb": "How accurately the described role matched the actual opportunity." }
 ]

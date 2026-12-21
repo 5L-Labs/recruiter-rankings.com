@@ -1,1 +1,16 @@
-.story{padding:0 7% 70px}.story h2{font:400 38px Georgia,serif;letter-spacing:-.04em;max-width:700px}.story-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.story article{background:var(--surface);border:1px solid var(--line);border-radius:8px;padding:24px}.story h3{font:23px Georgia,serif;margin:0 0 12px}.story p,.methodology p,.methodology li{font-size:15px;line-height:1.7;color:var(--ink-2)}.story article span{font-size:10px;letter-spacing:.1em;font-weight:bold;color:var(--accent)}.planned{max-width:850px;margin:24px 0 0}.privacy a{text-decoration:underline;text-underline-offset:3px}.methodology h1{font:40px Georgia,serif}.methodology h2{margin-top:36px}.methodology ul{padding-left:22px}@media(max-width:720px){.story{padding:0 6% 55px}.story-grid{grid-template-columns:1fr}.story h2{font-size:32px}footer{padding-bottom:100px}}
+.story{padding:0 7% 70px}.story h2{font-family:var(--font-display);font-weight:600;font-size:34px;line-height:40px;letter-spacing:-.25px;max-width:700px}.story-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}.story article{background:var(--surface);border:1px solid var(--line);border-radius:16px;padding:24px}.story h3{font-family:var(--font-display);font-weight:600;font-size:24px;line-height:30px;margin:0 0 12px}.story p,.methodology p,.methodology li{font-size:14px;line-height:22px;color:var(--ink-2)}.story article span{font-size:12px;letter-spacing:.2px;font-weight:600;color:var(--accent)}.planned{max-width:850px;margin:24px 0 0}.privacy a{text-decoration:underline;text-underline-offset:3px}
+/* RR-29 methodology: page headings in the warm display face, the five quality
+   dimensions as a two-column grid of low-cream mini-cards (one sentence each),
+   and the privacy threshold pulled into a bordered callout with a sage badge
+   so the five-contributor rule is the first thing the eye lands on. */
+.methodology h1{font-family:var(--font-display);font-weight:600;font-size:34px;line-height:40px;letter-spacing:-.25px}
+.methodology h2{font-family:var(--font-display);font-weight:600;font-size:24px;line-height:30px;margin-top:36px}
+.methodology ul{padding-left:22px}
+.dim-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px;margin:18px 0 6px}
+.dim-card{background:var(--surface-low);border:1px solid var(--line);border-radius:16px;padding:20px 22px}
+.dim-card h3{font-size:16px;font-weight:600;line-height:22px;margin:0;color:var(--ink)}
+.dim-card p{font-size:13px;line-height:19px;margin:6px 0 0}
+.callout{background:var(--surface-low);border:1px solid var(--line);border-radius:24px;padding:22px 26px;margin:14px 0 18px}
+.callout .callout-badge{display:inline-block;background:var(--ok-bg);color:var(--ok-ink);border-radius:999px;padding:4px 12px;font-size:12px;font-weight:600;margin-bottom:10px}
+.callout p{margin:0}
+@media(max-width:720px){.story{padding:0 6% 55px}.story-grid{grid-template-columns:1fr}.story h2{font-size:26px;line-height:32px}.dim-grid{grid-template-columns:1fr}footer{padding-bottom:100px}}

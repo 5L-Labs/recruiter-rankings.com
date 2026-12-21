@@ -9,7 +9,7 @@ export const metadata = { title: 'Private requests · Synthetic Workflow Demo', 
 
 const formatDate = (value: Date) => value.toISOString().slice(0, 16).replace('T', ' ');
 const KIND_LABELS = { feedback: 'Feedback', correction: 'Correction', takedown: 'Takedown' } as const;
-const STATUS_LABELS = { pending: 'PENDING', resolved: 'RESOLVED', rejected: 'REJECTED' } as const;
+const STATUS_LABELS = { pending: 'Pending', resolved: 'Resolved', rejected: 'Rejected' } as const;
 
 // RR-9: the owner-only queue for private feedback, corrections and takedown requests.
 // This page is the one place the exact private text is shown; opening it also applies
@@ -21,7 +21,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
   if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
-    <section className="panel"><div className="eyebrow muted">PRIVATE REQUESTS</div>
+    <section className="panel"><div className="eyebrow muted">Private requests</div>
       <h2>Owner moderation only</h2>
       <p className="hint">{auth.clerk
         ? <>Sign in with the one configured owner Clerk account to read private requests.</>
@@ -41,32 +41,32 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
       <div><Link href={request.targetKind === 'recruiter' ? `/recruiter/${request.targetKey}` : `/firm/${request.targetKey}`}>View listing</Link></div></div>;
 
   const messageCell = (request: IntakeRequestRow) => request.purgedAt
-    ? <span className="badge removed">CONTENT DELETED</span>
-    : <div style={{ whiteSpace: 'pre-wrap' }}>{request.message}{request.contact && <div><span className="badge">CONTACT: {request.contact}</span></div>}</div>;
+    ? <span className="badge removed">Content deleted</span>
+    : <div style={{ whiteSpace: 'pre-wrap' }}>{request.message}{request.contact && <div><span className="badge">Contact: {request.contact}</span></div>}</div>;
 
   return <main className="profile">
     <Link className="back" href="/moderate">← &nbsp; Back to moderation</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
       <div>
-        <div className="eyebrow muted">RR-9 PRIVATE REQUESTS · SYNTHETIC</div>
+        <div className="eyebrow muted">Private requests · synthetic</div>
         <h2>Feedback, corrections and takedowns</h2>
         <p className="hint" style={{ margin: 0 }}>Exact private content, readable only here. Resolve or reject records the decision; Delete removes the private text for good, keeping only the non-content facts. Deciding on a takedown does not by itself remove a listing — use the review tools on the <Link href="/moderate">moderation dashboard</Link> for that.</p>
       </div>
     </div>
     <div className="counts">
-      <div className="count"><strong>{counts.pending}</strong><span>PENDING REQUESTS</span></div>
-      <div className="count"><strong>{counts.decided}</strong><span>RESOLVED / REJECTED</span></div>
-      <div className="count"><strong>{counts.purged}</strong><span>CONTENT DELETED</span></div>
-      <div className="count"><strong>{counts.total}</strong><span>EVER RECEIVED</span></div>
+      <div className="count"><strong>{counts.pending}</strong><span>Pending requests</span></div>
+      <div className="count"><strong>{counts.decided}</strong><span>Resolved / rejected</span></div>
+      <div className="count"><strong>{counts.purged}</strong><span>Content deleted</span></div>
+      <div className="count"><strong>{counts.total}</strong><span>Ever received</span></div>
     </div>
     <div className="split">
       <section className="panel">
-        <div className="eyebrow muted">QUEUE</div>
+        <div className="eyebrow muted">Queue</div>
         <h2>Pending requests</h2>
         {pending.length === 0 && <p className="empty">No pending requests.</p>}
         {pending.length > 0 && <div className="table-scroll"><table className="queue">
-          <thead><tr><th>REQUEST</th><th>FROM</th><th>PRIVATE MESSAGE</th><th>DECISION</th></tr></thead>
+          <thead><tr><th>Request</th><th>From</th><th>Private message</th><th>Decision</th></tr></thead>
           <tbody>
             {pending.map(request => <tr key={request.id}>
               <td>{KIND_LABELS[request.kind]}{targetCell(request)}<div className="num">{formatDate(request.submittedAt)}</div></td>
@@ -96,21 +96,21 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
       </section>
       <div className="side">
         <section className="panel">
-          <div className="eyebrow muted">DECIDED &amp; DELETED</div>
+          <div className="eyebrow muted">Decided &amp; deleted</div>
           <h2>Recent history</h2>
           {decided.length === 0 && <p className="empty">Nothing decided yet.</p>}
           {decided.slice(0, 20).map(request => <div key={request.id} style={{ marginBottom: 14, fontSize: 13 }}>
-            <span className={`badge ${request.status === 'resolved' && !request.purgedAt ? 'verified' : 'removed'}`}>{request.purgedAt ? 'DELETED' : STATUS_LABELS[request.status]}</span>{' '}
+            <span className={`badge ${request.status === 'resolved' && !request.purgedAt ? 'verified' : 'removed'}`}>{request.purgedAt ? 'Deleted' : STATUS_LABELS[request.status]}</span>{' '}
             <b>{KIND_LABELS[request.kind]}</b>{request.targetKind === 'site' ? ' · the whole site' : ` · ${request.targetName}`}
             <div style={{ color: 'var(--ink-2)' }}>From {request.submitterName} · {formatDate(request.submittedAt)}
               {request.resolvedAt && <> · decided {formatDate(request.resolvedAt)}</>}</div>
             {request.purgedAt
-              ? <div><span className="badge removed">CONTENT DELETED</span> <span style={{ color: 'var(--ink-2)' }}>{request.purgeReason === 'retention_cutoff' ? 'retention cutoff' : 'owner delete'} · {formatDate(request.purgedAt)}</span></div>
-              : <div style={{ whiteSpace: 'pre-wrap' }}>{request.message}{request.contact && <div><span className="badge">CONTACT: {request.contact}</span></div>}</div>}
+              ? <div><span className="badge removed">Content deleted</span> <span style={{ color: 'var(--ink-2)' }}>{request.purgeReason === 'retention_cutoff' ? 'retention cutoff' : 'owner delete'} · {formatDate(request.purgedAt)}</span></div>
+              : <div style={{ whiteSpace: 'pre-wrap' }}>{request.message}{request.contact && <div><span className="badge">Contact: {request.contact}</span></div>}</div>}
           </div>)}
         </section>
         <section className="panel">
-          <div className="eyebrow muted">AUDIT TRAIL · ACTIONS ONLY</div>
+          <div className="eyebrow muted">Audit trail · actions only</div>
           <h2>Request events</h2>
           <p className="hint">What happened and when — never anyone&apos;s words.</p>
           {events.length === 0 && <p className="empty">No events yet.</p>}

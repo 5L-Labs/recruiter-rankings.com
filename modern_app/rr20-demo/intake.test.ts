@@ -4,7 +4,7 @@ import { pool, resetDb, insertCompany, insertRecruiter } from '../src/test/db';
 import {
   INTAKE_KINDS, INTAKE_LIMIT, INTAKE_GLOBAL_LIMIT, MESSAGE_MAX, CONTACT_MAX, RETENTION_DAYS,
   INTAKE_LIMIT_MODE_ENV, intakeLimitMode, InvalidIntakeLimitModeError,
-  submitIntake, decideIntake, purgeIntake, applyRetentionCutoff, ownerIntakeQueue, intakeEvents, intakeCounts,
+  submitIntake, decideIntake, purgeIntake, applyRetentionCutoff, ownerIntakeQueue, intakeEvents, intakeCounts, matchListingReference,
 } from './intake';
 import { directoryEntries, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
 import type { SessionUser } from './session';
@@ -427,5 +427,37 @@ describe('RR-23 anonymous limit mode (RR20_INTAKE_LIMIT_MODE)', () => {
     await expect(submitIntake(base({ message: 'never stored' }))).rejects.toThrow('RR20_INTAKE_LIMIT_MODE must be');
     expect(await intakeRows()).toHaveLength(0);
     expect((await rows('SELECT count(*)::int AS count FROM rr9_intake_events'))[0].count).toBe(0);
+  });
+});
+
+// RR-29: the feedback form preselects a listing from ?reference=. Only a packed
+// "kind:key" that matches a real listed row preselects; anything stale, malformed
+// or forged falls back to the whole-site default, so the URL can never invent a
+// target or preselect an unlisted one.
+describe('matchListingReference (RR-29)', () => {
+  const rows = [
+    { kind: 'recruiter', key: 'dana-reed', name: 'Dana Reed' },
+    { kind: 'firm', key: '12', name: 'Northwind Partners' },
+  ];
+
+  it('matches a packed recruiter or firm reference, tolerating surrounding space', () => {
+    expect(matchListingReference(rows, 'recruiter:dana-reed')).toBe(rows[0]);
+    expect(matchListingReference(rows, ' firm:12 ')).toBe(rows[1]);
+  });
+
+  it('refuses malformed references instead of guessing', () => {
+    // No kind, no key, no separator, or a kind this store never lists.
+    expect(matchListingReference(rows, ':dana-reed')).toBeNull();
+    expect(matchListingReference(rows, 'recruiter:')).toBeNull();
+    expect(matchListingReference(rows, 'recruiterdana-reed')).toBeNull();
+    expect(matchListingReference(rows, 'site:home')).toBeNull();
+    expect(matchListingReference(rows, '')).toBeNull();
+  });
+
+  it('refuses non-string input and references to listings that do not exist', () => {
+    expect(matchListingReference(rows, undefined)).toBeNull();
+    expect(matchListingReference(rows, 42)).toBeNull();
+    expect(matchListingReference(rows, 'recruiter:not-listed')).toBeNull();
+    expect(matchListingReference(rows, 'firm:999')).toBeNull();
   });
 });

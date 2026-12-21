@@ -5,7 +5,7 @@
 // malformed file throws at import time, so the build fails instead of a page.
 import raw from './categories.json';
 
-export type Category = { key: string; label: string };
+export type Category = { key: string; label: string; blurb: string };
 
 // Pure so tests can exercise malformed files without touching this one.
 export function loadCategories(raw: unknown): Category[] {
@@ -14,14 +14,19 @@ export function loadCategories(raw: unknown): Category[] {
   return raw.map((entry, index) => {
     if (typeof entry !== 'object' || entry === null || Array.isArray(entry))
       throw new Error(`category ${index} must be an object`);
-    const { key, label } = entry as Record<string, unknown>;
+    const { key, label, blurb } = entry as Record<string, unknown>;
     if (typeof key !== 'string' || !/^[a-z_]+$/.test(key))
       throw new Error(`category ${index} has an invalid key: ${JSON.stringify(key)}`);
     if (typeof label !== 'string' || !label.trim())
       throw new Error(`category ${index} ("${key}") has an invalid label`);
+    // RR-29: the one-sentence explanation of what the category evaluates, shown
+    // on the methodology page. Required so a category added without its blurb
+    // fails the build instead of rendering an unexplained card.
+    if (typeof blurb !== 'string' || !blurb.trim() || blurb.length > 200)
+      throw new Error(`category ${index} ("${key}") has an invalid blurb`);
     if (seen.has(key)) throw new Error(`the category list names "${key}" more than once`);
     seen.add(key);
-    return { key, label };
+    return { key, label, blurb };
   });
 }
 
@@ -33,3 +38,5 @@ export const CATEGORIES = loadCategories(raw);
 export const DIMENSIONS: readonly string[] = CATEGORIES.map(category => category.key);
 export const DIMENSION_LABELS: Readonly<Record<string, string>> =
   Object.fromEntries(CATEGORIES.map(category => [category.key, category.label]));
+export const DIMENSION_BLURBS: Readonly<Record<string, string>> =
+  Object.fromEntries(CATEGORIES.map(category => [category.key, category.blurb]));

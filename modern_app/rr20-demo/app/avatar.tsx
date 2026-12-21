@@ -1,9 +1,10 @@
 import { initialsFor, lookFor } from '../avatar';
 
-// RR-28: the illustrated avatar itself — inline SVG, no images. Recruiter avatars
-// are round, tinted from the name, with a small deterministic rim decoration and
-// the person's initials; firm avatars are a simple institution mark on a rounded
-// square. Both render server-side and carry no text a screen reader needs (the
+// RR-28: the illustrated avatar itself — inline SVG, no images. RR-29 settles the
+// palette on the warm editorial tokens: recruiter avatars are round on the cream
+// surface-variant with a small deterministic rim decoration and the person's
+// initials; firm avatars are an institution mark on a rounded square of the high
+// cream. Both render server-side and carry no text a screen reader needs (the
 // adjacent heading already names the listing), so the glyphs are aria-hidden.
 
 function RimDecoration({ variant, mark }: { variant: number; mark: string }) {
@@ -25,7 +26,7 @@ function RimDecoration({ variant, mark }: { variant: number; mark: string }) {
 }
 
 export default function Avatar({ name, kind, large = false }: { name: string; kind: 'recruiter' | 'firm'; large?: boolean }) {
-  const look = lookFor(kind === 'firm' ? `firm:${name}` : name);
+  const look = lookFor(name, kind);
   const common = { viewBox: '0 0 48 48', width: '100%', height: '100%', 'aria-hidden': true, focusable: false } as const;
   if (kind === 'firm')
     return <svg className={`avatar-illustration firm${large ? ' large' : ''}`} {...common}>

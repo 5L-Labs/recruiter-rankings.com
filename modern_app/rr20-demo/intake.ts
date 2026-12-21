@@ -58,6 +58,22 @@ export type IntakeSubmission = {
   peer?: unknown;
 };
 
+// RR-29 feedback preselect: a profile page can link straight to the form with
+// ?reference=kind:key — the same packed format submitIntake validates. The raw
+// param is matched against the real listing rows before it preselects anything,
+// so a stale, malformed or forged reference falls back to the whole-site default
+// instead of selecting a row that does not exist. Pure so tests pin the format.
+export function matchListingReference<T extends { kind: string; key: string }>(rows: readonly T[], raw: unknown): T | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim();
+  const separator = trimmed.indexOf(':');
+  if (separator <= 0) return null;
+  const kind = trimmed.slice(0, separator);
+  const key = trimmed.slice(separator + 1);
+  if ((kind !== 'recruiter' && kind !== 'firm') || !key) return null;
+  return rows.find(row => row.kind === kind && row.key === key) ?? null;
+}
+
 // Accepted intake stores only what the form asked for: the kind, at most one listing
 // reference, the message, an optional contact and, for signed-in users, the server-side
 // identity. Returns nothing the caller could use as a receipt or public reference.

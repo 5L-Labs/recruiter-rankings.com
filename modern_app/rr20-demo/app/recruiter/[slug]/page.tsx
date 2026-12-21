@@ -1,5 +1,5 @@
 import { notFound } from 'next/navigation';
-import { publicRecruiterProfile } from '../../../listings';
+import { publicRecruiterProfile, firmContext } from '../../../listings';
 import { quarterlyTrend } from '../../../../rr8/trends';
 import { publishedReplies } from '../../../../rr8/replies';
 import { ownerReplyPanel } from '../../../replies';
@@ -24,11 +24,14 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   const replies = await publishedReplies(slug);
   const user = await resolveAppSession();
   const ownerPanel = user ? await ownerReplyPanel(user, slug) : null;
+  // RR-29 Profile Context: the firm behind the recruiter, when there is one —
+  // an independent recruiter shows only the Flash Tips card.
+  const context = profile.meta?.firmId ? await firmContext(profile.meta.firmId) : null;
   return <>
     {query.error && <div className="banner error">{query.error}</div>}
     {query.submitted === '1' && !query.error && <div className="banner success">Thanks — your review is pending moderation.</div>}
     {query.registered === '1' && !query.error && <div className="banner success">Listing registered — a moderator now verifies ownership before it shows as verified.</div>}
     {query.replied === '1' && !query.error && <div className="banner success">Response sent — a moderator will review it before it appears on your profile.</div>}
-    <ProfileView profile={profile} trend={trend} kind="Recruiter" url={canonical(`/recruiter/${encodeURIComponent(slug)}`)} user={user} submitKey={slug} replies={replies} ownerPanel={ownerPanel} slug={slug} />
+    <ProfileView profile={profile} trend={trend} kind="Recruiter" url={canonical(`/recruiter/${encodeURIComponent(slug)}`)} user={user} submitKey={slug} replies={replies} ownerPanel={ownerPanel} slug={slug} context={context} />
   </>;
 }

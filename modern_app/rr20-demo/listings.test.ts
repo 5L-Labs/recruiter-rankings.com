@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
-import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries } from './listings';
+import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries, firmContext, firmRecruiterCount, listingOptions, splitPublishedRows } from './listings';
 import { GET as directoryApi } from './app/api/directory/route';
 import robots from './app/robots';
 import { origin } from './app/origin';
@@ -438,5 +438,62 @@ describe('robots.txt', () => {
       else process.env.RR20_PREVIEW_ORIGIN = saved;
       vi.resetModules();
     }
+  });
+});
+
+// RR-29: the Profile Context card and the shared listing picker read through the
+// same thresholded store as every public surface, so their helpers get the same
+// treatment: a below-threshold firm shares its name and nothing else, roster and
+// picker counts see only public listings, and the row splitter is pure.
+describe('profile context and listing options (RR-29)', () => {
+  it('names a below-threshold firm without its score', async () => {
+    await approveFirst('firm', 4);
+    expect(await firmContext(firmId)).toEqual({ type: 'firm', firmId, name: 'Synthetic Firm' });
+  });
+
+  it('carries the firm score only once the store publishes it', async () => {
+    await approveFirst('firm', 5);
+    expect(await firmContext(firmId)).toEqual({ type: 'firm', firmId, name: 'Synthetic Firm', average: 5, count: 5 });
+  });
+
+  it('returns null for a firm that does not exist', async () => {
+    expect(await firmContext(firmId + 1000)).toBeNull();
+  });
+
+  it('counts only the firm recruiters that are listed', async () => {
+    expect(await firmRecruiterCount(firmId)).toBe(0);
+    await insertRecruiter({ name: 'On The Books', slug: 'on-the-books', companyId: firmId });
+    // A listed recruiter at another firm never reaches this firm's roster.
+    await insertRecruiter({ name: 'Elsewhere', slug: 'elsewhere', companyId: await insertCompany('Other Firm') });
+    await insertRecruiter({ name: 'Also Listed', slug: 'also-listed', companyId: firmId });
+    expect(await firmRecruiterCount(firmId)).toBe(2);
+  });
+
+  it('offers every public recruiter and firm as a pick target', async () => {
+    await insertRecruiter({ name: 'Picked One', slug: 'picked-one', companyId: firmId });
+    const id = await recruiterId();
+    // Ordered by name: "Picked One" < "Synthetic Firm" < "Synthetic Name".
+    expect(await listingOptions()).toEqual([
+      { kind: 'recruiter', key: 'picked-one', name: 'Picked One', id: expect.any(Number) },
+      { kind: 'firm', key: String(firmId), name: 'Synthetic Firm', id: firmId },
+      { kind: 'recruiter', key: SLUG, name: 'Synthetic Name', id },
+    ]);
+  });
+});
+
+describe('splitPublishedRows (RR-29)', () => {
+  const average = (row: { average: number | null }) => row.average;
+  const rows = [{ average: 4 }, { average: null }, { average: 5 }, { average: undefined as unknown as null }];
+
+  it('keeps only published rows and flags the hidden rest', () => {
+    expect(splitPublishedRows(rows, average)).toEqual({ published: [{ average: 4 }, { average: 5 }], hasHidden: true });
+  });
+
+  it('stays calm when every row publishes', () => {
+    expect(splitPublishedRows([{ average: 1 }, { average: 2 }], average)).toEqual({ published: [{ average: 1 }, { average: 2 }], hasHidden: false });
+  });
+
+  it('renders nothing and hides nothing on an empty set', () => {
+    expect(splitPublishedRows([], average)).toEqual({ published: [], hasHidden: false });
   });
 });

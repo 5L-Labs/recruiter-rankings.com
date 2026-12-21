@@ -1,18 +1,22 @@
-// RR-28: name-generated illustrated avatars. Recruiter avatars are deterministic
-// from the displayed name — a warm tint, a small rim decoration and the person's
-// initials, so every listing looks like itself on every render and no photo ever
-// enters the system. The initials drop common honorifics ("Gov. Jason Kihn" is
-// JK, not GJ) because the decoration plus initials should read like a person,
-// not a file prefix. Firms get a simple institution mark instead (see avatar.tsx).
+// RR-28 introduced name-generated illustrated avatars; RR-29 settles their
+// palette on the warm editorial tokens so every card shares one system:
+// recruiters are a circle on the surface-variant cream, firms a rounded square
+// on the high cream, both carrying the deep fig-plum mark and warm ink initials.
+// The displayed name still picks the rim decoration variant, so two people never
+// look identical while no avatar ever breaks the palette. No photo enters the
+// system; the initials drop common honorifics ("Gov. Jason Kihn" is JK, not GJ).
 
 export type AvatarLook = { tint: string; fg: string; mark: string; variant: number };
+export type AvatarKind = 'recruiter' | 'firm';
 
-// Warm, low-saturation tints; the initials always print in the same deep warm
-// ink, which clears 4.5:1 on every tint (the palette pairs are gate-checked in
-// the RR-28 contrast script).
-const TINTS = ['#f3ddce', '#eee4c8', '#e2e7d0', '#f5e2d2', '#e7e9d6', '#edd8c9'];
-const MARKS = ['#b06034', '#8a7a45', '#8b6aa8', '#b08a3e', '#74804f', '#a5583a'];
-const INITIALS_INK = '#463a28';
+// The kind, not the name, picks the surface — a person can be named "Firm" and
+// still get the recruiter look. Both pairs clear 4.5:1 (gate-checked in
+// avatar.test.ts): ink initials on the cream tints, plum marks for decoration.
+const LOOKS: Record<AvatarKind, Omit<AvatarLook, 'variant'>> = {
+  recruiter: { tint: '#EEDEE7', fg: '#1F1B17', mark: '#421C3F' }, // surface variant
+  firm: { tint: '#F0E6E0', fg: '#1F1B17', mark: '#421C3F' },      // surface container high
+};
+
 const HONORIFICS = new Set(['mr', 'mrs', 'ms', 'miss', 'msgr', 'gov', 'prof', 'dr', 'sr', 'rev']);
 
 // djb2: stable across processes and Node versions, unlike string hashing order.
@@ -33,14 +37,9 @@ export function initialsFor(name: string): string {
 }
 
 // Unsigned shifts only: hash() keeps the accumulator in [0, 2^32), and a signed
-// shift converts it through int32 — names hashing above 2^31 would index the
-// mark and variant tables negatively and render a firm avatar with no mark.
-export function lookFor(name: string): AvatarLook {
+// shift converts it through int32 — names hashing above 2^31 would read the
+// variant table at a negative index and render a firm avatar with no rim.
+export function lookFor(name: string, kind: AvatarKind): AvatarLook {
   const value = hash(name.trim().toLowerCase());
-  return {
-    tint: TINTS[value % TINTS.length],
-    fg: INITIALS_INK,
-    mark: MARKS[(value >>> 4) % MARKS.length],
-    variant: (value >>> 8) % 6,
-  };
+  return { ...LOOKS[kind], variant: (value >>> 8) % 6 };
 }

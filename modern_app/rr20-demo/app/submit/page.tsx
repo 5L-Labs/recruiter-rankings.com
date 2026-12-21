@@ -26,13 +26,13 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
   const signInHint = 'Sign in with a reviewer account to share an experience.';
   if (!user) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    <section className="panel"><div className="eyebrow muted">SHARE AN EXPERIENCE</div>
+    <section className="panel"><div className="eyebrow muted">Share an experience</div>
       <h2>Sign in first</h2><p className="hint"><Link href={signInHref}>{signInHint}</Link></p></section>
   </main>;
   if (user.role !== 'candidate') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     {query.error && <div className="banner error">{query.error}</div>}
-    <section className="panel"><div className="eyebrow muted">SHARE AN EXPERIENCE</div>
+    <section className="panel"><div className="eyebrow muted">Share an experience</div>
       <h2>Only reviewer accounts can submit experiences</h2>
       <p className="hint">You are signed in as a {user.role === 'candidate' ? 'reviewer' : user.role}. Sign in with a reviewer-role account, or create one on the sign-in page.</p></section>
   </main>;
@@ -59,12 +59,12 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
       <Link className="back" href="/">← &nbsp; Back to directory</Link>
       {query.error && <div className="banner error">{query.error}</div>}
       <section className="panel">
-        <div className="eyebrow muted">SHARE AN EXPERIENCE</div>
+        <div className="eyebrow muted">Share an experience</div>
         <h2>Who did you work with?</h2>
         <p className="hint">Pick the recruiter or firm you experienced. Your review lands pending until a moderator approves it.</p>
         <form action="/submit" method="get">
           <div className="field">
-            <label htmlFor="key">RECRUITER OR FIRM</label>
+            <label htmlFor="key">Recruiter or firm</label>
             <select id="key" name="key" required defaultValue="">
               <option value="" disabled>Pick one…</option>
               {rows.map((row: { kind: string; key: string; name: string }) =>
@@ -82,7 +82,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
     <Link className="back" href={target.kind === 'firm' ? `/firm/${target.key}` : `/recruiter/${target.key}`}>← &nbsp; Back to the profile</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel">
-      <div className="eyebrow muted">STRUCTURED EXPERIENCE · NO FREE TEXT</div>
+      <div className="eyebrow muted">Structured experience · no free text</div>
       <h2>Rate {target.name}</h2>
       <p className="hint">Score the overall experience and any categories you can speak to. Scores are 1 (poor) to 5 (excellent). Your submission is anonymous in public and lands pending moderation.</p>
       <form action={submitReviewAction}>
@@ -90,25 +90,25 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
         <input type="hidden" name="key" value={target.key}/>
         <input type="hidden" name="targetId" value={target.id}/>
         <div className="field">
-          <label htmlFor="rating">OVERALL EXPERIENCE (REQUIRED)</label>
+          <label htmlFor="rating">Overall experience (required)</label>
           <select id="rating" name="rating" required defaultValue="5">
             {[5, 4, 3, 2, 1].map(value => <option key={value} value={value}>{value} — {['Poor', 'Below average', 'Average', 'Good', 'Excellent'][value - 1]}</option>)}
           </select>
         </div>
         <div className="field-row">
           <div className="field">
-            <label htmlFor="occurredAt">WHEN DID IT HAPPEN?</label>
+            <label htmlFor="occurredAt">When did it happen?</label>
             <input id="occurredAt" name="occurredAt" type="date" max={today}/>
           </div>
           <div className="field">
-            <label htmlFor="outcome">OUTCOME</label>
+            <label htmlFor="outcome">Outcome</label>
             <select id="outcome" name="outcome" defaultValue="">
               <option value="">Prefer not to say</option>
               {OUTCOMES.map(outcome => <option key={outcome} value={outcome}>{OUTCOME_LABELS[outcome]}</option>)}
             </select>
           </div>
           <div className="field">
-            <label htmlFor="wouldRecommend">WOULD YOU RECOMMEND THEM?</label>
+            <label htmlFor="wouldRecommend">Would you recommend them?</label>
             <select id="wouldRecommend" name="wouldRecommend" defaultValue="">
               <option value="">Prefer not to say</option>
               <option value="yes">Yes</option>
@@ -116,10 +116,10 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
             </select>
           </div>
         </div>
-        <div className="eyebrow muted" style={{ margin: '16px 0 8px' }}>CATEGORIES — SCORE AT LEAST ONE</div>
+        <div className="eyebrow muted" style={{ margin: '16px 0 8px' }}>Categories — score at least one</div>
         <div className="field-row">
           {DIMENSIONS.map(dimension => <div className="field" key={dimension}>
-            <label htmlFor={`dimension_${dimension}`}>{DIMENSION_LABELS[dimension].toUpperCase()}</label>
+            <label htmlFor={`dimension_${dimension}`}>{DIMENSION_LABELS[dimension]}</label>
             <select id={`dimension_${dimension}`} name={`dimension_${dimension}`} defaultValue="">
               <option value="">N/A</option>
               {[5, 4, 3, 2, 1].map(value => <option key={value} value={value}>{value}</option>)}
