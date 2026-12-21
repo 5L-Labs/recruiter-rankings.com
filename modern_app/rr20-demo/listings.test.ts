@@ -470,7 +470,7 @@ describe('profile context and listing options (RR-29)', () => {
     await insertRecruiter({ name: 'Elsewhere', slug: 'elsewhere', companyId: await insertCompany('Other Firm') });
     // (An unlisted recruiter cannot exist here: the schema keeps public_slug NOT NULL,
     // and rosterContext keeps the same public_slug guard every other surface uses.)
-    expect(await rosterContext(firmId)).toEqual({ type: 'roster', recruiters: [
+    expect(await rosterContext(firmId)).toEqual({ type: 'roster', total: 2, recruiters: [
       { slug: 'also-listed', name: 'Also Listed' },
       { slug: 'on-the-books', name: 'On The Books' },
     ] });
@@ -485,7 +485,7 @@ describe('profile context and listing options (RR-29)', () => {
     const ids: number[] = [];
     for (const candidate of candidates.slice(0, 5)) ids.push(await submit(candidate, ratedId, score(4)));
     for (const id of ids) await moderate(moderator, id, 'approve');
-    expect(await rosterContext(firmId)).toEqual({ type: 'roster', recruiters: [
+    expect(await rosterContext(firmId)).toEqual({ type: 'roster', total: 2, recruiters: [
       { slug: 'quiet-one', name: 'Quiet One' },
       { slug: 'rated-one', name: 'Rated One', average: 4, count: 5 },
     ] });

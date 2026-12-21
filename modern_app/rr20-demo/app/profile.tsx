@@ -174,7 +174,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         </section>}
         {context?.type === 'roster' && <section className="context-card">
           <span className="eyebrow muted">Profile context</span>
-          <h3>{context.recruiters.length} {context.recruiters.length === 1 ? 'recruiter' : 'recruiters'} listed</h3>
+          <h3>{context.total} {context.total === 1 ? 'recruiter' : 'recruiters'} listed</h3>
           {/* RR-30: the roster names read as links; a score appears only when the
               store already publishes it, so a quiet name never hints at one. */}
           <div className="context-roster">{context.recruiters.map(recruiter => <Link className="context-link" key={recruiter.slug} href={`/recruiter/${recruiter.slug}`}>

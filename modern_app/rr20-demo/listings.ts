@@ -241,7 +241,7 @@ export async function sitemapEntries(): Promise<{ kind: 'recruiter' | 'firm'; ke
 export type RosterEntry = { slug: string; name: string; average?: number; count?: number };
 export type ProfileContext =
   | { type: 'firm'; firmId: number; name: string; average?: number; count?: number }
-  | { type: 'roster'; recruiters: RosterEntry[] };
+  | { type: 'roster'; recruiters: RosterEntry[]; total: number };
 
 // The firm behind a recruiter profile: its name, and its aggregate only when
 // the store already publishes it. A below-threshold firm shares its name and
@@ -266,7 +266,7 @@ export async function firmContext(firmId: number): Promise<Extract<ProfileContex
 // below-threshold one appears by name only — the same thresholds everywhere.
 export async function rosterContext(firmId: number): Promise<Extract<ProfileContext, { type: 'roster' }>> {
   const { rows } = await pool.query(
-    'SELECT public_slug, name FROM recruiters WHERE company_id = $1 AND public_slug IS NOT NULL ORDER BY name LIMIT 50', [firmId]);
+    'SELECT public_slug, name, COUNT(*) OVER ()::int AS total FROM recruiters WHERE company_id = $1 AND public_slug IS NOT NULL ORDER BY name LIMIT 50', [firmId]);
   const recruiters: RosterEntry[] = await Promise.all((rows as Record<string, unknown>[]).map(async row => {
     const profile = await anonymousListing(String(row.public_slug));
     return {
@@ -277,7 +277,8 @@ export async function rosterContext(firmId: number): Promise<Extract<ProfileCont
       ...(profile && 'average' in profile ? { average: profile.average, count: profile.count } : {}),
     };
   }));
-  return { type: 'roster', recruiters };
+  // total is the true listed count across all pages, even if the 50-row display cap truncates the roster.
+  return { type: 'roster', recruiters, total: Number(rows[0]?.total ?? 0) };
 }
 
 // Every public listing offered as a pick target: the feedback form's About
