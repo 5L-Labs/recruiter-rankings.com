@@ -62,7 +62,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
           {kind === 'Recruiter' && (meta?.verification === 'linkedin'
             ? <span className="badge verified">Verified owner</span>
             : meta?.verification === 'moderator'
-              ? <span className="badge verified">Verified by moderator</span>
+              ? <span className="badge verified">Moderator Approved (No IDP)</span>
               : <span className="badge">Ownership not verified yet</span>)}
           {kind === 'Recruiter' && meta?.companyName && meta?.firmId && <> <Link className="badge" href={`/firm/${meta.firmId}`}>{meta.companyName} ↗</Link></>}
         </p>

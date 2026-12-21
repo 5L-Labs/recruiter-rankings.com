@@ -136,7 +136,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
       <div className="cards">
         {entries.map(entry => {
           const badge = entry.kind === 'recruiter' && entry.verification === 'linkedin' ? <span className="badge verified">Verified owner</span>
-            : entry.kind === 'recruiter' && entry.verification === 'moderator' ? <span className="badge verified">Verified by moderator</span>
+            : entry.kind === 'recruiter' && entry.verification === 'moderator' ? <span className="badge verified">Moderator Approved (No IDP)</span>
             : null;
           return <Link className="card" key={`${entry.kind}-${entry.key}`} href={`/${entry.kind}/${encodeURIComponent(entry.key)}`}>
           <Avatar name={entry.name} kind={entry.kind}/>
