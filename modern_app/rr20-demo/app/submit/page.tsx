@@ -27,7 +27,12 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
   if (!user) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
     <section className="panel"><div className="eyebrow muted">Share an experience</div>
-      <h2>Sign in first</h2><p className="hint"><Link href={signInHref}>{signInHint}</Link></p></section>
+      <h2>Sign in first</h2>
+      <p className="hint">{signInHint}</p>
+      {/* RR-30: the direct way in — one primary button to the sign-in page, which
+          returns the visitor straight back to this form (kind and key intact). */}
+      <p style={{ margin: '4px 0 0' }}><Link className="button-primary" href={signInHref}>Sign in to share a review →</Link></p>
+    </section>
   </main>;
   if (user.role !== 'candidate') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>

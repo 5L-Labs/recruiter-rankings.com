@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
-import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries, firmContext, firmRecruiterCount, listingOptions, splitPublishedRows } from './listings';
+import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries, firmContext, rosterContext, listingOptions, splitPublishedRows } from './listings';
 import { GET as directoryApi } from './app/api/directory/route';
 import robots from './app/robots';
 import { origin } from './app/origin';
@@ -445,8 +445,9 @@ describe('robots.txt', () => {
 
 // RR-29: the Profile Context card and the shared listing picker read through the
 // same thresholded store as every public surface, so their helpers get the same
-// treatment: a below-threshold firm shares its name and nothing else, roster and
-// picker counts see only public listings, and the row splitter is pure.
+// treatment: a below-threshold firm shares its name and nothing else, the firm's
+// roster lists only public listings and only published scores, and the row
+// splitter is pure.
 describe('profile context and listing options (RR-29)', () => {
   it('names a below-threshold firm without its score', async () => {
     await approveFirst('firm', 4);
@@ -462,13 +463,32 @@ describe('profile context and listing options (RR-29)', () => {
     expect(await firmContext(firmId + 1000)).toBeNull();
   });
 
-  it('counts only the firm recruiters that are listed', async () => {
-    expect(await firmRecruiterCount(firmId)).toBe(0);
+  it('lists only this firm\'s listed recruiters, ordered by name', async () => {
     await insertRecruiter({ name: 'On The Books', slug: 'on-the-books', companyId: firmId });
+    await insertRecruiter({ name: 'Also Listed', slug: 'also-listed', companyId: firmId });
     // A listed recruiter at another firm never reaches this firm's roster.
     await insertRecruiter({ name: 'Elsewhere', slug: 'elsewhere', companyId: await insertCompany('Other Firm') });
-    await insertRecruiter({ name: 'Also Listed', slug: 'also-listed', companyId: firmId });
-    expect(await firmRecruiterCount(firmId)).toBe(2);
+    // (An unlisted recruiter cannot exist here: the schema keeps public_slug NOT NULL,
+    // and rosterContext keeps the same public_slug guard every other surface uses.)
+    expect(await rosterContext(firmId)).toEqual({ type: 'roster', recruiters: [
+      { slug: 'also-listed', name: 'Also Listed' },
+      { slug: 'on-the-books', name: 'On The Books' },
+    ] });
+  });
+
+  it('carries a published score only for the roster rows the store publishes', async () => {
+    await insertRecruiter({ name: 'Quiet One', slug: 'quiet-one', companyId: firmId });
+    await insertRecruiter({ name: 'Rated One', slug: 'rated-one', companyId: firmId });
+    // Five distinct approved contributors rate 'rated-one'; 'quiet-one' stays quiet.
+    const { rows } = await pool.query('SELECT id::int AS id FROM recruiters WHERE public_slug = $1', ['rated-one']);
+    const ratedId = Number(rows[0].id);
+    const ids: number[] = [];
+    for (const candidate of candidates.slice(0, 5)) ids.push(await submit(candidate, ratedId, score(4)));
+    for (const id of ids) await moderate(moderator, id, 'approve');
+    expect(await rosterContext(firmId)).toEqual({ type: 'roster', recruiters: [
+      { slug: 'quiet-one', name: 'Quiet One' },
+      { slug: 'rated-one', name: 'Rated One', average: 4, count: 5 },
+    ] });
   });
 
   it('offers every public recruiter and firm as a pick target', async () => {

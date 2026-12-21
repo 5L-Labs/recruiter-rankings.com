@@ -30,6 +30,9 @@
   --danger-line: #ecc7c0;
   --warn: #7c5f1c;
   --warn-bg: #f7ecd4;
+  /* The one muted chevron every select-shaped control shows (form selects, the
+     listing picker, the directory filters), defined once and reused below. */
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6'%3E%3Cpath d='M0 0l5 6 5-6z' fill='%234E444B'/%3E%3C/svg%3E");
   /* The font variables (--font-display, --font-body, --font-mono) come from
      next/font classes on <html> (layout.tsx) and are deliberately NOT redefined
      here: a self-referential fallback like var(--font-display, Georgia) is a
@@ -84,6 +87,12 @@ a:hover{text-decoration:underline}
 .filter-row select,.filter-row input{background:transparent;border:1px solid transparent;border-radius:8px;color:var(--ink);font:inherit;font-size:12px;padding:6px 8px;outline:0}
 .filter-row select:hover,.filter-row input:hover{border-color:var(--line)}
 .filter-row select{width:auto;max-width:none}
+/* RR-30: the filter selects drop the native arrow (whose reserved space read as
+   blank gap before it) for the shared chevron, auto-sized to their own text.
+   field-sizing:content shrinks the control to the selected option ("Any size",
+   not the widest "Medium company"); browsers without it keep the intrinsic
+   widest-option width. */
+.filter-row select{appearance:none;-webkit-appearance:none;field-sizing:content;padding:6px 26px 6px 8px;background-image:var(--chevron);background-repeat:no-repeat;background-position:right 10px center}
 .filter-group{display:flex;gap:8px;align-items:center}
 /* The firm-name input grows into the row's remaining space and only wraps when
    the row runs out of room, so on desktop all three filters read as one line. */
@@ -101,7 +110,9 @@ a:hover{text-decoration:underline}
 .sample-sub{color:var(--ink-2);font-size:13px;line-height:19px;margin:0 0 14px}
 .sample-rows{display:flex;flex-direction:column;gap:9px;margin:0 0 16px}
 .sample-rows>div{display:flex;justify-content:space-between;align-items:center;gap:12px;font-size:13px;line-height:19px;color:var(--ink-2)}
-.sample-rows strong{color:var(--terra)}
+/* RR-30: rating values never wrap ("4 / 5" stays one line on 390px) and keep
+   their width, so the label to their left wraps instead. */
+.sample-rows strong{color:var(--terra);white-space:nowrap;flex-shrink:0}
 .sample-rows .overall-row{border-top:1px solid var(--surface-high);padding-top:11px;color:var(--ink);font-weight:600}
 .sample-note{color:var(--ink-3);font-size:12px;line-height:19px;margin:0;border-top:1px solid var(--surface-high);padding-top:12px}
 .directory{padding:56px 24px;max-width:1200px;margin:auto}
@@ -109,7 +120,7 @@ a:hover{text-decoration:underline}
 .muted{color:var(--ink-3)}
 .section-head h2,.summary h2{font-family:var(--font-display);font-size:34px;font-weight:600;line-height:40px;letter-spacing:-.25px;margin:10px 0}
 .section-head p,.card p,.profile-head p,.aside p{color:var(--ink-2);font-size:14px;line-height:22px}
-.section-count{color:var(--ink-3)}
+.section-count{color:var(--ink-3);white-space:nowrap}
 .cards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:24px}
 /* RR-29 cards: white surface, one lockup — avatar, name, a wrapping subtitle
    ("Recruiter at Firm · Region") — a signal row, and a quiet footer row with the
@@ -191,6 +202,10 @@ footer b{color:var(--ink-2)}
 .context-score{display:inline-flex;align-items:center;gap:6px;color:var(--terra);font-size:13px}
 .context-score .score{font-size:14px}
 .context-note{border-top:1px solid var(--surface-high);margin-top:14px;padding-top:12px;color:var(--ink-3);font-size:12px;line-height:19px;margin-bottom:0}
+/* RR-30: the firm's roster card lists each listed recruiter as a link, name left
+   and its published score right, on one baseline. */
+.context-roster{display:flex;flex-direction:column;gap:10px;margin:0 0 12px}
+.context-roster .context-link{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
 .not-enough{background:var(--surface-low);border:1px solid var(--line);padding:28px;border-radius:24px}
 .not-enough span{color:var(--terra);font-size:24px}
 .not-enough h3{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px;margin:14px 0 8px}

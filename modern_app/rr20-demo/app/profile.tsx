@@ -13,6 +13,10 @@ import type { OwnerPanel } from '../replies';
 import { submitReplyAction } from '../actions';
 import { TIPS, tipsForRole, pickTip } from '../flash-tips';
 
+// RR-30: "Goldner and Sons'" not "Goldner and Sons's" — names ending in s take
+// the bare apostrophe.
+const possessive = (name: string) => `${name}'${name.endsWith('s') ? '' : 's'}`;
+
 // Renders the public profile: identity always; the overall score, count and per-category
 // cells only when the store has already applied the five-distinct-approved threshold.
 // RR-29: only the category and quarter cells that publish on their own render, each
@@ -75,7 +79,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
             ? <span className="badge verified">Verified owner</span>
             : meta?.verification === 'moderator'
               ? <span className="badge verified">Moderator Approved (No IDP)</span>
-              : <span className="badge">Ownership not verified yet</span>)}
+              : <span className="badge">Unclaimed profile</span>)}
           {kind === 'Recruiter' && meta?.companyName && meta?.firmId && <> <Link className="badge" href={`/firm/${meta.firmId}`}>{meta.companyName} ↗</Link></>}
         </p>
         {/* The quiet path into private intake: the feedback form preselects this
@@ -88,34 +92,46 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         <div className="eyebrow muted">Candidate experience</div>
         <h2>At a glance</h2>
         {profile.average === undefined
-          ? <div className="not-enough"><span>✳</span><h3>Getting the full picture</h3><p>Aggregate feedback will appear when the privacy threshold is met.</p></div>
+          ? <div className="not-enough"><span>✳</span><h3>Getting the full picture</h3><p>Aggregate scores appear once 5 distinct approved contributors have rated this {kind === 'Firm' ? 'firm' : 'recruiter'}.</p></div>
           : <>
             <div className="overall">
               <Star size={34}/>
               <strong>{profile.average.toFixed(1)}</strong>
               <div className="overall-copy"><span>Overall score</span><p>out of 5 · {profile.count} {profile.count === 1 ? 'review' : 'reviews'}</p></div>
             </div>
-            <div className="divider"/>
-            <h3 className="breakdown-title">By category</h3>
-            <dl className="dimensions">{categoryRows.published.map(dimension => {
-              const average = profile.dimensions?.[dimension];
-              return <div className="dim-row" key={dimension}>
-                <div className="dim-head"><dt>{DIMENSION_LABELS[dimension]}</dt><dd>{average?.toFixed(1)} <small>/ 5</small></dd></div>
-                <div className="bar" aria-hidden="true"><span style={{ width: `${((average ?? 0) / 5) * 100}%` }}/></div>
-              </div>;
-            })}</dl>
-            <div className="divider"/>
-            <h3 className="breakdown-title">By quarter</h3>
-            {trend === null
-              ? <p className="summary-line" style={{ margin: '14px 0 0' }}>Not enough published quarters to show a trend yet.</p>
-              : <dl className="dimensions">{quarterRows.published.map(cell => <div className="dim-row" key={cell.label}>
-                  <div className="dim-head"><dt>{cell.label}</dt><dd>{cell.average?.toFixed(1)} <small>/ 5 · {cell.contributors} {cell.contributors === 1 ? 'review' : 'reviews'}</small></dd></div>
-                  <div className="bar" aria-hidden="true"><span style={{ width: `${((cell.average ?? 0) / 5) * 100}%` }}/></div>
-                </div>)}</dl>}
-            {/* One calm sentence covers every suppressed cell in both sections and
-                never says how many are hidden. */}
-            {(categoryRows.hasHidden || quarterRows.hasHidden) &&
-              <p className="summary-line">Detailed category and quarterly breakdowns appear once at least 5 candidates rate each area.</p>}
+            {/* RR-30: when neither a category nor a quarter publishes on its own,
+                both headings fold into one "Detailed breakdowns" heading and the
+                calm threshold sentence — no empty "By category" stacked above an
+                equally empty "By quarter". */}
+            {categoryRows.published.length === 0 && quarterRows.published.length === 0
+              ? <>
+                  <div className="divider"/>
+                  <h3 className="breakdown-title">Detailed breakdowns</h3>
+                  <p className="summary-line">Detailed category and quarterly breakdowns appear once at least 5 candidates rate each area.</p>
+                </>
+              : <>
+                  <div className="divider"/>
+                  <h3 className="breakdown-title">By category</h3>
+                  <dl className="dimensions">{categoryRows.published.map(dimension => {
+                    const average = profile.dimensions?.[dimension];
+                    return <div className="dim-row" key={dimension}>
+                      <div className="dim-head"><dt>{DIMENSION_LABELS[dimension]}</dt><dd>{average?.toFixed(1)} <small>/ 5</small></dd></div>
+                      <div className="bar" aria-hidden="true"><span style={{ width: `${((average ?? 0) / 5) * 100}%` }}/></div>
+                    </div>;
+                  })}</dl>
+                  <div className="divider"/>
+                  <h3 className="breakdown-title">By quarter</h3>
+                  {trend === null
+                    ? <p className="summary-line" style={{ margin: '14px 0 0' }}>Not enough published quarters to show a trend yet.</p>
+                    : <dl className="dimensions">{quarterRows.published.map(cell => <div className="dim-row" key={cell.label}>
+                        <div className="dim-head"><dt>{cell.label}</dt><dd>{cell.average?.toFixed(1)} <small>/ 5 · {cell.contributors} {cell.contributors === 1 ? 'review' : 'reviews'}</small></dd></div>
+                        <div className="bar" aria-hidden="true"><span style={{ width: `${((cell.average ?? 0) / 5) * 100}%` }}/></div>
+                      </div>)}</dl>}
+                  {/* One calm sentence covers every suppressed cell in both sections and
+                      never says how many are hidden. */}
+                  {(categoryRows.hasHidden || quarterRows.hasHidden) &&
+                    <p className="summary-line">Detailed category and quarterly breakdowns appear once at least 5 candidates rate each area.</p>}
+                </>}
           </>}
         {/* RR-15: the owner's own approved statements, rendered with no
             per-review anchor. There is no free text here either (the RR-20
@@ -150,7 +166,7 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
           <h3>Works at {context.name}</h3>
           <p>Reviews about this recruiter also roll up into {context.name}, which carries its own score once enough candidates have rated the firm itself or its recruiters.</p>
           <Link className="context-link" href={`/firm/${context.firmId}`}>
-            View {context.name}&apos;s profile ↗
+            View {possessive(context.name)} profile ↗
             {context.average !== undefined && context.count !== undefined &&
               <span className="context-score"><Star size={13}/>{context.average.toFixed(1)} / 5 · {context.count} {context.count === 1 ? 'review' : 'reviews'}</span>}
           </Link>
@@ -158,7 +174,14 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
         </section>}
         {context?.type === 'roster' && <section className="context-card">
           <span className="eyebrow muted">Profile context</span>
-          <h3>{context.recruiterCount} {context.recruiterCount === 1 ? 'recruiter' : 'recruiters'} listed</h3>
+          <h3>{context.recruiters.length} {context.recruiters.length === 1 ? 'recruiter' : 'recruiters'} listed</h3>
+          {/* RR-30: the roster names read as links; a score appears only when the
+              store already publishes it, so a quiet name never hints at one. */}
+          <div className="context-roster">{context.recruiters.map(recruiter => <Link className="context-link" key={recruiter.slug} href={`/recruiter/${recruiter.slug}`}>
+            {recruiter.name}
+            {recruiter.average !== undefined && recruiter.count !== undefined &&
+              <span className="context-score"><Star size={13}/>{recruiter.average.toFixed(1)} / 5 · {recruiter.count} {recruiter.count === 1 ? 'review' : 'reviews'}</span>}
+          </Link>)}</div>
           <p>Each recruiter on this firm&apos;s roster carries their own score. The firm page folds reviews of those recruiters — and of the firm itself — into one shared picture once enough candidates have weighed in.</p>
           <Link className="context-link" href="/methodology">How scoring works ↗</Link>
           <p className="context-note">Scores appear on a profile only after five distinct approved contributors have rated it — a quiet page means thin data, not a clean record.</p>

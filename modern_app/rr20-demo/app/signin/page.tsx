@@ -102,7 +102,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
     {accounts.length === 0 && <p className="empty">No fixture personas.</p>}
     {quickPicks.length > 0 && <div className="persona-quick">{quickPicks.map(personaButton)}</div>}
     {rest.length > 0 && <details className="persona-drawer">
-      <summary>Show all {accounts.length} demo personas</summary>
+      <summary>Show all {accounts.length} personas</summary>
       <div className="persona-list">{rest.map(personaButton)}</div>
     </details>}
   </section>;

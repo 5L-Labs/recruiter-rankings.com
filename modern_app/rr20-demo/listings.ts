@@ -236,11 +236,12 @@ export async function sitemapEntries(): Promise<{ kind: 'recruiter' | 'firm'; ke
 
 // RR-29 Profile Context. One shape feeds both card kinds: a recruiter's card
 // names their firm (with the firm's own published score, never a hidden one);
-// a firm's card counts the recruiters listed under it. The note copy lives in
-// the profile view.
+// a firm's card lists the recruiters published under it, each with its own
+// published score. The note copy lives in the profile view.
+export type RosterEntry = { slug: string; name: string; average?: number; count?: number };
 export type ProfileContext =
   | { type: 'firm'; firmId: number; name: string; average?: number; count?: number }
-  | { type: 'roster'; recruiterCount: number };
+  | { type: 'roster'; recruiters: RosterEntry[] };
 
 // The firm behind a recruiter profile: its name, and its aggregate only when
 // the store already publishes it. A below-threshold firm shares its name and
@@ -258,11 +259,25 @@ export async function firmContext(firmId: number): Promise<Extract<ProfileContex
   };
 }
 
-// How many of the firm's recruiters appear in the public directory.
-export async function firmRecruiterCount(firmId: number): Promise<number> {
+// The firm's listed roster for the firm's own context card: slug and name for
+// every recruiter that appears in the public directory, plus that recruiter's
+// aggregate only when the store already publishes it (RR-30). An unlisted
+// recruiter (no public slug) never appears on any public surface, and a
+// below-threshold one appears by name only — the same thresholds everywhere.
+export async function rosterContext(firmId: number): Promise<Extract<ProfileContext, { type: 'roster' }>> {
   const { rows } = await pool.query(
-    'SELECT COUNT(*)::int AS count FROM recruiters WHERE company_id = $1 AND public_slug IS NOT NULL', [firmId]);
-  return Number(rows[0].count);
+    'SELECT public_slug, name FROM recruiters WHERE company_id = $1 AND public_slug IS NOT NULL ORDER BY name LIMIT 50', [firmId]);
+  const recruiters: RosterEntry[] = await Promise.all((rows as Record<string, unknown>[]).map(async row => {
+    const profile = await anonymousListing(String(row.public_slug));
+    return {
+      slug: String(row.public_slug),
+      name: String(row.name),
+      // The store adds average and count in one breath, so one 'in' check picks
+      // the published member of the union; the quiet rows keep name only.
+      ...(profile && 'average' in profile ? { average: profile.average, count: profile.count } : {}),
+    };
+  }));
+  return { type: 'roster', recruiters };
 }
 
 // Every public listing offered as a pick target: the feedback form's About
