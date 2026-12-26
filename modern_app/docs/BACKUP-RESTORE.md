@@ -67,7 +67,17 @@ backup never leaves a partial or sidecar-less file behind. `DATABASE_URL` is nev
 echoed and never passed as a process argument (it can carry a password):
 `scripts/pg-url-env.sh` decomposes it into the libpq environment variables psql and
 pg_dump read, so no other local user can read the credentials in `ps`; the log names
-the database only. The dump
+the database only. Supported URL shape:
+`postgres://[user[:password]@][host][:port]/database` — the host may be an IPv6
+literal in brackets (unwrapped for `PGHOST`), and password characters are
+percent-encoded — with only these optional query parameters: `sslmode`,
+`sslcert`, `sslkey`, `sslrootcert`, `sslpassword`, `connect_timeout`,
+`application_name`, `options`. Anything else is refused loudly rather than
+connected with silently dropped settings; that includes identity as query
+parameters (`?user=`, `?host=`, …) and Unix-socket directories
+(`?host=/var/run/postgresql`), which have no supported spelling here — export
+`PGHOST` yourself, since components the URL leaves out fall back to the ambient
+environment, as libpq does. The dump
 excludes `rr_restore_pending` — the marker is tooling state for the database
 `restore.sh` is about to write, never store state, so it never travels in a backup
 (and `restore.sh` pre-stamps the target, so a dump carrying the table would

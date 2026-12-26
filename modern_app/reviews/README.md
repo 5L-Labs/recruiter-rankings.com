@@ -2,7 +2,9 @@
 
 This is an isolated callable server-side slice, not a public route. Base: NickJLange `rewrite/next-foundation` at `ce14dafa3664a797015f10528117317939dcb4a2`. The RR-14 reference lives only in Git history now (added in c82870c, retired by the RR-33 consolidation); the revised reference patch SHA-256 is `766dda7d194e1ef4c0f88e16274f4456eda5d419ace0a6020170aa93222fe4c7`. The new code is under `reviews/`; the SQL is a disposable test schema, **not a production migration**. All identities used here are synthetic and actor roles are caller assertions, not authentication.
 
-## Clean rerun
+## Clean rerun (historical)
+
+This recipe predates the RR-33 consolidation: it applies the original candidate patch onto NickJLange `rewrite/next-foundation` at `ce14daf`, where the slice lived at `rr8/`. It reproduces that original candidate, not this tree — here the slice is `reviews/` and the store test is `reviews/reviews.test.ts`; verify this tree with the commands in `modern_app/AGENTS.md` instead.
 
 Use a fresh disposable Debian 13 machine with Node 26.13.1, npm 10.9.11, PostgreSQL 17 and sudo. These commands change the disposable postgres password, and the tests truncate tables and drop RR-8 tables. Never run against a shared or real database.
 

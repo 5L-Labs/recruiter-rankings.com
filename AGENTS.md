@@ -118,7 +118,12 @@ At the end of any response, use one of two explicit signals — no signal means 
 
 ### Verification
 
-Run these commands from `web/` before any code change is considered complete:
+Work scoped to `modern_app/` (the active development target) verifies with the
+commands in `modern_app/AGENTS.md`: `npm run lint`, `npm run typecheck`,
+`npm test` and `npm run build`, all from `modern_app/`.
+
+Run these commands from `web/` before any change to the legacy Rails app is
+considered complete:
 
 ```bash
 # Unit + integration tests (pre-existing 5F/2E from locale/any_instance issues are acceptable)

@@ -39,6 +39,19 @@ it('accepts a socket URL with no credentials and exports only what the URL names
   expect(await parse('postgres:///rr_test')).toBe("database='rr_test'\n");
 });
 
+it('unwraps the brackets of an IPv6 literal host, which libpq resolves bare', async () => {
+  // A WHATWG URL keeps the brackets in hostname, and PGHOST='[::1]' fails to
+  // connect ("could not translate host name"); libpq resolves the bare
+  // address, so the parser must export it unwrapped.
+  expect(await parse('postgres://u:pw@[::1]:5432/rr_test')).toBe([
+    "export PGUSER='u'",
+    "export PGPASSWORD='pw'",
+    "export PGHOST='::1'",
+    "export PGPORT='5432'",
+    "database='rr_test'",
+  ].join('\n') + '\n');
+});
+
 it('quotes hostile component values shell-safely, and the output evals back intact', async () => {
   // A password with a single quote and a space, percent-encoded in the URL the
   // way real generated URLs carry special characters.

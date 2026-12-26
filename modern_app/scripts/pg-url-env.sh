@@ -19,9 +19,12 @@
 #
 # Supported shape: postgres://[user[:password]@][host][:port]/database with
 # optional ?sslmode= & sslcert= & sslkey= & sslrootcert= & sslpassword= &
-# connect_timeout= & application_name= & options= parameters. Identity (user,
-# password, host, port, dbname) as query parameters is rejected — write it as
-# URL components — and so is every other query parameter. Requires node.
+# connect_timeout= & application_name= & options= parameters. The host may be
+# an IPv6 literal in brackets; WHATWG URLs keep the brackets in hostname, but
+# libpq resolves the bare address (PGHOST="[::1]" fails to translate), so the
+# brackets are stripped. Identity (user, password, host, port, dbname) as
+# query parameters is rejected — write it as URL components — and so is every
+# other query parameter. Requires node.
 #
 # Usage (from a script): pg_env=$(scripts/pg-url-env.sh <label>); eval "$pg_env"
 set -euo pipefail
@@ -47,7 +50,12 @@ node -e '
   const env = (name, value) => out.push("export " + name + "=" + quote(value));
   if (url.username !== "") env("PGUSER", unquote(url.username));
   if (url.password !== "") env("PGPASSWORD", unquote(url.password));
-  if (url.hostname !== "") env("PGHOST", unquote(url.hostname));
+  if (url.hostname !== "") {
+    // An IPv6 literal keeps its brackets in url.hostname; libpq resolves the
+    // bare address only, so unwrap the brackets before exporting PGHOST.
+    const host = unquote(url.hostname);
+    env("PGHOST", host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host);
+  }
   if (url.port !== "") env("PGPORT", url.port);
   // Parse the query manually (not URLSearchParams, which decodes "+" as a
   // space): libpq percent-decodes query components and leaves "+" literal.

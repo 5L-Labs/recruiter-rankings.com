@@ -22,9 +22,12 @@ npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DAT
 ```
 
 In an Amp orb, `.agents/setup` installs PostgreSQL, creates `rr_dev` (seeded baseline)
-and `rr_test`, and writes `.env.local`. The app itself only boots against a store
-provisioned from the approved synthetic dump (`website/provision-demo.sh`) with a
-sign-in mode configured — the documented service commands are in `website/README.md`.
+and `rr_test`, and writes `.env.local`. Demo-enabled startup (`RR20_DEMO_AUTH=enabled`)
+boots only against a store provisioned from the approved synthetic dump
+(`website/provision-demo.sh`) — it verifies the approved conversion marker and
+refuses otherwise — while Clerk-only startup never consults the marker
+(`website/instrumentation.ts`). The documented service commands are in
+`website/README.md`.
 
 ## Data rules
 
@@ -38,6 +41,7 @@ sign-in mode configured — the documented service commands are in `website/READ
   phrases, and intake messages are private, purgeable content.
 - Never trust user identity from form fields: sessions resolve server-side, roles are
   enforced in the store, and moderation is owner-only.
-- Use a disposable PostgreSQL only; the app refuses to start unless the database
-  carries the approved synthetic conversion marker.
+- Use a disposable PostgreSQL only; demo-enabled startup refuses to start unless
+  the database carries the approved synthetic conversion marker, while
+  Clerk-only startup is exempt (`website/instrumentation.ts`).
 - `redirect()` throws to navigate; never call it inside `try/catch`.

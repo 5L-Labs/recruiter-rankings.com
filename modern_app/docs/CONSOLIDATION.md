@@ -41,8 +41,10 @@ replay/capture, cleanup), `docs/BACKUP-RESTORE.md`, and `.agents/setup`.
 | root `next.config.ts`, `postcss.config.mjs`, `public/`, `next-env.d.ts` | Root-app config, Tailwind pipeline (foundation-only) and default assets | — |
 
 Test reconciliation: 36 files / 378 tests before, minus 6 files / 30 tests retired,
-leaves 30 files / 348 tests. The retained suite is unchanged behavior-wise; every
-retired test belonged to retired code.
+leaves 30 files / 348 tests at the replant commit (`91445d9`). The retained-site
+fixes below add their own regression tests on top, so the suite at the branch head
+is larger than that. The retained suite is unchanged behavior-wise; every retired
+test belonged to retired code.
 
 ## Old URL mapping
 
@@ -140,8 +142,17 @@ keeps its last good build).
    15 fixed by the in-range lockfile refresh (zod and the dev-tooling
    transitives — the eslint stack, vite, browserslist, brace-expansion,
    minimatch, semver, cross-spawn, js-yaml; no package.json range changed).
-   The remaining 3 sit in the pinned `next` 16.2.9 and its `postcss` and
-   `sharp`: the fix is a framework upgrade past the exact pin, which is an
-   owner decision rather than a lockfile refresh — the only deployed instance
-   is the demo preview, and no production hosting runs this code before the
-   coordinated cutover.
+   The remaining 3 are 1 critical and 2 high. The critical sits in the pinned
+   `next` 16.2.9, in range of five critical advisories with unauthenticated
+   RCE classes — including GHSA-2xp9-vwfh-vxw4 and GHSA-2464-fhr4-w9xw
+   (image optimization AVIF/SVG), GHSA-vcvr-r3jv-pc5j (`next/og`) and
+   GHSA-673q-mjm6-r5xr (`use cache`) — and of high Server Actions DoS and SSRF
+   advisories (GHSA-m99w-x7hq-7vfj, GHSA-p3m5-59mp-jv5r, GHSA-89xv-2m56-2m9x);
+   the app uses Server Actions. The 2 high sit in `next`'s `postcss` and
+   `sharp`. The app does not import `next/image`, `next/og` or `use cache`,
+   but `/_next/image` is on by default, and exposure was not verified in this
+   change. `npm audit`'s fix is `next` 16.5.3 — not a semver-major, but past
+   the repo's exact pin — so the upgrade stays an owner decision that
+   deserves its own ticket: it predates this change and already applies to the
+   deployed demo preview, the only instance running this code (no production
+   hosting runs it before the coordinated cutover).
