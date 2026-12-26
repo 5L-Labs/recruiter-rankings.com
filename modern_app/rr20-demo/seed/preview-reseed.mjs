@@ -5,7 +5,9 @@
 // form are never listed in the picker, but they do accumulate in the database during a
 // walkthrough. This script wipes the database and re-applies the exact committed
 // snapshot (preview-seed.sql.gz — everything the provisioner builds from the approved
-// synthetic dump), restoring the fixture to its committed state. Nothing else can:
+// synthetic dump), then the RR-31 deterministic fixture supplement
+// (rr31-fixture-supplement.sql) on top, restoring the demo data to its committed
+// state. Nothing else can:
 // it refuses to run without the confirmation below, refuses any database the preview
 // seed does not recognize, and refuses a snapshot whose hash does not match the
 // committed value.
@@ -20,6 +22,7 @@ import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import pg from 'pg';
+import { ensureRr31Fixture } from './rr31-fixture.mjs';
 
 const SOURCE_DUMP_SHA256 = '9d0a4efc315ef867f17d66197d9e6579afc85f2c443e0c587f055f7afd09231f';
 const SNAPSHOT_SHA256 = '0ce1905009c6e31ef85c27bf5a24bd93b732516c6f8383b2b6c7f8f137bcc4a6';
@@ -70,6 +73,9 @@ async function main() {
       await client.query('ROLLBACK');
       throw error;
     }
+    // RR-31: the reset ends in the canonical state — snapshot plus the
+    // deterministic fixture, which the wipe removed and this step restores.
+    await ensureRr31Fixture(client);
     const counts = await client.query(`SELECT (SELECT count(*) FROM public.rr8_reviews)::int AS reviews,
       (SELECT count(*) FROM public.rr20_demo_profiles WHERE fixture)::int AS fixture_personas,
       (SELECT count(*) FROM public.users)::int AS users`);

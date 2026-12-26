@@ -1,0 +1,404 @@
+// RR-31: the deterministic fixture behind 5L Labs. The supplement is generated SQL,
+// so these tests pin the three contracts it must keep:
+//
+//   * determinism — the generator emits byte-identical SQL on every run, matching
+//     the committed file, with no wall-clock or random calls anywhere, and the
+//     roster's names and public slugs never change (a regeneration can never
+//     move a listing's address);
+//   * fixture integrity — applying the supplement lands the exact roster, and
+//     every refusal (second apply, missing moderator, missing base tables, an
+//     existing Nick Fang listing, a mid-flight collision) fails closed, leaving
+//     nothing behind;
+//   * threshold render — the public surfaces publish exactly the aggregates the
+//     five-distinct-approved-contributor threshold allows: a full profile, a
+//     chosen-category profile, a meta-only profile, an unrated profile, and the
+//     firm rollup that draws only on published components.
+//
+// Plus the boot step the seed scripts share: apply once, skip after, fail closed.
+import { readFile } from 'node:fs/promises';
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { pool, resetDb } from '../../src/test/db';
+import { buildSupplementSql, drawNames, fixtureRecruiters, slugFor } from './rr31-generate.mjs';
+import { ensureRr31Fixture } from './rr31-fixture.mjs';
+import {
+  directoryEntries,
+  firmContext,
+  publicFirmProfile,
+  publicJson,
+  publicRecruiterProfile,
+  rosterContext,
+  sitemapEntries,
+} from '../listings';
+
+const SUPPLEMENT = new URL('./rr31-fixture-supplement.sql', import.meta.url);
+
+// The frozen roster — the fixture's public URLs. Regenerating must reproduce
+// exactly this; a change here is a breaking change to the preview.
+const ROSTER = [
+  { name: 'Nick Fang', slug: '766A8689' },      // published in full, No-IDP badge
+  { name: 'Tomas Zhang', slug: '52A99B26' },    // chosen category, LinkedIn badge
+  { name: 'Elena Bhatt', slug: 'F34D2265' },    // below threshold, unclaimed
+  { name: 'Tomas Bhatt', slug: '4394AE21' },    // unrated, queue items
+];
+const SLUGS = ROSTER.map(row => row.slug);
+
+beforeAll(async () => {
+  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await pool.query(await readFile(new URL('../../rr8/schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('../demo-schema.sql', import.meta.url), 'utf8'));
+});
+afterAll(() => pool.end());
+
+// The state every apply starts from: empty tables, one moderator — the same shape
+// the seeded preview database always has. The moderator's identifiers deliberately
+// avoid the rr31- prefix: every 'rr31-%' query in this file means fixture personas
+// and nothing else.
+async function cleanBase() {
+  await resetDb();
+  await pool.query(`INSERT INTO users (email_hmac, clerk_user_id, role, created_at, updated_at)
+    VALUES ('seed-test-moderator', 'seed-test-moderator', 'moderator', now(), now())`);
+}
+
+// The supplement's temp tables are ON COMMIT DROP, so it must run inside one
+// transaction on one dedicated connection — exactly how the boot helper runs it.
+async function applySupplement() {
+  const sql = await readFile(SUPPLEMENT, 'utf8');
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    try {
+      await client.query(sql);
+      await client.query('COMMIT');
+    } catch (error) {
+      await client.query('ROLLBACK');
+      throw error;
+    }
+  } finally {
+    client.release();
+  }
+}
+
+async function firmId(): Promise<number> {
+  const { rows } = await pool.query(`SELECT id::int AS id FROM companies WHERE lower(name) = '5l labs'`);
+  return Number(rows[0].id);
+}
+
+describe('the generator is deterministic', () => {
+  it('emits byte-identical SQL on every run, matching the committed file', async () => {
+    const one = await buildSupplementSql();
+    const two = await buildSupplementSql();
+    expect(two).toBe(one);
+    // The committed supplement is generator output; a hand edit cannot slip in.
+    expect(await readFile(SUPPLEMENT, 'utf8')).toBe(one);
+  });
+
+  it('never consults the clock or any random source', async () => {
+    const sql = (await buildSupplementSql()).toLowerCase();
+    for (const forbidden of ['now()', 'current_date', 'current_timestamp', 'clock_timestamp()', 'timeofday()', 'random()', 'setseed(', 'gen_random_uuid('])
+      expect(sql).not.toContain(forbidden);
+  });
+
+  it('pins the roster: the same names, the same public slugs, every regeneration', () => {
+    const roster = fixtureRecruiters();
+    expect(roster.map(row => row.name)).toEqual(ROSTER.map(row => row.name));
+    expect(roster.map(row => slugFor(row.name))).toEqual(SLUGS);
+    expect(roster.map(row => row.role)).toEqual(['published', 'chosen-category', 'below-threshold', 'unrated']);
+    // The drawn names come from the fixed seed, and the seed draw is stable.
+    expect(drawNames(3)).toEqual(ROSTER.slice(1).map(row => row.name));
+    expect(drawNames(3)).toEqual(drawNames(3));
+  });
+});
+
+describe('applying the supplement (fixture integrity)', () => {
+  beforeEach(cleanBase);
+
+  it('lands the exact roster, personas, claims and review rows', async () => {
+    await applySupplement();
+
+    const firm = await pool.query(`SELECT name, region, size_bucket FROM companies WHERE lower(name) = '5l labs'`);
+    expect(firm.rows).toEqual([{ name: '5L Labs', region: 'APAC', size_bucket: 'Small company' }]);
+
+    const recruiters = await pool.query(`SELECT r.name, r.public_slug, r.region
+      FROM recruiters r JOIN companies c ON c.id = r.company_id WHERE lower(c.name) = '5l labs' ORDER BY r.name`);
+    expect(recruiters.rows.map((row: Record<string, string>) => [row.name, row.public_slug, row.region])).toEqual(
+      ROSTER.slice().sort((a, b) => a.name.localeCompare(b.name)).map(row => [row.name, row.slug, 'APAC']));
+
+    // Nine fixture personas, all flagged fixture: six reviewers continuing the
+    // provisioner's numbering, three owners named after the listing they claim.
+    const personas = await pool.query(`SELECT u.clerk_user_id, u.role, p.display_name, p.fixture
+      FROM users u JOIN rr20_demo_profiles p ON p.user_id = u.id
+      WHERE u.email_hmac LIKE 'rr31-%' ORDER BY u.clerk_user_id`);
+    expect(personas.rows).toEqual([
+      { clerk_user_id: 'rr31-owner-1', role: 'recruiter', display_name: 'Nick Fang', fixture: true },
+      { clerk_user_id: 'rr31-owner-2', role: 'recruiter', display_name: 'Tomas Zhang', fixture: true },
+      { clerk_user_id: 'rr31-owner-3', role: 'recruiter', display_name: 'Tomas Bhatt', fixture: true },
+      { clerk_user_id: 'rr31-supplement-1', role: 'candidate', display_name: 'Seed Reviewer 39', fixture: true },
+      { clerk_user_id: 'rr31-supplement-2', role: 'candidate', display_name: 'Seed Reviewer 40', fixture: true },
+      { clerk_user_id: 'rr31-supplement-3', role: 'candidate', display_name: 'Seed Reviewer 41', fixture: true },
+      { clerk_user_id: 'rr31-supplement-4', role: 'candidate', display_name: 'Seed Reviewer 42', fixture: true },
+      { clerk_user_id: 'rr31-supplement-5', role: 'candidate', display_name: 'Seed Reviewer 43', fixture: true },
+      { clerk_user_id: 'rr31-supplement-6', role: 'candidate', display_name: 'Seed Reviewer 44', fixture: true },
+    ]);
+
+    // The three ownership claims in their three states: approved without an
+    // identity provider, approved through LinkedIn, and pending.
+    const claims = await pool.query(`SELECT r.public_slug, c.verification_method, c.identity_provider,
+      to_char(c.verified_at, 'YYYY-MM-DD HH24:MI') AS verified_at, c.revoked_at
+      FROM profile_claims c JOIN recruiters r ON r.id = c.recruiter_id ORDER BY r.public_slug`);
+    expect(claims.rows).toEqual([
+      { public_slug: '4394AE21', verification_method: 'li', identity_provider: null, verified_at: null, revoked_at: null },
+      { public_slug: '52A99B26', verification_method: 'li', identity_provider: 'linkedin', verified_at: '2026-10-06 10:00', revoked_at: null },
+      { public_slug: '766A8689', verification_method: 'li', identity_provider: null, verified_at: '2026-10-01 09:00', revoked_at: null },
+    ]);
+
+    // Fifteen reviews (fourteen approved, one pending on the unrated sibling), every
+    // slot pointing at its current review — the state submit() leaves behind.
+    const reviews = await pool.query(`SELECT count(*) FILTER (WHERE status = 'approved')::int AS approved,
+      count(*) FILTER (WHERE status = 'pending')::int AS pending, min(occurred_at)::text AS first, max(occurred_at)::text AS last FROM rr8_reviews`);
+    expect(reviews.rows[0]).toEqual({ approved: 14, pending: 1, first: '2026-10-05', last: '2026-12-20' });
+    const pending = await pool.query(`SELECT r.rating, r.status FROM rr8_reviews r
+      JOIN rr8_slots s ON s.id = r.slot_id JOIN recruiters x ON x.id = s.recruiter_id WHERE x.public_slug = '4394AE21'`);
+    expect(pending.rows).toEqual([{ rating: 4, status: 'pending' }]);
+
+    const slots = await pool.query(`SELECT count(*)::int AS slots,
+      count(*) FILTER (WHERE current_review_id IS NULL)::int AS unset,
+      count(DISTINCT current_review_id)::int AS distinct_current FROM rr8_slots`);
+    expect(slots.rows[0]).toEqual({ slots: 15, unset: 0, distinct_current: 15 });
+
+    const metrics = await pool.query(`SELECT count(*)::int AS metrics FROM rr8_metrics`);
+    expect(metrics.rows[0].metrics).toBe(46);
+
+    // One submission row per review, its interaction day at 09:00 UTC.
+    const submissions = await pool.query(`SELECT count(*)::int AS n,
+      count(*) FILTER (WHERE to_char(submitted_at AT TIME ZONE 'UTC', 'HH24:MI') <> '09:00')::int AS off_time FROM rr8_submissions`);
+    expect(submissions.rows[0]).toEqual({ n: 15, off_time: 0 });
+  });
+
+  it('writes the claim audit trail exactly as claims.ts does', async () => {
+    await applySupplement();
+    const ids = Object.fromEntries((await pool.query(`SELECT public_slug, id::int AS id FROM recruiters`)).rows
+      .map((row: Record<string, unknown>) => [row.public_slug, row.id]));
+    const personas = Object.fromEntries((await pool.query(`SELECT clerk_user_id, id::int AS id FROM users WHERE clerk_user_id LIKE 'rr31-owner-%'`)).rows
+      .map((row: Record<string, unknown>) => [row.clerk_user_id, row.id]));
+    const moderator = (await pool.query(`SELECT id::int AS id FROM users WHERE email_hmac = 'seed-test-moderator'`)).rows[0].id;
+
+    const audit = await pool.query(`SELECT a.action, a.actor_id::int AS actor, a.notes,
+      to_char(a.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS day
+      FROM rr8_audit_actions a ORDER BY action, day`);
+    expect(audit.rows).toEqual([
+      // The moderator approves the two verified claims.
+      { action: 'claim_approved', actor: moderator, notes: { recruiterId: ids['766A8689'] }, day: '2026-10-01' },
+      { action: 'claim_approved', actor: moderator, notes: { recruiterId: ids['52A99B26'] }, day: '2026-10-06' },
+      // Each claimant registers first; the pending claim stops at submitted.
+      { action: 'claim_submitted', actor: personas['rr31-owner-1'], notes: { recruiterId: ids['766A8689'], name: 'Nick Fang', slug: '766A8689' }, day: '2026-09-28' },
+      { action: 'claim_submitted', actor: personas['rr31-owner-2'], notes: { recruiterId: ids['52A99B26'], name: 'Tomas Zhang', slug: '52A99B26' }, day: '2026-10-03' },
+      { action: 'claim_submitted', actor: personas['rr31-owner-3'], notes: { recruiterId: ids['4394AE21'], name: 'Tomas Bhatt', slug: '4394AE21' }, day: '2026-12-21' },
+    ]);
+  });
+
+  it('refuses to apply twice, and the refusal changes nothing', async () => {
+    await applySupplement();
+    const before = await pool.query(`SELECT count(*)::int AS n FROM rr8_reviews`);
+    await expect(applySupplement()).rejects.toThrow('the RR-31 fixture supplement is already applied');
+    const after = await pool.query(`SELECT count(*)::int AS n FROM rr8_reviews`);
+    expect(after.rows[0].n).toBe(before.rows[0].n);
+  });
+
+  it('refuses a database that already holds a Nick Fang listing', async () => {
+    await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('nick fang', 'A1B2C3D4', now(), now())`);
+    await expect(applySupplement()).rejects.toThrow('a Nick Fang listing already exists');
+  });
+
+  it('refuses a database with no moderator to attribute the claim approvals to', async () => {
+    await pool.query(`DELETE FROM users WHERE role = 'moderator'`);
+    await expect(applySupplement()).rejects.toThrow('needs a moderator');
+  });
+
+  it('refuses a database missing its base tables', async () => {
+    // Drop both demo tables: the precheck fires on the missing profiles table, and
+    // demo-schema.sql (plain CREATE TABLE, no IF NOT EXISTS) can only re-apply as a
+    // whole. A multi-statement query is one implicit transaction, so a partial
+    // restore attempt would roll itself back and leave the schema broken.
+    await pool.query('DROP TABLE rr20_demo_profiles, rr20_demo_owner_moderator');
+    try {
+      await expect(applySupplement()).rejects.toThrow('needs the base tables');
+    } finally {
+      // Leave the schema whole for the rest of the file, assertion or not.
+      await pool.query(await readFile(new URL('../demo-schema.sql', import.meta.url), 'utf8'));
+    }
+  });
+
+  it('lands nothing at all when the roster collides mid-flight', async () => {
+    // A slug collision fails the recruiters insert — after the firm insert already
+    // ran — so the whole transaction, firm included, must roll back.
+    await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Someone Else', '766A8689', now(), now())`);
+    // Pin the failure to the slug collision itself: any earlier precheck refusal
+    // (missing base tables, no moderator) would prove nothing about rollback.
+    await expect(applySupplement()).rejects.toThrow(/duplicate key value/i);
+    for (const [sql, args] of [
+      [`SELECT count(*)::int AS n FROM users WHERE email_hmac LIKE 'rr31-%'`, []],
+      [`SELECT count(*)::int AS n FROM rr8_reviews`, []],
+      [`SELECT count(*)::int AS n FROM companies WHERE lower(name) = '5l labs'`, []],
+      [`SELECT count(*)::int AS n FROM recruiters WHERE public_slug = ANY($1)`, [['52A99B26', 'F34D2265', '4394AE21']]],
+    ] as [string, unknown[]][]) {
+      expect((await pool.query(sql, args)).rows[0].n).toBe(0);
+    }
+    // The pre-existing colliding recruiter is untouched.
+    expect((await pool.query(`SELECT count(*)::int AS n FROM recruiters WHERE public_slug = '766A8689'`)).rows[0].n).toBe(1);
+  });
+});
+
+describe('the fixture on the public surfaces (threshold render)', () => {
+  beforeAll(async () => {
+    await cleanBase();
+    await applySupplement();
+  });
+
+  it('publishes Nick Fang in full, with the moderator-approved (No IDP) badge', async () => {
+    const profile = await publicRecruiterProfile('766A8689');
+    expect(profile?.displayName).toBe('Nick Fang');
+    expect(profile?.slug).toBe('766A8689');
+    expect(profile?.count).toBe(6);
+    expect(profile?.average).toBeCloseTo(25 / 6, 10);
+    expect(profile?.dimensions?.expectation_management).toBeCloseTo(25 / 6, 10);
+    expect(profile?.dimensions?.job_match_quality).toBeCloseTo(26 / 6, 10);
+    expect(profile?.dimensions?.professionalism_respect).toBeCloseTo(27 / 6, 10);
+    expect(profile?.dimensions?.responsiveness).toBeCloseTo(29 / 6, 10);
+    expect(profile?.dimensions?.role_clarity).toBeCloseTo(23 / 6, 10);
+    expect(profile?.meta).toMatchObject({ region: 'APAC', verified: true, verification: 'moderator', companyName: '5L Labs' });
+  });
+
+  it('publishes only the chosen category for the LinkedIn-verified sibling', async () => {
+    const profile = await publicRecruiterProfile('52A99B26');
+    expect(profile?.displayName).toBe('Tomas Zhang');
+    expect(profile?.count).toBe(5);
+    expect(profile?.average).toBeCloseTo(22 / 5, 10);
+    expect(profile?.dimensions?.responsiveness).toBeCloseTo(23 / 5, 10);
+    // The cells only two and one reviewers scored stay null — folded into the
+    // quiet not-shown-yet summary, never leaked.
+    for (const dimension of ['expectation_management', 'job_match_quality', 'professionalism_respect', 'role_clarity'])
+      expect(profile?.dimensions?.[dimension]).toBeNull();
+    expect(profile?.meta).toMatchObject({ verified: true, verification: 'linkedin' });
+  });
+
+  it('keeps the below-threshold sibling meta-only on every surface', async () => {
+    const firm = await firmId();
+    const hidden = {
+      slug: 'F34D2265',
+      displayName: 'Elena Bhatt',
+      meta: { region: 'APAC', verified: false, verification: null, companyName: '5L Labs', firmId: firm },
+    };
+    expect(await publicRecruiterProfile('F34D2265')).toEqual(hidden);
+    expect(await publicJson('recruiter', 'F34D2265')).toEqual(hidden);
+    // The sitemap still lists the page: the threshold hides aggregates, not identity.
+    expect((await sitemapEntries()).some(entry => entry.kind === 'recruiter' && entry.key === 'F34D2265')).toBe(true);
+  });
+
+  it('keeps the unrated sibling invisible, its one review still pending', async () => {
+    const firm = await firmId();
+    expect(await publicRecruiterProfile('4394AE21')).toEqual({
+      slug: '4394AE21',
+      displayName: 'Tomas Bhatt',
+      meta: { region: 'APAC', verified: false, verification: null, companyName: '5L Labs', firmId: firm },
+    });
+    const pending = await pool.query(`SELECT r.status FROM rr8_reviews r
+      JOIN rr8_slots s ON s.id = r.slot_id JOIN recruiters x ON x.id = s.recruiter_id WHERE x.public_slug = '4394AE21'`);
+    expect(pending.rows).toEqual([{ status: 'pending' }]);
+  });
+
+  it('rolls 5L Labs up from its published recruiters only', async () => {
+    const profile = await publicFirmProfile(await firmId());
+    expect(profile).toMatchObject({ displayName: '5L Labs' });
+    expect(profile?.count).toBe(6); // distinct contributors across both published siblings
+    expect(profile?.average).toBeCloseTo(47 / 11, 10);
+    // Responsiveness is the one dimension both siblings publish, so the firm cell
+    // spans all eleven reviews; every other cell is Nick Fang's alone, because
+    // Tomas Zhang's pr/rc cells never publish on their own.
+    expect(profile?.dimensions?.responsiveness).toBeCloseTo(52 / 11, 10);
+    expect(profile?.dimensions?.expectation_management).toBeCloseTo(25 / 6, 10);
+    expect(profile?.dimensions?.job_match_quality).toBeCloseTo(26 / 6, 10);
+    expect(profile?.dimensions?.professionalism_respect).toBeCloseTo(27 / 6, 10);
+    expect(profile?.dimensions?.role_clarity).toBeCloseTo(23 / 6, 10);
+  });
+
+  it('renders the directory cards with the same thresholds', async () => {
+    const firm = await firmId();
+    const page = await directoryEntries();
+    expect(page.total).toBe(5); // four recruiters plus the firm
+    const cards = new Map(page.entries.map(entry => [entry.key, entry]));
+
+    const nick = cards.get('766A8689');
+    expect(nick).toMatchObject({ kind: 'recruiter', name: 'Nick Fang', subtitle: '5L Labs', region: 'APAC', size: 'Small company', verified: true, verification: 'moderator' });
+    expect(nick?.average).toBeCloseTo(25 / 6, 10);
+    expect(nick?.count).toBe(6);
+    expect(nick?.topTrait?.dimension).toBe('responsiveness'); // his strongest published cell
+    expect(nick?.topTrait?.average).toBeCloseTo(29 / 6, 10);
+
+    const chosen = cards.get('52A99B26');
+    expect(chosen).toMatchObject({ name: 'Tomas Zhang', verified: true, verification: 'linkedin' });
+    expect(chosen?.average).toBeCloseTo(22 / 5, 10);
+    expect(chosen?.topTrait?.dimension).toBe('responsiveness');
+
+    for (const key of ['F34D2265', '4394AE21']) {
+      expect(cards.get(key)).toMatchObject({ verified: false, verification: null });
+      expect('average' in (cards.get(key) ?? {})).toBe(false);
+    }
+
+    const firmCard = cards.get(String(firm));
+    expect(firmCard).toMatchObject({ kind: 'firm', name: '5L Labs', subtitle: 'Recruiting firm', region: 'APAC', size: 'Small company' });
+    expect(firmCard?.average).toBeCloseTo(47 / 11, 10);
+    expect(firmCard?.count).toBe(6);
+  });
+
+  it('lists the firm roster with published scores only', async () => {
+    const firm = await firmId();
+    const roster = await rosterContext(firm);
+    expect(roster.type).toBe('roster');
+    expect(roster.total).toBe(4);
+    expect(roster.recruiters.map(row => row.slug)).toEqual(['F34D2265', '766A8689', '4394AE21', '52A99B26']);
+    const nick = roster.recruiters.find(row => row.slug === '766A8689');
+    expect(nick?.average).toBeCloseTo(25 / 6, 10);
+    expect(nick?.count).toBe(6);
+    for (const slug of ['F34D2265', '4394AE21'])
+      expect('average' in (roster.recruiters.find(row => row.slug === slug) ?? {})).toBe(false);
+  });
+
+  it('names the firm behind a recruiter with only the published rollup', async () => {
+    const firm = await firmId();
+    const context = await firmContext(firm);
+    expect(context?.type).toBe('firm');
+    expect(context?.name).toBe('5L Labs');
+    expect(context?.count).toBe(6);
+    expect(context?.average).toBeCloseTo(47 / 11, 10);
+  });
+});
+
+describe('the boot helper behind preview-seed and preview-reseed', () => {
+  beforeEach(cleanBase);
+
+  it('applies the fixture once, then skips without touching anything', async () => {
+    const client = await pool.connect();
+    try {
+      await expect(ensureRr31Fixture(client)).resolves.toBe(true);
+      const before = await client.query(`SELECT count(*)::int AS n FROM rr8_reviews`);
+      await expect(ensureRr31Fixture(client)).resolves.toBe(false);
+      const after = await client.query(`SELECT count(*)::int AS n FROM rr8_reviews`);
+      expect(before.rows[0].n).toBe(15);
+      expect(after.rows[0].n).toBe(before.rows[0].n);
+    } finally {
+      client.release();
+    }
+  });
+
+  it('fails closed when the supplement refuses the database', async () => {
+    await pool.query(`DELETE FROM users WHERE role = 'moderator'`);
+    const client = await pool.connect();
+    try {
+      await expect(ensureRr31Fixture(client)).rejects.toThrow('needs a moderator');
+    } finally {
+      client.release();
+    }
+  });
+});

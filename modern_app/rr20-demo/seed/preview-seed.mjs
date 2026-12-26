@@ -13,10 +13,17 @@
 //   - empty database (no rr8 tables)            -> apply, inside one transaction
 //   - this snapshot's marker row already present -> already seeded, skip
 //   - any other schema, or a different marker   -> refuse, boot fails, nothing touched
+//
+// RR-31: the deterministic fixture supplement (rr31-fixture-supplement.sql) rides
+// along on every boot, after the snapshot step on both paths above. It is not part
+// of the snapshot itself — the snapshot stays the provisioner's output — so an
+// already-seeded database picks the fixture up on the first boot after this code
+// deploys, and a preview-reseed.mjs reset restores it through the same step.
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
 import pg from 'pg';
+import { ensureRr31Fixture } from './rr31-fixture.mjs';
 
 const SOURCE_DUMP_SHA256 = '9d0a4efc315ef867f17d66197d9e6579afc85f2c443e0c587f055f7afd09231f';
 const SNAPSHOT_SHA256 = '0ce1905009c6e31ef85c27bf5a24bd93b732516c6f8383b2b6c7f8f137bcc4a6';
@@ -34,6 +41,10 @@ async function main() {
       const counts = await client.query(`SELECT (SELECT count(*) FROM public.rr8_reviews)::int AS reviews,
         (SELECT count(*) FROM public.users)::int AS users`);
       console.log(`preview-seed: already seeded (${counts.rows[0].reviews} reviews, ${counts.rows[0].users} users); nothing to do`);
+      // RR-31: an already-seeded database still owes itself the deterministic
+      // fixture; it applies here on the first boot after this code deploys, and
+      // skips in one query on every boot after.
+      await ensureRr31Fixture(client);
       return;
     }
     if (state.rows[0].marker || state.rows[0].slots)
@@ -58,6 +69,8 @@ async function main() {
       (SELECT count(*) FROM public.rr8_metrics)::int AS metrics, (SELECT count(*) FROM public.users)::int AS users`);
     const row = counts.rows[0];
     console.log(`preview-seed: applied the synthetic snapshot (${row.reviews} reviews, ${row.metrics} metrics, ${row.users} users)`);
+    // RR-31: the deterministic fixture rides along on a fresh snapshot load too.
+    await ensureRr31Fixture(client);
   } finally {
     await client.end();
   }
