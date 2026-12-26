@@ -27,7 +27,11 @@ npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DAT
 ```
 
 One test suite covers everything (store, demo, tooling); `fileParallelism`
-is off because the files share one disposable database. The RR-20 app seeds its
+is off because the files share one disposable database. That database must be
+provisioned as a test database first: `npm run db:setup` records a test marker
+(`rr_test_marker`) on any `*_test` database, and every destructive test setup
+refuses to run against a database that lacks it — a stray `DATABASE_URL` fails
+closed with that message instead of dropping tables. The RR-20 app seeds its
 own data: `website/provision-demo.sh` provisions a fresh disposable store and
 converts the approved synthetic dump (`website/README.md`).
 

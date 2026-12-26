@@ -1,12 +1,13 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertRecruiter, pool, resetDb } from '../src/test/db';
+import { dropTestTables } from '../src/test/db-guard';
 import { anonymousListing } from './reviews';
 
 let recruiter: number;
 const SOURCE_SHA = '9d0a4efc315ef867f17d66197d9e6579afc85f2c443e0c587f055f7afd09231f';
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens, rr8_conversion CASCADE');
+  await dropTestTables(pool, { extra: ['rr8_conversion'] });
   await pool.query(await readFile(new URL('./schema.sql', import.meta.url), 'utf8'));
 });
 beforeEach(async () => {

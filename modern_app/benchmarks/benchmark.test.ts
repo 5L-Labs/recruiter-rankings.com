@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
+import { dropTestTables } from '../src/test/db-guard';
 import { moderate, submit, type Actor } from '../reviews/reviews';
 import { quarantine } from '../reviews/quarantine';
 import {
@@ -88,7 +89,7 @@ function syntheticCell(region: string, size: string, contributorIds: number[], k
 }
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await dropTestTables(pool);
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
 });
 beforeEach(async () => {

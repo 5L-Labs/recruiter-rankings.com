@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb, insertCompany, insertRecruiter } from '../src/test/db';
+import { dropTestTables } from '../src/test/db-guard';
 import {
   INTAKE_KINDS, INTAKE_LIMIT, INTAKE_GLOBAL_LIMIT, MESSAGE_MAX, CONTACT_MAX, RETENTION_DAYS,
   INTAKE_LIMIT_MODE_ENV, intakeLimitMode, InvalidIntakeLimitModeError,
@@ -16,8 +17,7 @@ import type { SessionUser } from './session';
 // audit facts; and nothing private ever reaches a public surface or a log line.
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr9_intake_events, rr9_request_events, rr9_private_requests, rr9_cleanup_state CASCADE');
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await dropTestTables(pool, { demo: true, rr9: true });
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./rr9-schema.sql', import.meta.url), 'utf8'));

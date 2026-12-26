@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
+import { dropTestTables } from '../src/test/db-guard';
 import { moderate, submit, submitFirm, type Actor } from '../reviews/reviews';
 import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries, firmContext, rosterContext, listingOptions, splitPublishedRows, profileSubtitle } from './listings';
 import { GET as directoryApi } from './app/api/directory/route';
@@ -15,7 +16,7 @@ let moderator: Actor;
 const score = (n: number) => ({ rating: n, dimensions: { responsiveness: n, role_clarity: n } });
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await dropTestTables(pool, { demo: true });
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
 });

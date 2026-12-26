@@ -3,10 +3,11 @@
 import { readFile } from 'node:fs/promises';
 import { beforeAll, expect, it } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
+import { dropTestTables } from '../src/test/db-guard';
 import { collectFingerprint } from './verify-store';
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await dropTestTables(pool);
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   // Whatever earlier files left in the shared test database changes the public
   // surface below; fingerprint an empty store for deterministic assertions.
@@ -36,8 +37,7 @@ it('surfaces an unvalidated constraint and a missing core table as problems', as
     expect(fingerprint.problems).toContain('constraint rr_verify_probe_child_pid_fkey is not validated');
     expect(fingerprint.problems).toContain('missing core table rr8_metrics');
   } finally {
-    await pool.query('DROP TABLE IF EXISTS rr_verify_probe_child, rr_verify_probe CASCADE');
-    await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+    await dropTestTables(pool, { extra: ['rr_verify_probe_child', 'rr_verify_probe'] });
     await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   }
   expect((await collectFingerprint()).problems).toEqual([]);

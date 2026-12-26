@@ -1,11 +1,16 @@
 import pool from '@/lib/db';
+import { assertTestDatabaseUrl, guardDestructiveSetup, type TestExecutor } from './db-guard';
 
-if (!/_test(\?|$)/.test(process.env.DATABASE_URL ?? '')) {
-  throw new Error('Tests truncate tables; DATABASE_URL must point at a *_test database.');
-}
+// First line of defense, at import time: the URL must name a *_test database.
+// guardDestructiveSetup (same module) adds the server-side name and marker
+// checks that every destructive setup runs before touching anything.
+assertTestDatabaseUrl(process.env.DATABASE_URL);
 
-export async function resetDb() {
-  await pool.query(
+// Truncate the legacy tables. Always gated: a probe pool pointed at a database
+// without the test marker refuses before a single row goes away.
+export async function resetDb(executor: TestExecutor = pool) {
+  await guardDestructiveSetup(executor);
+  await executor.query(
     `TRUNCATE takedown_requests, review_metrics, experiences, interactions, recruiters, companies, users
      RESTART IDENTITY CASCADE`
   );

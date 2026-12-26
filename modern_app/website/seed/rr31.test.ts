@@ -29,6 +29,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import pg from 'pg';
 import { pool, resetDb } from '../../src/test/db';
+import { dropTestTables } from '../../src/test/db-guard';
 import { buildSupplementSql, drawNames, fixtureRecruiters, slugFor } from './rr31-generate.mjs';
 import { ensureRr31Fixture } from './rr31-fixture.mjs';
 import {
@@ -54,7 +55,7 @@ const ROSTER = [
 const SLUGS = ROSTER.map(row => row.slug);
 
 beforeAll(async () => {
-  await pool.query('DROP TABLE IF EXISTS rr20_demo_owner_moderator, rr20_demo_profiles, rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await dropTestTables(pool, { demo: true });
   await pool.query(await readFile(new URL('../../reviews/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('../demo-schema.sql', import.meta.url), 'utf8'));
 });

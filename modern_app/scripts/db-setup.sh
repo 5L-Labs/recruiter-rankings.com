@@ -25,3 +25,13 @@ if [[ "${1:-}" == "--seed" ]]; then
   psql_q -f db/seed.sql
   echo "seed applied"
 fi
+
+# The test marker (RR-33 Tests 3A): the test suite refuses to drop or truncate
+# anything in a database that does not carry it, and this is the only writer —
+# guarded on the connected database's own name, so a URL typo or a proxy can
+# never put a test marker on a database nobody provisioned as a test database.
+if [[ "$(psql_q -c "SELECT right(current_database(), 5) = '_test'")" == "t" ]]; then
+  psql_q -c "CREATE TABLE IF NOT EXISTS rr_test_marker (marker text PRIMARY KEY)"
+  psql_q -c "INSERT INTO rr_test_marker (marker) VALUES ('rr-test-database') ON CONFLICT (marker) DO NOTHING"
+  echo "test marker recorded on $(psql_q -c 'SELECT current_database()')"
+fi

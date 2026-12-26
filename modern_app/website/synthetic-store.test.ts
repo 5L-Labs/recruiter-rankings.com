@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { dropTestTables } from '../src/test/db-guard';
 import pg from 'pg';
 import { APPROVED_SOURCE_SHA256, verifySyntheticStore } from './synthetic-store';
 
@@ -36,12 +37,12 @@ beforeAll(async () => {
   await client.connect();
 });
 afterAll(async () => {
-  await client.query('DROP TABLE IF EXISTS rr8_conversion');
+  await dropTestTables(client, { base: false, extra: ['rr8_conversion'] });
   await client.end();
 });
 
 beforeEach(async () => {
-  await client.query('DROP TABLE IF EXISTS rr8_conversion');
+  await dropTestTables(client, { base: false, extra: ['rr8_conversion'] });
   await client.query(MARKER_TABLE);
   await client.query(
     `INSERT INTO rr8_conversion

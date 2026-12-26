@@ -1,4 +1,5 @@
 import { afterEach, beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { dropTestTables } from '../src/test/db-guard';
 import pg from 'pg';
 import * as cleanupScheduler from './cleanup-scheduler';
 import { register } from './instrumentation';
@@ -60,7 +61,7 @@ async function installApprovedMarker() {
   // Drop first: convert.test.ts legitimately leaves a converted rr8_conversion
   // behind in the shared test database, and CREATE IF NOT EXISTS would then
   // collide with that table's NOT NULL count columns.
-  await markerClient.query('DROP TABLE IF EXISTS rr8_conversion');
+  await dropTestTables(markerClient, { base: false, extra: ['rr8_conversion'] });
   await markerClient.query(MARKER_TABLE);
   await markerClient.query(
     `INSERT INTO rr8_conversion
@@ -78,7 +79,7 @@ beforeAll(async () => {
   await installApprovedMarker();
 });
 afterAll(async () => {
-  await markerClient.query('DROP TABLE IF EXISTS rr8_conversion');
+  await dropTestTables(markerClient, { base: false, extra: ['rr8_conversion'] });
   await markerClient.end();
 });
 

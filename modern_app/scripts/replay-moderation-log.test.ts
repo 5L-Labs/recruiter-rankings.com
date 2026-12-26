@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
 import { insertRecruiter, pool, resetDb } from '../src/test/db';
+import { dropTestTables } from '../src/test/db-guard';
 import { moderate, permanentlyDelete, submit, type Actor } from '../reviews/reviews';
 import { moderateReply, replyTokens, submitReply } from '../reviews/replies';
 import { quarantine, liftQuarantine } from '../reviews/quarantine';
@@ -94,7 +95,7 @@ beforeAll(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'rr11-replay-'));
   // The live store needs the schema too (a standalone run of this file must not
   // depend on other files having applied it).
-  await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
+  await dropTestTables(pool);
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
 }, 120_000);
 
