@@ -136,4 +136,12 @@ keeps its last good build).
 4. CI permissions restricted: the modern-app workflow runs read-only on repository
    contents.
 5. Dependency advisories checked with `npm audit` (registry advisories only; no
-   private source or secrets leave the machine).
+   private source or secrets leave the machine): 18 advisories were reported and
+   15 fixed by the in-range lockfile refresh (zod and the dev-tooling
+   transitives — the eslint stack, vite, browserslist, brace-expansion,
+   minimatch, semver, cross-spawn, js-yaml; no package.json range changed).
+   The remaining 3 sit in the pinned `next` 16.2.9 and its `postcss` and
+   `sharp`: the fix is a framework upgrade past the exact pin, which is an
+   owner decision rather than a lockfile refresh — the only deployed instance
+   is the demo preview, and no production hosting runs this code before the
+   coordinated cutover.
