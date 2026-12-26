@@ -7,7 +7,7 @@ import { collectFingerprint } from './verify-store';
 
 beforeAll(async () => {
   await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
-  await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   // Whatever earlier files left in the shared test database changes the public
   // surface below; fingerprint an empty store for deterministic assertions.
   await resetDb();
@@ -38,7 +38,7 @@ it('surfaces an unvalidated constraint and a missing core table as problems', as
   } finally {
     await pool.query('DROP TABLE IF EXISTS rr_verify_probe_child, rr_verify_probe CASCADE');
     await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
-    await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+    await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   }
   expect((await collectFingerprint()).problems).toEqual([]);
 });

@@ -9,7 +9,7 @@ Open Question - Let Recruiters Rank you (Why not?)
 For detailed architecture, setup, and contribution guidelines, please refer to [AGENTS.md](AGENTS.md).
 
 **Where the code lives**: active development is the Next.js app in `modern_app/`
-(canonical app: `modern_app/rr20-demo/`). The Rails app (`web/`) and Jekyll site
+(canonical app: `modern_app/website/`). The Rails app (`web/`) and Jekyll site
 (`site/`) are legacy and retiring; see `openspec/project.md` → Application Boundaries.
 
 

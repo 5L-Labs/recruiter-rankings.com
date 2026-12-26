@@ -3,15 +3,15 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev rr20-demo",
-    "build": "next build rr20-demo",
-    "start": "next start rr20-demo",
+    "dev": "next dev website",
+    "build": "next build website",
+    "start": "next start website",
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:setup": "bash scripts/db-setup.sh",
-    "cleanup": "tsx scripts/rr20-cleanup-retention.ts",
-    "benchmark-sample": "tsx scripts/rr12-benchmark-sample.ts",
+    "cleanup": "tsx scripts/cleanup-retention.ts",
+    "benchmark-sample": "tsx scripts/benchmark-sample.ts",
     "migrate": "node scripts/migrate.mjs"
   },
   "dependencies": {

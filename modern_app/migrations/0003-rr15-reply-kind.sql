@@ -7,14 +7,14 @@
 --   mischaracterization       — This mischaracterizes what happened
 --   disagree                  — I disagree with this assessment
 --   extenuating_circumstances — There were extenuating circumstances
--- (the public wording lives in rr8/replies.ts REPLY_KIND_LABELS).
+-- (the public wording lives in reviews/replies.ts REPLY_KIND_LABELS).
 --
 -- The backfill covers exactly the six synthetic fixture bodies the seed supplement
--- wrote (rr20-demo/seed/right-of-reply-supplement.sql); any other body refuses, so
+-- wrote (website/seed/right-of-reply-supplement.sql); any other body refuses, so
 -- no real response is ever silently relabeled. Databases with no replies (the
 -- deployed preview among them) backfill zero rows and move on.
 --
--- rr8/schema.sql carries the final shape for fresh installs; this file upgrades
+-- reviews/schema.sql carries the final shape for fresh installs; this file upgrades
 -- databases seeded from an older snapshot.
 --
 -- verify: SELECT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'rr8_replies' AND column_name = 'kind') AND NOT EXISTS (SELECT 1 FROM information_schema.columns WHERE table_name = 'rr8_replies' AND column_name = 'body')

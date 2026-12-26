@@ -2,7 +2,7 @@
 // that was removed or hard-deleted after the backup was taken — and since RR-15
 // every recruiter response that was hidden or removed, too. The store logs all
 // of those mutations (decisions, reply decisions, quarantines including lifts,
-// audit actions, and the permanent_delete tombstones rr8/reviews.ts writes), and
+// audit actions, and the permanent_delete tombstones reviews/reviews.ts writes), and
 // capture-moderation-log ships the post-backup delta off-box. This command
 // applies such a capture to a restored database in one transaction, in four steps:
 //   1. the captured log rows are inserted verbatim (original ids and timestamps),

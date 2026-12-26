@@ -15,9 +15,9 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
 import { insertRecruiter, pool, resetDb } from '../src/test/db';
-import { moderate, permanentlyDelete, submit, type Actor } from '../rr8/reviews';
-import { moderateReply, replyTokens, submitReply } from '../rr8/replies';
-import { quarantine, liftQuarantine } from '../rr8/quarantine';
+import { moderate, permanentlyDelete, submit, type Actor } from '../reviews/reviews';
+import { moderateReply, replyTokens, submitReply } from '../reviews/replies';
+import { quarantine, liftQuarantine } from '../reviews/quarantine';
 import { replaySha256 } from './replay-moderation-log';
 import type { ModerationLogCapture } from './capture-moderation-log';
 
@@ -89,13 +89,13 @@ beforeAll(async () => {
   await restorePool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text);
     CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text);
     CREATE TABLE companies (id bigint PRIMARY KEY, name text)`);
-  await restorePool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await restorePool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   await restorePool.query(RESTORE_STATE);
   tempDir = await mkdtemp(join(tmpdir(), 'rr11-replay-'));
   // The live store needs the schema too (a standalone run of this file must not
   // depend on other files having applied it).
   await pool.query('DROP TABLE IF EXISTS rr8_submissions, rr8_moderation_decisions, rr8_metrics, rr8_reviews, rr8_slots, rr8_audit_actions, rr8_quarantines, rr8_import_batches, rr8_replies, rr8_reply_decisions, rr8_reply_tokens CASCADE');
-  await pool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
 }, 120_000);
 
 afterAll(async () => {
@@ -288,7 +288,7 @@ it('replays a pre-backup quarantine that was lifted after the backup, and gates 
         CREATE TABLE profile_claims (id bigserial PRIMARY KEY, recruiter_id bigint NOT NULL, user_id bigint NOT NULL,
           verification_method text NOT NULL, verified_at timestamptz, revoked_at timestamptz,
           created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
-      await liftPool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+      await liftPool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
       await liftPool.query(`INSERT INTO users (id, email_hmac, role) VALUES
         (1, 'rr8-lift-1', 'candidate'), (2, 'rr8-lift-2', 'candidate'), (3, 'rr8-lift-3', 'candidate'),
         (4, 'rr8-lift-4', 'candidate'), (5, 'rr8-lift-5', 'candidate'), (6, 'rr8-lift-6', 'candidate'),
@@ -437,7 +437,7 @@ it('keeps a pre-backup re-approval made under a still-active quarantine, replayi
       await reapprovePool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
       await reapprovePool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
         CREATE TABLE companies (id bigint PRIMARY KEY, name text)`);
-      await reapprovePool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+      await reapprovePool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
       await reapprovePool.query(`INSERT INTO users (id, email_hmac, role) VALUES
         (1, 'rr8-reapprove-1', 'candidate'), (2, 'rr8-reapprove-2', 'candidate'), (3, 'rr8-reapprove-3', 'candidate'),
         (4, 'rr8-reapprove-4', 'candidate'), (5, 'rr8-reapprove-5', 'candidate'), (6, 'rr8-reapprove-6', 'candidate'),
@@ -623,7 +623,7 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
       CREATE TABLE profile_claims (id bigserial PRIMARY KEY, recruiter_id bigint NOT NULL, user_id bigint NOT NULL,
         verification_method text NOT NULL, verified_at timestamptz, revoked_at timestamptz,
         created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now())`);
-    await mirrorPool.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+    await mirrorPool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
     await mirrorPool.query(REPLY_MIRROR);
     return { url, mirrorPool };
   };

@@ -1,7 +1,7 @@
 # Migrations
 
 Numbered forward-only SQL migrations for databases the synthetic preview already
-runs on. Fresh installs never use this directory: `rr20-demo/seed/preview-seed.mjs`
+runs on. Fresh installs never use this directory: `website/seed/preview-seed.mjs`
 applies the current snapshot, whose schema already includes every migration — run
 `node scripts/migrate.mjs --baseline` once after seeding to record that.
 

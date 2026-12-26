@@ -3,7 +3,7 @@
 --
 -- Why replies reference exactly one review: moderation must judge a reply against
 -- the feedback it answers, so the parent link is internal (never rendered: see
--- rr8/replies.ts publishedReplies — individual reviews are not public, so
+-- reviews/replies.ts publishedReplies — individual reviews are not public, so
 -- approved replies render profile-level as the recruiter's own statement).
 --
 -- rr8_reply_decisions deliberately has no FK on reply_id, mirroring
@@ -11,7 +11,7 @@
 -- permanent delete of the parent review cascades the reply away (ON DELETE
 -- CASCADE) while every decision ever made about it stays queryable.
 --
--- rr8/schema.sql carries the same DDL for fresh installs (the snapshot there is
+-- reviews/schema.sql carries the same DDL for fresh installs (the snapshot there is
 -- authoritative); this file only upgrades databases seeded from an older
 -- snapshot.
 --

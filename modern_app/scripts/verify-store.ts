@@ -14,9 +14,9 @@
 import { createHash } from 'node:crypto';
 import { writeFile } from 'node:fs/promises';
 import pool from '../src/lib/db';
-import { anonymousFirmListing, anonymousListing, eligibleAggregates } from '../rr8/reviews';
-import { quarterlyTrend } from '../rr8/trends';
-import { publishedReplies } from '../rr8/replies';
+import { anonymousFirmListing, anonymousListing, eligibleAggregates } from '../reviews/reviews';
+import { quarterlyTrend } from '../reviews/trends';
+import { publishedReplies } from '../reviews/replies';
 
 const CORE_TABLES = ['rr8_slots', 'rr8_reviews', 'rr8_metrics', 'rr8_submissions',
   'rr8_moderation_decisions', 'rr8_reply_decisions', 'rr8_replies', 'rr8_reply_tokens',

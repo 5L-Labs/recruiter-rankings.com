@@ -24,7 +24,7 @@ DATABASE_URL=<database> npm run migrate -- --dir <dir>  # migrations live elsewh
 ```
 
 - **Fresh installs**: after seeding the preview snapshot
-  (`rr20-demo/seed/preview-seed.mjs`), bring the ledger to head with
+  (`website/seed/preview-seed.mjs`), bring the ledger to head with
   `DATABASE_URL=<database> npm run migrate -- --baseline` followed by a plain
   `npm run migrate`. The two commands compose fail-closed on any snapshot state:
   the committed snapshot was last regenerated before migrations `0002`–`0007`
@@ -206,8 +206,8 @@ the deletion replay, duplicate refusal and tamper refusal.
 Rehearsed end to end on disposable local PostgreSQL 17 databases with a throwaway
 gpg key and the synthetic seed only (never a real or shared database). Every step
 below ran through the commands in §1–§4, plus a mutation driver that performs the
-post-backup moderation through the store's public API (`rr8/reviews.ts`,
-`rr8/quarantine.ts`).
+post-backup moderation through the store's public API (`reviews/reviews.ts`,
+`reviews/quarantine.ts`).
 
 | Step | Result |
 |------|--------|

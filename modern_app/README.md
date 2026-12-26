@@ -1,7 +1,7 @@
 # modern_app (Next.js rewrite)
 
 The Next.js rewrite of the Rails + Jekyll app in `web/` and `site/`. The
-canonical application is the RR-20 demo (`rr20-demo/`): the whole synthetic
+canonical application is the RR-20 demo (`website/`): the whole synthetic
 workflow on the RR-8 review store. The older Next foundation, the RR-10
 previews and the RR-14 experiment were retired by the RR-33 consolidation —
 `docs/CONSOLIDATION.md` records what went where and what a cutover needs.
@@ -11,9 +11,9 @@ See `openspec/project.md` → Application Boundaries for the full map.
 
 | Path | What it is |
 |---|---|
-| `rr20-demo/` | **Canonical app** — the RR-20 synthetic end-to-end demo (separate Next build; see `rr20-demo/README.md`) |
-| `rr8/` | RR-8 review store: schema, store code and tests (the store `rr20-demo` runs on) |
-| `rr12/` | Kept benchmark data |
+| `website/` | **Canonical app** — the RR-20 synthetic end-to-end demo (separate Next build; see `website/README.md`) |
+| `reviews/` | RR-8 review store: schema, store code and tests (the store `website` runs on) |
+| `benchmarks/` | RR-12 benchmark: disclosure-safe sample data, methodology and renderer |
 | `src/` | Shared helpers: the `pg` pool (`src/lib/db.ts`) and test helpers (`src/test/db.ts`) |
 | `db/`, `migrations/`, `scripts/`, `docs/` | Schema baseline, store migrations, tooling, runbooks |
 
@@ -28,8 +28,8 @@ npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DAT
 
 One test suite covers everything (store, demo, tooling); `fileParallelism`
 is off because the files share one disposable database. The RR-20 app seeds its
-own data: `rr20-demo/provision-demo.sh` provisions a fresh disposable store and
-converts the approved synthetic dump (`rr20-demo/README.md`).
+own data: `website/provision-demo.sh` provisions a fresh disposable store and
+converts the approved synthetic dump (`website/README.md`).
 
 ## Docs
 

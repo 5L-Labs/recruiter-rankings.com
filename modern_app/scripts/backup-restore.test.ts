@@ -96,7 +96,7 @@ beforeAll(async () => {
   const client = new pg.Client({ connectionString: dbUrl(dbName) });
   await client.connect();
   await client.query(LEGACY);
-  await client.query(await readFile(new URL('../rr8/schema.sql', import.meta.url), 'utf8'));
+  await client.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   await client.query(SEED);
   await client.end();
 

@@ -20,6 +20,8 @@ in Git history at the commit that removed it.
 | `modern_app/rr20-demo/` | `modern_app/website/` | The sole active Next target (RR-20 → RR-32 site) |
 | `modern_app/rr8/` | `modern_app/reviews/` | The review store: schema, reviews, bulk import, quarantine, replies, categories |
 | `modern_app/rr12/` | `modern_app/benchmarks/` | The sampling benchmark (RR-12) |
+| `modern_app/scripts/rr20-cleanup-retention.ts` | `modern_app/scripts/cleanup-retention.ts` | Retention cleanup command (`npm run cleanup`) |
+| `modern_app/scripts/rr12-benchmark-sample.ts` | `modern_app/scripts/benchmark-sample.ts` | Benchmark sample generator (`npm run benchmark-sample`) |
 
 Unchanged in place: `src/lib/db.ts` and `src/test/db.ts` (shared helpers), `db/`
 (schema and seed), `migrations/` (files `0001`–`0007` and the `rr_schema_migrations`
@@ -88,11 +90,15 @@ runs, today:
 - Start: `cd modern_app && node rr20-demo/seed/preview-seed.mjs && NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next start rr20-demo --hostname 0.0.0.0 --port "$PORT"`
 
 After this consolidation the directory is `website`, so the cutover must change both
-commands (`rr20-demo` → `website`, three occurrences) in the same window the
-consolidated tree lands on the preview branch. Until then the branch must not be
-fast-forwarded to the consolidated tree: with the old commands it would fail to build
-(a failed build, not a broken deployment — the running service keeps its last good
-build).
+service commands to:
+
+- Build: `cd modern_app && npm ci --no-audit --no-fund && NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next build website`
+- Start: `cd modern_app && node website/seed/preview-seed.mjs && NEXT_TELEMETRY_DISABLED=1 ./node_modules/.bin/next start website --hostname 0.0.0.0 --port "$PORT"`
+
+in the same window the consolidated tree lands on the preview branch. Until then the
+branch must not be fast-forwarded to the consolidated tree: with the old commands it
+would fail to build (a failed build, not a broken deployment — the running service
+keeps its last good build).
 
 ## Compatibility kept
 
@@ -108,7 +114,8 @@ build).
   `rr8_quarantines`, `rr8_conversion`, `rr20_demo_profiles`,
   `rr20_demo_owner_moderator`, `rr_restore_pending`, `rr_schema_migrations`;
   migration filenames `0001`–`0007`; the session cookie `rr20_demo_session`; the
-  committed seed snapshot and supplements.
+  committed seed snapshot and supplements; the benchmark sample artifact filenames
+  (`rr12-benchmark-sample.csv`, `rr12-benchmark-summary.md`).
 - **Rails/Jekyll untouched:** the legacy app, its workflows and operational files are
   unchanged and keep serving production until the coordinated cutover.
 

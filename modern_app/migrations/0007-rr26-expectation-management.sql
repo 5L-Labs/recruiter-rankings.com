@@ -1,7 +1,7 @@
 -- 0007 — RR-26: 'Timeline management' becomes 'Expectation management'.
 --
 -- The feedback categories were cut to five, read from one editable list
--- (rr8/categories.json): expectation_management, job_match_quality,
+-- (reviews/categories.json): expectation_management, job_match_quality,
 -- professionalism_respect, responsiveness, role_clarity. The old
 -- timeline_management was renamed rather than dropped, so its history keeps
 -- counting: every rr8_metrics row for it moves to the new key in place.
@@ -18,7 +18,7 @@
 -- pre-check below turns that into a clear refusal instead: resolve the rows
 -- first — keep the pre-existing timeline_management score — then re-run.
 --
--- The head seed (rr20-demo/seed-supplement.sql and the quarterly-trend
+-- The head seed (website/seed-supplement.sql and the quarterly-trend
 -- supplement) already writes expectation_management directly, and the
 -- committed preview snapshot still carries timeline_management under its old
 -- name, so a snapshot-seeded database reaches the five-key world only through

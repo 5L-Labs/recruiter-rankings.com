@@ -6,8 +6,8 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # modern_app (Next.js rewrite)
 
-Replaces the Rails + Jekyll app in `web/` and `site/`. The canonical app is `rr20-demo/`
-(the RR-20 synthetic end-to-end demo) on the RR-8 review store (`rr8/`); `src/` holds the
+Replaces the Rails + Jekyll app in `web/` and `site/`. The canonical app is `website/`
+(the RR-20 synthetic end-to-end demo) on the RR-8 review store (`reviews/`); `src/` holds the
 shared database/test helpers. The older Next foundation, the RR-10 previews and the RR-14
 experiment were retired by the RR-33 consolidation — `docs/CONSOLIDATION.md` records what
 went and where it still lives in Git history.
@@ -23,8 +23,8 @@ npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DAT
 
 In an Amp orb, `.agents/setup` installs PostgreSQL, creates `rr_dev` (seeded baseline)
 and `rr_test`, and writes `.env.local`. The app itself only boots against a store
-provisioned from the approved synthetic dump (`rr20-demo/provision-demo.sh`) with a
-sign-in mode configured — the documented service commands are in `rr20-demo/README.md`.
+provisioned from the approved synthetic dump (`website/provision-demo.sh`) with a
+sign-in mode configured — the documented service commands are in `website/README.md`.
 
 ## Data rules
 
@@ -33,7 +33,7 @@ sign-in mode configured — the documented service commands are in `rr20-demo/RE
   migrations. When `web/db/schema.rb` changes, regenerate it with `rails db:schema:load`
   then `pg_dump --schema-only --no-owner --no-privileges` (see the file header).
 - Ratings stay hidden until a target has five distinct approved contributors; the store
-  (`rr8/`) enforces the threshold and public pages never query around it.
+  (`reviews/`) enforces the threshold and public pages never query around it.
 - No public free text: reviews are structured taps, recruiter responses are fixed
   phrases, and intake messages are private, purgeable content.
 - Never trust user identity from form fields: sessions resolve server-side, roles are

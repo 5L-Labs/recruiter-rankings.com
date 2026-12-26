@@ -5,14 +5,14 @@ import nextTs from "eslint-config-next/typescript";
 const eslintConfig = defineConfig([
   ...nextVitals,
   ...nextTs,
-  // The only Next app since RR-33 retired the root foundation lives in rr20-demo/;
+  // The only Next app since RR-33 retired the root foundation lives in website/;
   // rootDir points the plugin's rules (and its pages-directory probe) there.
-  { settings: { next: { rootDir: ['rr20-demo/'] } } },
+  { settings: { next: { rootDir: ['website/'] } } },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:
     ".next/**",
-    "rr20-demo/.next/**",
+    "website/.next/**",
     "out/**",
     "build/**",
     "next-env.d.ts",

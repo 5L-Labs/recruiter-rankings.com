@@ -75,7 +75,7 @@ This project uses the OpenSpec change management system for structured feature d
 
 ### Repository Structure
 
-- `modern_app/` — Next.js rewrite: the active development target (canonical app `modern_app/rr20-demo/`, the RR-20 synthetic site); commands in `modern_app/AGENTS.md`
+- `modern_app/` — Next.js rewrite: the active development target (canonical app `modern_app/website/`, the RR-20 synthetic site); commands in `modern_app/AGENTS.md`
 - `web/` — Ruby on Rails application (legacy, retiring — workflow and schema reference only)
 - `site/` — Jekyll static site (legacy, retiring; builds to `web/public/`)
 - `openspec/` — Project specs and change management
