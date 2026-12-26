@@ -136,7 +136,10 @@ describe('threshold on every public surface', () => {
       VALUES ($1, $2, 'li', NULL, now(), now(), now())`, [candidates[0].userId, rid]);
     expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: false, verification: null });
     await pool.query('UPDATE recruiters SET verified_at = now() WHERE id = $1', [rid]);
-    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: true, verification: null });
+    // The stale marker alone must not flip the flag either (RR-33): verified
+    // follows the same active evidence as the badge, and with a claim row
+    // present the marker is not independent evidence.
+    expect((await publicRecruiterProfile(SLUG))?.meta).toMatchObject({ verified: false, verification: null });
   });
 });
 

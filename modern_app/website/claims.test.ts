@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { registerRecruiterListing, decideClaim, pendingClaims, REGIONS } from './claims';
-import { publicRecruiterProfile } from './listings';
+import { publicRecruiterProfile, directoryEntries } from './listings';
 import type { SessionUser } from './session';
 
 let user: (id: number, role: string) => SessionUser;
@@ -126,6 +126,23 @@ describe('RR-7 ownership approval', () => {
     await decideClaim(moderator, claimId, 'approve');
     expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: true, verification: 'moderator' });
     await pool.query('UPDATE profile_claims SET revoked_at = now() WHERE id = $1', [claimId]);
-    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: true, verification: null });
+    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: false, verification: null });
+  });
+
+  it('a legacy verified_at marker cannot verify a listing once any claim exists', async () => {
+    // The RR-33 audit fix: the verified flag now derives from the same active
+    // evidence as the badge, not from the recruiters.verified_at marker. A
+    // recruiter imported with the legacy LinkedIn marker whose ownership claim
+    // is then rejected stays unverified everywhere — the marker is no longer
+    // independent evidence once the claims system has seen the listing, so
+    // the JSON flag and the directory flag read false, matching the absent
+    // badge. Without the fix both read true off the stale marker.
+    const { slug, claimId } = await registerRecruiterListing(registration());
+    await pool.query('UPDATE recruiters SET verified_at = now() WHERE public_slug = $1', [slug]);
+    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: false, verification: null });
+    expect((await directoryEntries()).entries.find(entry => entry.key === slug)).toMatchObject({ verified: false });
+    await decideClaim(moderator, claimId, 'reject');
+    expect((await publicRecruiterProfile(slug))?.meta).toMatchObject({ verified: false, verification: null });
+    expect((await directoryEntries()).entries.find(entry => entry.key === slug)).toMatchObject({ verified: false });
   });
 });

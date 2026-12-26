@@ -13,7 +13,7 @@ export type DirectoryEntry = {
   subtitle: string;            // company for recruiters, 'Recruiting firm' for firms
   region?: string;             // recruiter's region, or the firm's own region
   size?: string;               // the firm's size bucket (the recruiter's company, or the firm itself)
-  verified: boolean;           // moderators approved the ownership claim
+  verified: boolean;           // active evidence of ownership — same basis as the badge (see VERIFICATION_BASIS)
   // How that approval was obtained (RR-15 follow-up): 'linkedin' — the current
   // approved claim came through a real Clerk sign-in (LinkedIn identity), or the
   // listing predates claims entirely and only the legacy LinkedIn-verified
@@ -36,7 +36,9 @@ export type DirectoryEntry = {
 // so once any claim row exists it is no longer independent evidence — a
 // rejected or DB-level-revoked claim leaves the listing unverified rather than
 // upgrading it back to the LinkedIn label (audit finding). With neither the
-// listing is simply unverified.
+// listing is simply unverified. The `verified` boolean is derived from this
+// same basis (RR-33), so a stale legacy marker can never mark a listing
+// verified on its own — the flag and the badge can never disagree.
 const VERIFICATION_BASIS = `CASE
   WHEN EXISTS (SELECT 1 FROM profile_claims pc
     WHERE pc.recruiter_id = r.id AND pc.verified_at IS NOT NULL AND pc.revoked_at IS NULL
@@ -120,7 +122,7 @@ export async function directoryEntries(filters: DirectoryFilters = {}, page = 1)
   for (const aggregate of aggregateList)
     aggregates.set(`${aggregate.kind}:${aggregate.id}`, aggregate);
   const matched = `SELECT 'recruiter' AS kind, r.public_slug AS key, r.name, COALESCE(c.name, 'Independent recruiter') AS subtitle,
-      r.region, c.size_bucket AS size, (r.verified_at IS NOT NULL) AS verified, r.id::int AS id,
+      r.region, c.size_bucket AS size, (${VERIFICATION_BASIS}) IS NOT NULL AS verified, r.id::int AS id,
       ${VERIFICATION_BASIS} AS verification
     FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id
     WHERE r.public_slug IS NOT NULL
@@ -190,7 +192,7 @@ export type ProfileMeta = {
   firmId?: number;
 };
 async function recruiterMeta(slug: string): Promise<ProfileMeta | null> {
-  const { rows } = await pool.query(`SELECT r.region, (r.verified_at IS NOT NULL) AS verified,
+  const { rows } = await pool.query(`SELECT r.region, (${VERIFICATION_BASIS}) IS NOT NULL AS verified,
       ${VERIFICATION_BASIS} AS verification, c.name AS company_name, c.id::int AS firm_id
     FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id WHERE r.public_slug = $1`, [slug]);
   if (!rows[0]) return null;
