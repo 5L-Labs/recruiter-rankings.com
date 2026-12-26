@@ -18,6 +18,11 @@ jobs:
   test:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
+    # RR-33: this job only reads the checkout (lint, tests and a build with no
+    # database and no sign-in env), so pin the token to that — GitHub's default
+    # grant is broader.
+    permissions:
+      contents: read
     defaults:
       run:
         working-directory: modern_app
