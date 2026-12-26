@@ -14,6 +14,11 @@ import { PREVIEW_DEMO_AUTH_ENV, previewDemoAuthEnabled } from './preview-auth';
 // RR-23 also starts the in-app retention cleanup here, after every configuration check
 // has passed (below): the web service itself runs the no-traffic purge on a throttle,
 // because external schedulers and Render cron jobs are ruled out.
+// RR-33: with the demo personas enabled, the connected store is verified before anything
+// else starts — cleanup included — against the approved synthetic conversion marker (the
+// same contract the preview seed verifies on every boot). A store without the marker, with
+// a foreign marker, or unreachable fails startup closed (the Node server refuses to boot);
+// Clerk-only operation is exempt and never consults the marker.
 export async function register() {
   if (process.env.NEXT_PHASE === 'phase-production-build') return;
   const production = process.env.NODE_ENV === 'production';
@@ -41,6 +46,21 @@ export async function register() {
     throw new Error(production ? 'Production requires DATABASE_URL' : 'A sign-in mode requires a disposable DATABASE_URL');
   if (production && clerk && !process.env.CLERK_OWNER_USER_ID)
     console.warn('CLERK_OWNER_USER_ID is not set: moderation stays closed until the owner Clerk user id is configured');
+
+  // RR-33: the demo personas walk the synthetic workflow, so demo-enabled startup
+  // verifies the connected store before the first cleanup run or any write path
+  // can start. Fail closed on a missing, foreign or unreachable marker (the same
+  // contract seed/preview-seed.mjs verifies on every boot); Clerk-only operation
+  // never reaches this check. Like the cleanup import below, the store check is
+  // dynamic and behind the runtime define, because synthetic-store pulls in 'pg',
+  // which the Edge runtime cannot load (NEXT_RUNTIME is a build-time define, so
+  // the Edge bundle drops this branch and its import entirely).
+  if (demo && process.env.NEXT_RUNTIME === 'nodejs') {
+    const { verifySyntheticStore } = await import('./synthetic-store');
+    const store = await verifySyntheticStore(process.env.DATABASE_URL);
+    if (!store.ok)
+      throw new Error(`RR20_DEMO_AUTH=enabled requires the approved synthetic store: ${store.reason}`);
+  }
 
   // RR-23: start the in-app throttled retention cleanup once every configuration check
   // has passed, so a misconfigured deployment never even starts a timer. Under Vitest,

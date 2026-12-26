@@ -1,13 +1,20 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import pg from 'pg';
 import * as cleanupScheduler from './cleanup-scheduler';
 import { register } from './instrumentation';
 import { INTAKE_LIMIT_MODE_ENV } from './intake-limit-mode';
+import { APPROVED_SOURCE_SHA256 } from './synthetic-store';
 
 // RR-7/RR-10 startup guard: the two sign-in paths coexist. Production accepts real Clerk,
 // and the demo personas only behind RR20_PREVIEW_DEMO_AUTH plus the declared preview
 // origin (RR-23); development accepts either path or both, never neither. Production
 // still refuses the demo path on the strength of Clerk keys alone, and always needs
 // its database.
+//
+// RR-33: demo-enabled startup additionally verifies the connected store carries the
+// approved synthetic conversion marker (synthetic-store.ts) before the cleanup can
+// start. These tests run against the shared disposable test database, so this file
+// installs the marker itself and the gate cases below mutate it per check.
 
 const REAL_DATABASE_URL = process.env.DATABASE_URL;
 
@@ -29,6 +36,51 @@ function enableClerk() {
   process.env.CLERK_PUBLISHABLE_KEY = 'pk_test_rr7_slice';
   process.env.CLERK_SECRET_KEY = 'sk_test_rr7_slice';
 }
+
+// The marker table the gate reads, in the exact shape rr8/convert.sql creates it.
+// The gate only reads source_sha256, but the contract row also records the
+// conversion counts (CONVERSION-MANIFEST.md), so the fixture carries the real
+// recorded values and stays interchangeable with a genuinely converted store.
+const MARKER_TABLE = `
+  CREATE TABLE rr8_conversion (
+    id integer PRIMARY KEY DEFAULT 1 CHECK (id = 1),
+    source_sha256 character varying(64) NOT NULL CHECK (source_sha256 ~ '^[0-9a-f]{64}$'),
+    converted_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+    legacy_reviews integer NOT NULL,
+    kept_reviews integer NOT NULL,
+    deduped_reviews integer NOT NULL,
+    approved_reviews integer NOT NULL,
+    pending_reviews integer NOT NULL,
+    metrics_kept integer NOT NULL
+  )`;
+
+const MARKER_ROW = [APPROVED_SOURCE_SHA256, 166, 160, 6, 153, 7, 370];
+
+async function installApprovedMarker() {
+  // Drop first: convert.test.ts legitimately leaves a converted rr8_conversion
+  // behind in the shared test database, and CREATE IF NOT EXISTS would then
+  // collide with that table's NOT NULL count columns.
+  await markerClient.query('DROP TABLE IF EXISTS rr8_conversion');
+  await markerClient.query(MARKER_TABLE);
+  await markerClient.query(
+    `INSERT INTO rr8_conversion
+       (source_sha256, legacy_reviews, kept_reviews, deduped_reviews, approved_reviews, pending_reviews, metrics_kept)
+     VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+    MARKER_ROW,
+  );
+}
+
+let markerClient: pg.Client;
+
+beforeAll(async () => {
+  markerClient = new pg.Client({ connectionString: REAL_DATABASE_URL });
+  await markerClient.connect();
+  await installApprovedMarker();
+});
+afterAll(async () => {
+  await markerClient.query('DROP TABLE IF EXISTS rr8_conversion');
+  await markerClient.end();
+});
 
 beforeEach(clearEnv);
 afterEach(() => { clearEnv(); vi.unstubAllEnvs(); });
@@ -221,5 +273,79 @@ describe('startup guard: in-app cleanup and limit mode (RR-23)', () => {
     } finally {
       start.mockRestore();
     }
+  });
+});
+
+describe('RR-33 synthetic store gate', () => {
+  const enableDemo = () => {
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 's';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+  };
+
+  // The file-level beforeAll installs the approved marker; every case below
+  // mutates it, so restore the approved row (and the table) before each check.
+  beforeEach(() => installApprovedMarker());
+
+  afterEach(() => { delete process.env.NEXT_RUNTIME; });
+
+  // The gate only exists in the Node server (the Edge bundle drops its 'pg'
+  // import — see instrumentation.ts), so these cases declare the Node runtime
+  // exactly like the real one does.
+  it('starts the demo path — and both paths at once — against the approved synthetic store', async () => {
+    process.env.NEXT_RUNTIME = 'nodejs';
+    enableDemo();
+    await expect(register()).resolves.toBeUndefined();
+    enableClerk();
+    await expect(register()).resolves.toBeUndefined();
+  });
+
+  it('refuses demo-enabled startup on a conversion marker from a different snapshot', async () => {
+    process.env.NEXT_RUNTIME = 'nodejs';
+    enableDemo();
+    const foreign = 'c'.repeat(64);
+    await markerClient.query('UPDATE rr8_conversion SET source_sha256 = $1', [foreign]);
+    await expect(register()).rejects.toThrow('requires the approved synthetic store');
+  });
+
+  it('refuses demo-enabled startup on an empty marker table', async () => {
+    process.env.NEXT_RUNTIME = 'nodejs';
+    enableDemo();
+    await markerClient.query('DELETE FROM rr8_conversion');
+    await expect(register()).rejects.toThrow('rr8_conversion has no row');
+  });
+
+  it('refuses demo-enabled startup when the marker table is absent', async () => {
+    process.env.NEXT_RUNTIME = 'nodejs';
+    enableDemo();
+    await markerClient.query('DROP TABLE rr8_conversion');
+    await expect(register()).rejects.toThrow('no rr8_conversion table');
+  });
+
+  it('refuses demo-enabled startup on an unreachable store — and starts no cleanup (fail closed before the purge)', async () => {
+    enableDemo();
+    const start = vi.spyOn(cleanupScheduler, 'startRetentionCleanup').mockReturnValue(() => {});
+    const vitest = process.env.VITEST;
+    delete process.env.VITEST;
+    process.env.NEXT_RUNTIME = 'nodejs';
+    process.env.DATABASE_URL = 'postgres://postgres:postgres@127.0.0.1:1/rr_test';
+    try {
+      await expect(register()).rejects.toThrow('requires the approved synthetic store');
+      expect(start).not.toHaveBeenCalled();
+    } finally {
+      process.env.DATABASE_URL = REAL_DATABASE_URL;
+      if (vitest !== undefined) process.env.VITEST = vitest;
+      start.mockRestore();
+    }
+  });
+
+  it('exempts Clerk-only startup from the marker check, while the demo path refuses the very same store', async () => {
+    await markerClient.query('DROP TABLE rr8_conversion');
+    process.env.NEXT_RUNTIME = 'nodejs';
+    enableClerk();
+    await expect(register()).resolves.toBeUndefined();
+    // The demo personas still require the marker on the identical store.
+    enableDemo();
+    await expect(register()).rejects.toThrow('requires the approved synthetic store');
   });
 });
