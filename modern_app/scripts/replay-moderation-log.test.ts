@@ -16,6 +16,7 @@ import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
 import { insertRecruiter, pool, resetDb } from '../src/test/db';
 import { dropTestTables, guardDestructiveSetup } from '../src/test/db-guard';
+import { endPoolFully } from '../src/test/pool-drain';
 import { moderate, permanentlyDelete, submit, type Actor } from '../reviews/reviews';
 import { moderateReply, replyTokens, submitReply } from '../reviews/replies';
 import { quarantine, liftQuarantine } from '../reviews/quarantine';
@@ -108,7 +109,11 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
-  if (restorePool) await restorePool.end();
+  // Drain before the FORCE drop below: a bare pool.end() resolves before the
+  // client sockets have closed, and the drop would kill a still-live backend
+  // whose FATAL 57P01 comes back as an uncaught pool error (PR #91 CI run
+  // 51944042200: every test passed, the runner still exited 1).
+  if (restorePool) await endPoolFully(restorePool);
   // adminClient exists only if beforeAll passed the gate, so a refusal leaves
   // the cluster untouched instead of throwing on the way out.
   if (adminClient) {
@@ -395,7 +400,9 @@ it('replays a pre-backup quarantine that was lifted after the backup, and gates 
       const gateAfter = await spawnCli(verifyScript, ['--require-replay'], liftUrl);
       expect(gateAfter.stderr).toContain('no problems');
     } finally {
-      await liftPool.end();
+      // Drain before the FORCE drop: endPoolFully waits for the sockets to
+      // actually close so the drop cannot kill a mid-close backend.
+      await endPoolFully(liftPool);
       await adminClient.query('DROP DATABASE IF EXISTS rr_lift_test WITH (FORCE)');
     }
   }, 120_000);
@@ -536,7 +543,9 @@ it('keeps a pre-backup re-approval made under a still-active quarantine, replayi
       expect((await publicNumbers(reapprovePool)).rows).toEqual([{ count: 6, average: 23 / 6 }]);
       expect((await reapprovePool.query('SELECT count(*)::int AS n FROM rr_restore_pending')).rows[0].n).toBe(0);
     } finally {
-      await reapprovePool.end();
+      // Drain before the FORCE drop: endPoolFully waits for the sockets to
+      // actually close so the drop cannot kill a mid-close backend.
+      await endPoolFully(reapprovePool);
       await adminClient.query('DROP DATABASE IF EXISTS rr_reapprove_test WITH (FORCE)');
     }
   }, 120_000);
@@ -693,7 +702,9 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
     const verify = await spawnCli(verifyScript, [], hideUrl);
     expect(verify.stderr).toContain('no problems');
   } finally {
-    await hidePool.end();
+    // Drain before the FORCE drop: endPoolFully waits for the sockets to
+    // actually close so the drop cannot kill a mid-close backend.
+    await endPoolFully(hidePool);
     await adminClient.query('DROP DATABASE IF EXISTS rr_reply_test WITH (FORCE)');
   }
 
@@ -714,7 +725,9 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
     expect((await replyState(v1Pool)).rows)
       .toEqual([{ id: 1, review_id: 1, author_id: 2, status: 'approved' }]);
   } finally {
-    await v1Pool.end();
+    // Drain before the FORCE drop: endPoolFully waits for the sockets to
+    // actually close so the drop cannot kill a mid-close backend.
+    await endPoolFully(v1Pool);
     await adminClient.query('DROP DATABASE IF EXISTS rr_reply_v1_test WITH (FORCE)');
   }
 
@@ -741,7 +754,9 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
       VALUES (2, 2, 'extenuating_circumstances', 'pending') RETURNING id`);
     expect(Number(next.rows[0].id)).toBeGreaterThan(7);
   } finally {
-    await seqPool.end();
+    // Drain before the FORCE drop: endPoolFully waits for the sockets to
+    // actually close so the drop cannot kill a mid-close backend.
+    await endPoolFully(seqPool);
     await adminClient.query('DROP DATABASE IF EXISTS rr_reply_seq_test WITH (FORCE)');
   }
 }, 120_000);

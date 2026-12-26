@@ -14,6 +14,7 @@ import {
   TEST_MARKER_SQL, TEST_MARKER_TABLE, TEST_MARKER_VALUE,
   assertTestDatabaseUrl, dropTestTables, guardAdminDdl, guardDestructiveSetup, isTestDatabaseName,
 } from './db-guard';
+import { endPoolFully } from './pool-drain';
 
 const run = promisify(execFile);
 const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -67,7 +68,11 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const { pool: probe } of probes) await probe.end();
+  // Drain before the FORCE drops below: a bare pool.end() resolves before the
+  // probe sockets have closed, and a drop would kill a still-live backend
+  // whose FATAL 57P01 comes back as an uncaught pool error (PR #91 CI run
+  // 51944042200: every test passed, the runner still exited 1).
+  for (const { pool: probe } of probes) await endPoolFully(probe);
   // adminClient exists only if beforeAll passed the gate, so a refusal leaves
   // the cluster untouched instead of throwing on the way out.
   if (adminClient) {
