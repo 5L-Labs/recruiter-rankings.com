@@ -13,8 +13,7 @@ on the Rails schema) are retained legacy, not a second primary target; see
 | `src/` | Legacy foundation: public surfaces on the Rails schema, Clerk-only sign-in |
 | `rr8/` | RR-8 review store: schema, store code and tests (the store `rr20-demo` runs on) |
 | `rr20-demo/` | **Canonical app** — the RR-20 synthetic end-to-end demo (separate Next build; see `rr20-demo/README.md`) |
-| `rr10-preview/`, `rr10-browser-preview/`, `rr12/` | Kept previews and benchmark data |
-| `experiment/` | RR-14 isolated experiment, kept in the tree as a reference |
+| `rr12/` | Kept benchmark data |
 | `db/`, `migrations/`, `scripts/`, `docs/` | Schema baseline, store migrations, tooling, runbooks |
 
 ## Commands (run from `modern_app/`)
