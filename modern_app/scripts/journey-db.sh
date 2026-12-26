@@ -16,10 +16,13 @@
 #   5. preview-seed.mjs again     — fixture applies now that the store is at head
 #
 # The journey database is its own fixed name: this script never reads
-# DATABASE_URL, so no environment variable can point it at anything else.
-# Connection parameters come from the standard libpq variables (PGHOST, PGPORT,
-# PGUSER, PGPASSWORD), never from the command line — the same rule the other
-# database scripts follow (pg-url-env.sh), so the password stays out of argv.
+# DATABASE_URL, so no environment variable can select a different database.
+# Only the cluster can move, and only through the standard libpq variables
+# (PGHOST, PGPORT, PGUSER, PGPASSWORD), never the command line — the same rule
+# the other database scripts follow (pg-url-env.sh), so the password stays out
+# of argv. The playwright webServer builds its DATABASE_URL from the same
+# variables (playwright.config.ts), so the server and this script always land
+# on the same cluster.
 #
 # Local run (from modern_app/):  npm run journey:db
 # CI (modern-app.yml journey job) runs it against the postgres service.

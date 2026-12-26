@@ -15,7 +15,7 @@ import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
 import { insertRecruiter, pool, resetDb } from '../src/test/db';
-import { dropTestTables } from '../src/test/db-guard';
+import { dropTestTables, guardDestructiveSetup } from '../src/test/db-guard';
 import { moderate, permanentlyDelete, submit, type Actor } from '../reviews/reviews';
 import { moderateReply, replyTokens, submitReply } from '../reviews/replies';
 import { quarantine, liftQuarantine } from '../reviews/quarantine';
@@ -80,6 +80,13 @@ const spawnCli = (script: string, args: string[], databaseUrl: URL) =>
   });
 
 beforeAll(async () => {
+  // The gate goes first (RR-33 Tests 3A): this file administers whole
+  // databases on this cluster — rr_restore_test here, rr_lift_test and
+  // rr_reapprove_test in the cases below — so an unauthorized DATABASE_URL
+  // must refuse before any admin DDL runs. Before the fix this DROP ran
+  // ahead of the first gate check, destroying a pre-existing rr_restore_test
+  // and only then failing.
+  await guardDestructiveSetup(pool);
   adminClient = new pg.Client({ connectionString: adminUrl.toString() });
   await adminClient.connect();
   await adminClient.query('DROP DATABASE IF EXISTS rr_restore_test WITH (FORCE)');
@@ -102,8 +109,12 @@ beforeAll(async () => {
 afterAll(async () => {
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
   if (restorePool) await restorePool.end();
-  await adminClient.query('DROP DATABASE IF EXISTS rr_restore_test WITH (FORCE)');
-  await adminClient.end();
+  // adminClient exists only if beforeAll passed the gate, so a refusal leaves
+  // the cluster untouched instead of throwing on the way out.
+  if (adminClient) {
+    await adminClient.query('DROP DATABASE IF EXISTS rr_restore_test WITH (FORCE)');
+    await adminClient.end();
+  }
   await pool.end();
 }, 60_000);
 

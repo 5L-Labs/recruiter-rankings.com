@@ -10,6 +10,12 @@ import { defineConfig } from '@playwright/test';
 // CI: the modern-app.yml journey job runs the same steps.
 const PORT = Number(process.env.JOURNEY_PORT ?? 31832);
 const BASE_URL = process.env.JOURNEY_BASE_URL ?? `http://localhost:${PORT}`;
+// The journey database is the fixed rr20_journey_test name on the cluster the
+// standard libpq variables name — the same ones scripts/journey-db.sh honors —
+// so CI can point the whole stack at its postgres service through environment
+// alone. User and password are URL-encoded so a credential containing a URL
+// reserved character cannot split the connection URL apart.
+const JOURNEY_DATABASE_URL = `postgres://${encodeURIComponent(process.env.PGUSER ?? 'postgres')}:${encodeURIComponent(process.env.PGPASSWORD ?? 'postgres')}@${process.env.PGHOST ?? 'localhost'}:${process.env.PGPORT ?? '5432'}/rr20_journey_test`;
 
 export default defineConfig({
   testDir: './website/e2e',
@@ -32,7 +38,7 @@ export default defineConfig({
     reuseExistingServer: false,
     env: {
       PORT: String(PORT),
-      DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/rr20_journey_test',
+      DATABASE_URL: JOURNEY_DATABASE_URL,
       RR20_DEMO_AUTH: 'enabled',
       RR20_DEMO_AUTH_SECRET: 'rr-journey-demo-secret',
       RR20_DEMO_MODERATOR_TOKEN: 'rr-journey-owner-token',

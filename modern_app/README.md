@@ -32,7 +32,11 @@ is off because the files share one disposable database. That database must be
 provisioned as a test database first: `npm run db:setup` records a test marker
 (`rr_test_marker`) on any `*_test` database, and every destructive test setup
 refuses to run against a database that lacks it — a stray `DATABASE_URL` fails
-closed with that message instead of dropping tables. The RR-20 app seeds its
+closed with that message instead of dropping tables. The scripts tests manage
+whole databases, so they gate the same way up front (`guardAdminDdl` in
+`src/test/db-guard.ts`): their setups authorize the cluster through its test
+database before any admin DDL runs, and every scratch database they create
+ends in `_test`. The RR-20 app seeds its
 own data: `website/provision-demo.sh` provisions a fresh disposable store and
 converts the approved synthetic dump (`website/README.md`).
 

@@ -2,15 +2,22 @@
 // databases — never rr_test itself, which the suite shares. Every refusal must
 // throw before a single DROP or TRUNCATE executes, so the probe's sentinel rows
 // and schema survive untouched; the suite's own marked rr_test passes.
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { pool, resetDb } from './db';
 import {
   TEST_MARKER_SQL, TEST_MARKER_TABLE, TEST_MARKER_VALUE,
-  assertTestDatabaseUrl, dropTestTables, guardDestructiveSetup, isTestDatabaseName,
+  assertTestDatabaseUrl, dropTestTables, guardAdminDdl, guardDestructiveSetup, isTestDatabaseName,
 } from './db-guard';
 
+const run = promisify(execFile);
+const appRoot = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const vitest = join(appRoot, 'node_modules', 'vitest', 'vitest.mjs');
 const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
 const admin = new URL(testUrl);
 admin.pathname = '/postgres';
@@ -114,4 +121,53 @@ describe('the destructive-setup gate', () => {
     expect(script).toContain(`'${TEST_MARKER_VALUE}'`);
     expect(script).toContain("right(current_database(), 5) = '_test'");
   });
+});
+
+describe('admin-DDL gating (the scripts tests)', () => {
+  it('guardAdminDdl passes the suite database and refuses an unmarked *_test URL', async () => {
+    await expect(guardAdminDdl(testUrl.toString())).resolves.toBeUndefined();
+    const name = `rr_gate_admin_${process.pid}_test`;
+    await createdb(name); // created without the marker: not a provisioned test database
+    await expect(guardAdminDdl(probeUrl(name))).rejects.toThrow(new RegExp(`no ${TEST_MARKER_TABLE} table`));
+  });
+
+  it('makes replay-moderation-log.test.ts refuse before it drops any database', async () => {
+    // The audited blocker, end to end. That file's beforeAll used to run
+    // DROP DATABASE rr_restore_test before its first gate check, so a stray
+    // DATABASE_URL destroyed a pre-existing rr_restore_test and only then
+    // refused. Run the real file as a child process against an unmarked probe
+    // database with a sentinel rr_restore_test already on the cluster: the
+    // gate must refuse in beforeAll, and the sentinel must survive with its
+    // rows intact — not a fresh, empty recreate.
+    const name = `rr_gate_replay_${process.pid}_test`;
+    await createdb(name);
+    await adminClient.query('CREATE DATABASE rr_restore_test');
+    const sentinel = new pg.Client({ connectionString: probeUrl('rr_restore_test') });
+    await sentinel.connect();
+    try {
+      await sentinel.query(`CREATE TABLE keep (value text PRIMARY KEY);
+        INSERT INTO keep VALUES ('pre-existing restore target')`);
+      const cluster = () => adminClient
+        .query(`SELECT datname FROM pg_database WHERE datname LIKE 'rr%' ORDER BY 1`)
+        .then(result => result.rows.map(row => String(row.datname)));
+      const before = await cluster();
+      const failure = await run(process.execPath, [vitest, 'run', 'scripts/replay-moderation-log.test.ts'], {
+        cwd: appRoot,
+        timeout: 120_000,
+        env: { ...process.env, TEST_DATABASE_URL: probeUrl(name), DATABASE_URL: probeUrl(name) },
+      }).catch(error => error);
+      const output = `${failure.stderr}${failure.stdout}`.replace(/\s+/g, ' ');
+      expect(failure.code, output).toBe(1);
+      // The refusal names the probe database, proving the child gated the URL
+      // it was given and not the suite's own rr_test.
+      expect(output).toContain(`the database "${name}" carries no test marker`);
+      // Nothing ran: the sentinel keeps its rows and the cluster neither lost
+      // nor gained a database.
+      expect((await sentinel.query('SELECT count(*)::int AS n FROM keep')).rows[0].n).toBe(1);
+      expect(await cluster()).toEqual(before);
+    } finally {
+      await sentinel.end();
+      await adminClient.query('DROP DATABASE IF EXISTS rr_restore_test WITH (FORCE)');
+    }
+  }, 240_000);
 });

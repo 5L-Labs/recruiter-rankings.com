@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { dropTestTables } from '../src/test/db-guard';
-import { anonymousFirmListing, anonymousListing, edit, eligibleAggregates, moderate, permanentlyDelete, publishedTopTraits, submit, submitFirm, DIMENSIONS, type Actor } from './reviews';
+import { anonymousFirmListing, anonymousListing, edit, eligibleAggregates, moderate, permanentlyDelete, publishedTopTraits, submit, submitFirm, DIMENSIONS, SUBMISSION_LIMIT, type Actor } from './reviews';
 import { quarantine, liftQuarantine } from './quarantine';
 let recruiter: number;
 let candidates: Actor[];
@@ -98,10 +98,13 @@ describe('RR-8 owned review persistence', () => {
   });
   it('serializes same-contributor duplicate races: exactly one review, one limit charge', async () => {
     // RR-14's concurrent-duplicate race, ported to the RR-8 store: two submissions
-    // from one contributor race for the same slot. The user-row lock serializes
-    // them and the slot's unique constraint decides; the loser is refused before
-    // it is charged anything. The recruiter and firm targets race separately —
-    // their slots live in the slot table's different target column.
+    // from one contributor race for the same slot. The slot's unique constraint
+    // decides — ON CONFLICT DO NOTHING admits exactly one insert — and the loser
+    // is refused before it is charged anything. This is not what the users-row
+    // lock serializes (the race stays decided with that lock removed); the
+    // rate-limit race below pins the lock's real job. The recruiter and firm
+    // targets race separately — their slots live in the slot table's different
+    // target column.
     const recruiterRace = await Promise.allSettled([
       submit(candidates[0], recruiter, score(2)),
       submit(candidates[0], recruiter, score(4)),
@@ -129,6 +132,37 @@ describe('RR-8 owned review persistence', () => {
       [firm])).rows[0].n).toBe(1);
     expect((await pool.query('SELECT count(*)::int AS n FROM rr8_submissions WHERE contributor_id = $1',
       [candidates[1].userId])).rows[0].n).toBe(1);
+  });
+  it('serializes the rate-limit charge: one last submission per contributor under concurrency', async () => {
+    // The users-row FOR UPDATE lock's real job: make each contributor's
+    // rolling-limit check and the charge it admits atomic. A fresh contributor
+    // starts one charge below the limit and races two submissions to two
+    // DIFFERENT targets — no slot conflict exists to decide anything, so
+    // without the lock both transactions would read the same count, both pass,
+    // and the contributor would end up charged past the limit. With it, the
+    // second transaction waits for the first to commit, reads the winner's
+    // charge, and is refused before it creates anything.
+    const user = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
+      VALUES ('rr8-rate-race', 'candidate', now(), now()) RETURNING id`);
+    const racer: Actor = { userId: Number(user.rows[0].id), role: 'candidate' };
+    await pool.query('INSERT INTO rr8_submissions (contributor_id) SELECT $1 FROM generate_series(1, $2)',
+      [racer.userId, SUBMISSION_LIMIT - 1]);
+    const otherTarget = await insertRecruiter({ name: 'Rate Race Other', slug: 'RR-0002' });
+    const results = await Promise.allSettled([
+      submit(racer, recruiter, score(2)),
+      submit(racer, otherTarget, score(4)),
+    ]);
+    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+    expect((results.find(result => result.status === 'rejected') as PromiseRejectedResult).reason)
+      .toMatchObject({ message: 'Submission limit' });
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_submissions WHERE contributor_id = $1',
+      [racer.userId])).rows[0].n).toBe(SUBMISSION_LIMIT);
+    // The refused submission created nothing: one slot, one review.
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_slots WHERE contributor_id = $1',
+      [racer.userId])).rows[0].n).toBe(1);
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id'
+      + ' WHERE s.contributor_id = $1', [racer.userId])).rows[0].n).toBe(1);
   });
   it('records exactly one private decision per successful moderation transition', async () => {
     const id = await submit(candidates[0], recruiter, score(3));

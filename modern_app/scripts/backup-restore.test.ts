@@ -10,6 +10,9 @@
 // the rr_restore_pending marker table (restore pre-stamps its target), and a
 // restore that commits its traffic-gate marker BEFORE pg_restore runs, so even a
 // restore that dies mid-flight leaves verify-store --require-replay refusing.
+// The cluster itself is gated too (RR-33 Tests 3A): beforeAll authorizes it
+// through the test database (guardAdminDdl) before any database is dropped or
+// created, and every scratch database this file creates ends in _test.
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile, readFile, copyFile, mkdir, readdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -18,6 +21,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
+import { assertTestDatabaseUrl, guardAdminDdl } from '../src/test/db-guard';
 
 const run = promisify(execFile);
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -25,7 +29,7 @@ const backupScript = join(scriptDir, 'backup.sh');
 const restoreScript = join(scriptDir, 'restore.sh');
 const verifyScript = join(scriptDir, 'verify-store.ts');
 const tsx = join(scriptDir, '..', 'node_modules', '.bin', 'tsx');
-const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
+const testUrl = new URL(assertTestDatabaseUrl(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test'));
 const adminUrl = new URL(testUrl);
 adminUrl.pathname = '/postgres';
 const dbUrl = (name: string) => {
@@ -33,7 +37,10 @@ const dbUrl = (name: string) => {
   url.pathname = `/${name}`;
   return url.toString();
 };
-const dbName = `rr_bakres_${process.pid}`;
+// Every scratch database this file creates ends in _test (RR-33 Tests 3A):
+// disposable by name, like everything else the suite provisions on a cluster.
+const scratch = (label: string) => `rr_bakres_${label}_${process.pid}_test`;
+const dbName = scratch('main');
 // The throwaway key carries a passphrase so every restore exercises the
 // --passphrase-fd path that keeps the secret off the process command line.
 const KEY_PASSPHRASE = 'rr11-ci-passphrase';
@@ -92,6 +99,11 @@ async function fingerprintOfHome(home: string): Promise<string> {
 }
 
 beforeAll(async () => {
+  // The gate goes first (RR-33 Tests 3A): this file administers whole
+  // databases on this cluster (the scratch set below, restore targets
+  // included), so an unauthorized DATABASE_URL refuses before any admin DDL
+  // runs, with the cluster untouched.
+  await guardAdminDdl(testUrl.toString());
   adminClient = new pg.Client({ connectionString: adminUrl.toString() });
   await adminClient.connect();
   await adminClient.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
@@ -115,9 +127,15 @@ beforeAll(async () => {
 
 afterAll(async () => {
   if (tempDir) await rm(tempDir, { recursive: true, force: true });
-  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName} WITH (FORCE)`);
-  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName}_restored WITH (FORCE)`);
-  await adminClient.end();
+  // adminClient exists only if beforeAll passed the gate, so a refusal
+  // leaves the cluster untouched instead of throwing on the way out. The
+  // whole scratch set goes, so a run leaves nothing behind (the restored,
+  // rel, broken and argv targets used to leak behind their per-run names).
+  if (adminClient) {
+    for (const name of [dbName, scratch('restored'), scratch('rel'), scratch('broken'), scratch('argv')])
+      await adminClient.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await adminClient.end();
+  }
 }, 60_000);
 
 it('round-trips the store through an encrypted backup and refuses every dangerous invocation', async () => {
@@ -143,9 +161,9 @@ it('round-trips the store through an encrypted backup and refuses every dangerou
   expect(String(overwrite.stderr)).toContain('refusing to overwrite');
 
   // Restore into a fresh database and compare every table with the source.
-  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName}_restored WITH (FORCE)`);
-  await adminClient.query(`CREATE DATABASE ${dbName}_restored`);
-  const restoredUrl = dbUrl(`${dbName}_restored`);
+  await adminClient.query(`DROP DATABASE IF EXISTS ${scratch('restored')} WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${scratch('restored')}`);
+  const restoredUrl = dbUrl(scratch('restored'));
   const { stdout: restoreOut } = await bash(restoreScript, [backupFile], {
     DATABASE_URL: restoredUrl, GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
   });
@@ -231,13 +249,13 @@ it('keeps every fail-closed promise around paths, sidecars and failed dumps', as
   }, tempDir);
   const sidecar = await readFile(join(tempDir, `${relative}.sha256`), 'utf8');
   expect(sidecar.trim()).toMatch(/^[0-9a-f]{64}  rel\.gpg$/);
-  await adminClient.query(`DROP DATABASE IF EXISTS ${dbName}_rel WITH (FORCE)`);
-  await adminClient.query(`CREATE DATABASE ${dbName}_rel`);
+  await adminClient.query(`DROP DATABASE IF EXISTS ${scratch('rel')} WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${scratch('rel')}`);
   const { stdout } = await bash(restoreScript, [relative], {
-    DATABASE_URL: dbUrl(`${dbName}_rel`), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
+    DATABASE_URL: dbUrl(scratch('rel')), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
   }, tempDir);
-  expect(stdout).toContain(`restore: sub/rel.gpg -> ${dbName}_rel`);
-  const rel = new pg.Client({ connectionString: dbUrl(`${dbName}_rel`) });
+  expect(stdout).toContain(`restore: sub/rel.gpg -> ${scratch('rel')}`);
+  const rel = new pg.Client({ connectionString: dbUrl(scratch('rel')) });
   await rel.connect();
   try {
     expect((await rel.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
@@ -255,7 +273,7 @@ it('keeps every fail-closed promise around paths, sidecars and failed dumps', as
   const orphan = join(tempDir, 'orphan.gpg');
   await copyFile(join(tempDir, relative), orphan);
   const orphanFailure = await bashFail(restoreScript, [orphan], {
-    DATABASE_URL: dbUrl(`${dbName}_rel`), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
+    DATABASE_URL: dbUrl(scratch('rel')), GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE,
   });
   expect(orphanFailure.code).toBe(1);
   expect(String(orphanFailure.stderr)).toContain('refusing to restore an unintegrity-checked backup');
@@ -286,7 +304,7 @@ it('leaves the traffic gate shut when the restore dies mid-flight', async () => 
   const fakeBin = join(tempDir, 'fakebin2');
   await mkdir(fakeBin);
   await writeFile(join(fakeBin, 'pg_restore'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const broken = `${dbName}_broken`;
+  const broken = scratch('broken');
   await adminClient.query(`DROP DATABASE IF EXISTS ${broken} WITH (FORCE)`);
   await adminClient.query(`CREATE DATABASE ${broken}`);
   const failed = await bashFail(restoreScript, [join(tempDir, 'backup.gpg')], {
@@ -339,7 +357,7 @@ it('never passes the connection URL to a child process on its command line', asy
 
   const backupFile = join(tempDir, 'spy.gpg');
   await bash(backupScript, [backupFile], spyEnv(dbName, { GPG_RECIPIENT: fingerprint, GNUPGHOME: gnupgHome }));
-  const target = `${dbName}_argv`;
+  const target = scratch('argv');
   await adminClient.query(`DROP DATABASE IF EXISTS ${target} WITH (FORCE)`);
   await adminClient.query(`CREATE DATABASE ${target}`);
   const { stdout } = await bash(restoreScript, [backupFile],

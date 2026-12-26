@@ -117,4 +117,16 @@ test('a review crosses the five-contributor threshold through the real UI', asyn
   await expect(page.getByRole('heading', { name: 'Getting the full picture' })).toBeVisible();
   await expect(page.getByText(HIDDEN_COPY)).toBeVisible();
   await expect(page.locator('.overall')).toHaveCount(0);
+
+  // The public JSON surface agrees with the HTML (RR-33 3A item 5): below the
+  // threshold it carries identity only — no count, average or dimensions — so
+  // the aggregate is gone from every public surface, not just the profile page.
+  const json = await page.request.get(`/api/recruiter/${SLUG}`);
+  expect(json.status()).toBe(200);
+  const payload = await json.json();
+  expect(payload.slug).toBe(SLUG);
+  expect(payload.displayName).toBe(NAME);
+  expect(payload.count).toBeUndefined();
+  expect(payload.average).toBeUndefined();
+  expect(payload.dimensions).toBeUndefined();
 });

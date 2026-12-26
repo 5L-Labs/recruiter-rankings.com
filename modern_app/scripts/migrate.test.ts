@@ -1,8 +1,10 @@
 // The migrate CLI is the committed artifact RR-11 delivers, so these tests drive it
 // exactly as an operator does: a child process per command, asserting on the database
 // state and the exit code. Each case gets its own disposable database (never rr_test,
-// which the suite truncates) and the same minimal "old snapshot" shape the deployed
-// preview had before migrations existed.
+// which the suite truncates; each name ends in _test, like everything else the suite
+// provisions) and the same minimal "old snapshot" shape the deployed preview had
+// before migrations existed. The cluster is authorized up front: beforeAll gates
+// the test database (guardAdminDdl) before any database is dropped or created.
 import { execFile } from 'node:child_process';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -11,10 +13,11 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { afterAll, beforeAll, expect, it } from 'vitest';
 import pg from 'pg';
+import { assertTestDatabaseUrl, guardAdminDdl } from '../src/test/db-guard';
 
 const run = promisify(execFile);
 const script = join(dirname(fileURLToPath(import.meta.url)), 'migrate.mjs');
-const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
+const testUrl = new URL(assertTestDatabaseUrl(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test'));
 const admin = new URL(testUrl);
 admin.pathname = '/postgres';
 const scratchUrl = (name: string) => {
@@ -72,6 +75,10 @@ async function migrate(url: string, ...args: string[]) {
 }
 
 beforeAll(async () => {
+  // The gate goes first (RR-33 Tests 3A): every case below drops and creates
+  // whole databases on this cluster, so an unauthorized DATABASE_URL refuses
+  // here, before any admin DDL runs, with the cluster untouched.
+  await guardAdminDdl(testUrl.toString());
   adminClient = new pg.Client({ connectionString: admin.toString() });
   await adminClient.connect();
   tempDir = await mkdtemp(join(tmpdir(), 'rr11-migrations-'));
@@ -84,7 +91,7 @@ afterAll(async () => {
 });
 
 it('refuses a database the RR stack does not own and leaves nothing behind', async () => {
-  const { client, url } = await createdb(`rr_migrate_guard_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_guard_${process.pid}_test`);
   try {
     const failure = await run(process.execPath, [script], { env: { ...process.env, DATABASE_URL: url } })
       .catch(error => error);
@@ -98,7 +105,7 @@ it('refuses a database the RR stack does not own and leaves nothing behind', asy
 });
 
 it('migrates the deployed preview shape forward: fixture column, flag, ledger, idempotence', async () => {
-  const { client, url } = await createdb(`rr_migrate_apply_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_apply_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     expect(await migrate(url)).toBe('migrate: applied 7, already applied 0');
@@ -149,7 +156,7 @@ it('refuses 0007 on a pre-RR-26 collision with a clear message, then recovers on
   // pre-check instead of dying on rr8_metrics_pkey, keep the ledger at 0006, and
   // let the operator resolve the collision (keeping the pre-existing old-key
   // score) before a plain re-run applies it.
-  const { client, url } = await createdb(`rr_migrate_collision_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_collision_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     // The crafted post: the new key beside the old one on review 1.
@@ -182,7 +189,7 @@ it('refuses 0007 on a pre-RR-26 collision with a clear message, then recovers on
 });
 
 it('records a current-shape database as baseline without executing anything', async () => {
-  const { client, url } = await createdb(`rr_migrate_baseline_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_baseline_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     await client.query('ALTER TABLE rr20_demo_profiles ADD COLUMN fixture boolean NOT NULL DEFAULT false');
@@ -228,7 +235,7 @@ it('refuses to baseline a database that still needs the migration, and records n
   // The audited gap: --baseline used to record pending migrations without checking
   // their effects, so an old database could be silently marked up to date while the
   // fixture column was missing. The verify line must fail-closed here.
-  const { client, url } = await createdb(`rr_migrate_baseline_refuse_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_baseline_refuse_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA); // no fixture column
     const failure = await run(process.execPath, [script, '--baseline'],
@@ -251,7 +258,7 @@ it('refuses to baseline the reply migration on a database that lacks the reply t
   // older snapshot (migration 0001's fixture column present, reply tables absent).
   // Baselining that database must refuse 0002 fail-closed, and the operator path is
   // a plain migrate that then applies only 0002.
-  const { client, url } = await createdb(`rr_migrate_baseline_replies_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_baseline_replies_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     await client.query('ALTER TABLE rr20_demo_profiles ADD COLUMN fixture boolean NOT NULL DEFAULT false');
@@ -277,7 +284,7 @@ it('refuses to baseline a migration with no verify line, but applies it on a pla
   const dir = await mkdtemp(join(tempDir, 'noverify-'));
   await writeFile(join(dir, '0000-noverify.sql'),
     'ALTER TABLE rr20_demo_profiles ADD COLUMN noverify_probe boolean NOT NULL DEFAULT false;');
-  const { client, url } = await createdb(`rr_migrate_noverify_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_noverify_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     const failure = await run(process.execPath, [script, '--baseline', '--dir', dir],
@@ -292,7 +299,7 @@ it('refuses to baseline a migration with no verify line, but applies it on a pla
 });
 
 it('serializes two runners started together: the lock makes exactly one apply', async () => {
-  const { client, url } = await createdb(`rr_migrate_lock_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_lock_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     const options = { env: { ...process.env, DATABASE_URL: url } };
@@ -326,7 +333,7 @@ it('rolls a failed migration back completely, then recovers forward', async () =
   await writeFile(join(dir, '0000-broken.sql'), `
 ALTER TABLE rr20_demo_profiles ADD COLUMN rollback_probe boolean NOT NULL DEFAULT false;
 INSERT INTO no_such_table VALUES (1);`);
-  const { client, url } = await createdb(`rr_migrate_rollback_${process.pid}`);
+  const { client, url } = await createdb(`rr_migrate_rollback_${process.pid}_test`);
   try {
     await client.query(OLD_SCHEMA);
     const failure = await run(process.execPath, [script, '--dir', dir],

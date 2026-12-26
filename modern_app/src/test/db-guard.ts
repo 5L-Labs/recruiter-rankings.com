@@ -1,3 +1,5 @@
+import pg from 'pg';
+
 // The destructive-setup gate every test file passes through (RR-33 Tests 3A).
 // The suite drops and truncates tables against whatever DATABASE_URL points at,
 // so a stray URL is the one mistake that could destroy real data. The URL
@@ -9,9 +11,12 @@
 //      scripts/db-setup.sh writes — and only ever to a database whose name
 //      ends in "_test". A database nobody provisioned as a test database
 //      refuses every destructive setup even if it happens to be named *_test.
-// One helper: guardDestructiveSetup is what resetDb and dropTestTables call,
+// Two helpers: guardDestructiveSetup is what resetDb and dropTestTables call,
 // and those two are what every beforeAll/beforeEach uses, so no test can drop
-// or truncate anything without passing the gate first.
+// or truncate anything without passing the gate first. guardAdminDdl is the
+// same gate for the scripts tests, whose setups create and drop whole
+// databases: it authorizes the cluster through its test database before the
+// caller's first admin statement runs.
 
 // The database name suffix a test target must carry.
 export const TEST_NAME_SUFFIX = '_test';
@@ -54,6 +59,25 @@ export async function guardDestructiveSetup(executor: TestExecutor): Promise<voi
   const row = await executor.query(`SELECT count(*)::int AS n FROM public.${TEST_MARKER_TABLE} WHERE marker = $1`, [TEST_MARKER_VALUE]);
   if (Number(row.rows[0]?.n ?? 0) < 1)
     throw new Error(`Refusing destructive test setup: the database "${name}" carries a ${TEST_MARKER_TABLE} table without the expected "${TEST_MARKER_VALUE}" row. Reprovision it: DATABASE_URL=<this database> bash scripts/db-setup.sh`);
+}
+
+// The gate for files that manage whole databases (the scripts tests). Admin
+// DDL like CREATE/DROP DATABASE reaches everything on the cluster, not just
+// the test database, so those files authorize the cluster through its test
+// database before any of it runs: URL assert first, then the server-side name
+// and marker checks on a dedicated connection. A stray DATABASE_URL refuses
+// before the caller's first admin statement executes, so even a database the
+// file would have dropped survives untouched. Callers that already hold the
+// shared pool (replay-moderation-log.test.ts) gate it directly instead.
+export async function guardAdminDdl(url: string): Promise<void> {
+  assertTestDatabaseUrl(url);
+  const client = new pg.Client({ connectionString: url });
+  await client.connect();
+  try {
+    await guardDestructiveSetup(client);
+  } finally {
+    await client.end();
+  }
 }
 
 // The rr8 store tables every store test drops; the demo and rr9 tables are
