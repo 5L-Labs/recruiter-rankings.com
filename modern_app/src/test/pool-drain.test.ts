@@ -213,17 +213,23 @@ describe('endPoolFully', () => {
     const drain = endPoolFully(pinPool).then(() => {
       resolved = true;
     });
-    await new Promise((wake) => setTimeout(wake, 500));
-    // Provably mid-close: the drain cannot have completed, and the backend
-    // is exactly the thing a following FORCE drop would kill.
-    expect(resolved, 'a held-open socket must keep the drain pending').toBe(false);
-    expect(await backendCount(name)).toBe(1);
-
-    // Let the socket close: the last 'remove' completes the drain, and the
-    // backend the drop needs gone is gone.
-    stream.write = realWrite;
-    stream.end = realEnd;
-    realEnd();
+    try {
+      await new Promise((wake) => setTimeout(wake, 500));
+      // Provably mid-close: the drain cannot have completed, and the backend
+      // is exactly the thing a following FORCE drop would kill.
+      expect(resolved, 'a held-open socket must keep the drain pending').toBe(false);
+      expect(await backendCount(name)).toBe(1);
+    } finally {
+      // Restore the stream even when an assertion above fails — that is the
+      // regression case, and the failure should report one clean assertion,
+      // not also leave the held socket for afterAll's FORCE drop to kill and
+      // send an extra FATAL back (auditor nit on 6fc5ccd).
+      stream.write = realWrite;
+      stream.end = realEnd;
+      realEnd();
+    }
+    // With the socket allowed to close, the last 'remove' completes the
+    // drain and leaves no backend behind.
     await drain;
     expect(await backendCount(name)).toBe(0);
     await dropScratch(name);
