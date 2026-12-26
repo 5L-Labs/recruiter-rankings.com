@@ -64,3 +64,8 @@ jobs:
 
       - run: npm test
       - run: npm run build
+
+      # RR-33: the RR-20 app is the canonical target (the foundation build above
+      # stays for the legacy surfaces), so CI builds it explicitly too — with no
+      # database and no sign-in env, exactly as a clean runner would.
+      - run: npm run build:rr20

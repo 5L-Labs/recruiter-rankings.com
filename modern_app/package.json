@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "db:setup": "bash scripts/db-setup.sh",
+    "build:rr20": "next build rr20-demo",
     "cleanup": "tsx scripts/rr20-cleanup-retention.ts",
     "benchmark-sample": "tsx scripts/rr12-benchmark-sample.ts",
     "migrate": "node scripts/migrate.mjs"
