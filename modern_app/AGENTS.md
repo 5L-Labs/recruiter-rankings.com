@@ -6,32 +6,38 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # modern_app (Next.js rewrite)
 
-Replaces the Rails + Jekyll app in `web/` and `site/`. The canonical app is `rr20-demo/` (the
-RR-20 synthetic end-to-end demo); `src/` is the retained legacy foundation — see
-`openspec/project.md` → Application Boundaries and `HANDOFF.md` for status.
+Replaces the Rails + Jekyll app in `web/` and `site/`. The canonical app is `rr20-demo/`
+(the RR-20 synthetic end-to-end demo) on the RR-8 review store (`rr8/`); `src/` holds the
+shared database/test helpers. The older Next foundation, the RR-10 previews and the RR-14
+experiment were retired by the RR-33 consolidation — `docs/CONSOLIDATION.md` records what
+went and where it still lives in Git history.
 
 ## Commands (run from `modern_app/`)
 
 ```bash
 npm run lint && npm run typecheck   # static checks
 npm test                            # Vitest against Postgres (TEST_DATABASE_URL, default rr_test)
-npm run build                       # legacy foundation build; needs no database
-npm run build:rr20                  # canonical RR-20 build; needs no database
+npm run build                       # canonical RR-20 build; needs no database
 npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DATABASE_URL if empty
 ```
 
-In an Amp orb, `.agents/setup` installs Postgres 15, creates `rr_dev` (seeded) and `rr_test`, and
-writes `.env.local`. `amp orb services ensure` starts the dev server with a portal.
+In an Amp orb, `.agents/setup` installs PostgreSQL, creates `rr_dev` (seeded baseline)
+and `rr_test`, and writes `.env.local`. The app itself only boots against a store
+provisioned from the approved synthetic dump (`rr20-demo/provision-demo.sh`) with a
+sign-in mode configured — the documented service commands are in `rr20-demo/README.md`.
 
 ## Data rules
 
-- No ORM: plain `pg` queries in `src/lib/`, each covered by a test in `src/lib/*.test.ts` that runs
-  against the real schema.
-- `db/schema.sql` is generated from the Rails schema, which still owns production migrations. When
-  `web/db/schema.rb` changes, regenerate it with `rails db:schema:load` then
-  `pg_dump --schema-only --no-owner --no-privileges` (see the file header).
-- Never show `recruiters.name` to anonymous viewers; use `maskedRecruiterName`.
-- Ratings stay hidden until a recruiter has `PUBLIC_MIN_REVIEWS` (default 5) approved experiences.
-  Only `experiences.status = 'approved'` counts.
-- Never trust user identity from form fields. Write paths that need a user wait for Clerk.
+- No ORM: plain `pg` queries, each covered by tests that run against the real schema.
+- `db/schema.sql` is generated from the Rails schema, which still owns production
+  migrations. When `web/db/schema.rb` changes, regenerate it with `rails db:schema:load`
+  then `pg_dump --schema-only --no-owner --no-privileges` (see the file header).
+- Ratings stay hidden until a target has five distinct approved contributors; the store
+  (`rr8/`) enforces the threshold and public pages never query around it.
+- No public free text: reviews are structured taps, recruiter responses are fixed
+  phrases, and intake messages are private, purgeable content.
+- Never trust user identity from form fields: sessions resolve server-side, roles are
+  enforced in the store, and moderation is owner-only.
+- Use a disposable PostgreSQL only; the app refuses to start unless the database
+  carries the approved synthetic conversion marker.
 - `redirect()` throws to navigate; never call it inside `try/catch`.
