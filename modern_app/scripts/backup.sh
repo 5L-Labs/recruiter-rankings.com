@@ -18,7 +18,10 @@
 # mutation that lands between that timestamp and the dump's snapshot is captured
 # AND already inside the backup, and replaying it is idempotent, so earlier is safe.
 # The sidecar records the backup's basename, so restore.sh can verify it from any
-# working directory. DATABASE_URL is never echoed (it can carry a password).
+# working directory. DATABASE_URL is never echoed and never passed as a process
+# argument (it can carry a password): pg-url-env.sh decomposes it into the libpq
+# environment variables psql and pg_dump read, so the credentials are not
+# visible to other local users in ps.
 # rr_restore_pending is rehearsal tooling state for the database restore.sh is
 # about to write, never store state, so backups do not carry it (or the fingerprint
 # would too, and restore.sh stamps the fresh copy before pg_restore runs).
@@ -30,6 +33,7 @@ output=${1:?usage: backup.sh <output.gpg> (requires DATABASE_URL and GPG_RECIPIE
 
 command -v pg_dump >/dev/null || { echo "backup: pg_dump not found" >&2; exit 1; }
 command -v gpg >/dev/null || { echo "backup: gpg not found" >&2; exit 1; }
+command -v node >/dev/null || { echo "backup: node not found (pg-url-env.sh needs it to parse DATABASE_URL)" >&2; exit 1; }
 if [ -e "$output" ] || [ -e "${output}.sha256" ]; then
   echo "backup: refusing to overwrite existing file $output (or its sidecar)" >&2
   exit 1
@@ -37,14 +41,24 @@ fi
 gpg --batch --list-keys "$GPG_RECIPIENT" >/dev/null 2>&1 \
   || { echo "backup: recipient key $GPG_RECIPIENT not found in the keyring" >&2; exit 1; }
 
+# The connection URL can carry a password, and any local user can read every
+# process's arguments: the URL is never echoed, and never passed as a process
+# argument either. pg-url-env.sh decomposes it into the libpq environment
+# variables psql/pg_dump read (libpq does not expand a URI from PGDATABASE),
+# and $database keeps the bare database name — not a secret, and already
+# printed in the log lines below — as the only connection hint on any command
+# line.
+pg_env=$("$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)/pg-url-env.sh" backup)
+eval "$pg_env"
+
 started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-database=$(psql "$DATABASE_URL" -tAc 'SELECT current_database()')
+database=$(psql -d "$database" -tAc 'SELECT current_database()')
 
 # Dump into a temp file next to the destination; the EXIT trap removes it on any
 # failure path (failed dump, failed encryption, failed sidecar write).
 tmp=$(mktemp "${output}.tmp.XXXXXX")
 trap 'rm -f -- "$tmp"' EXIT
-pg_dump --format=custom --no-owner --exclude-table=rr_restore_pending "$DATABASE_URL" \
+pg_dump --format=custom --no-owner --exclude-table=rr_restore_pending "$database" \
   | gpg --batch --yes --trust-model always --encrypt --recipient "$GPG_RECIPIENT" > "$tmp"
 if [ ! -s "$tmp" ]; then
   echo "backup: the encrypted file is empty; the dump failed" >&2

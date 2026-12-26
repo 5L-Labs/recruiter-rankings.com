@@ -3,7 +3,10 @@
 // exposes the pg_dump magic), and the fail-closed promises: no overwriting a
 // backup, no restoring into a non-empty database, no restoring a corrupted file,
 // no restoring without the sidecar, no partial ciphertext left behind by a failed
-// dump, a passphrase that never reaches the command line, backups that never carry
+// dump, a passphrase that never reaches the command line, a connection URL that
+// never reaches any child process's command line (RR-33: the scripts decompose
+// DATABASE_URL into libpq's environment variables via scripts/pg-url-env.sh, so
+// no other local user can read the credentials in ps), backups that never carry
 // the rr_restore_pending marker table (restore pre-stamps its target), and a
 // restore that commits its traffic-gate marker BEFORE pg_restore runs, so even a
 // restore that dies mid-flight leaves verify-store --require-replay refusing.
@@ -308,4 +311,58 @@ it('leaves the traffic gate shut when the restore dies mid-flight', async () => 
   const gate = await tsxRun(['--require-replay'], dbUrl(broken)).catch(error => error);
   expect(gate.code).toBe(1);
   expect(String(gate.stderr)).toContain('awaiting moderation replay');
+}, 120_000);
+
+it('never passes the connection URL to a child process on its command line', async () => {
+  // RR-33 fix 3: DATABASE_URL can carry a password, and any local user can read
+  // every process's arguments. backup.sh and restore.sh decompose the URL into
+  // libpq's environment variables (scripts/pg-url-env.sh) and pass psql, pg_dump
+  // and pg_restore only the bare database name — which the scripts' own log
+  // lines already print. The spies below record every argument the scripts
+  // actually pass and then exec the real tool, so a regression that puts the
+  // URL back on a command line fails this test.
+  const spyBin = join(tempDir, 'spybin');
+  await mkdir(spyBin);
+  for (const tool of ['psql', 'pg_dump', 'pg_restore']) {
+    const real = (await run('bash', ['-c', `command -v ${tool}`])).stdout.trim();
+    await writeFile(join(spyBin, tool),
+      `#!/bin/sh\nfor arg in "$@"; do printf 'ARG %s\\n' "$arg" >> "$ARGV_LOG"; done\nexec "${real}" "$@"\n`,
+      { mode: 0o755 });
+  }
+  const argvLog = join(tempDir, 'argv.log');
+  const spyEnv = (database: string, extra: Record<string, string>) => ({
+    PATH: `${spyBin}:${process.env.PATH}`,
+    ARGV_LOG: argvLog,
+    DATABASE_URL: dbUrl(database),
+    ...extra,
+  });
+
+  const backupFile = join(tempDir, 'spy.gpg');
+  await bash(backupScript, [backupFile], spyEnv(dbName, { GPG_RECIPIENT: fingerprint, GNUPGHOME: gnupgHome }));
+  const target = `${dbName}_argv`;
+  await adminClient.query(`DROP DATABASE IF EXISTS ${target} WITH (FORCE)`);
+  await adminClient.query(`CREATE DATABASE ${target}`);
+  const { stdout } = await bash(restoreScript, [backupFile],
+    spyEnv(target, { GNUPGHOME: gnupgHome, GPG_PASSPHRASE: KEY_PASSPHRASE }));
+  expect(stdout).toMatch(/restore: .* in \d+s/);
+
+  // All three tools were genuinely intercepted, so the log proves what the
+  // scripts passed — not merely that nothing was recorded.
+  const logged = (await readFile(argvLog, 'utf8')).split('\n')
+    .filter(line => line.startsWith('ARG ')).map(line => line.slice(4));
+  expect(logged).toContain('--exclude-table=rr_restore_pending');
+  expect(logged).toContain('ON_ERROR_STOP=1');
+  expect(logged).toContain('--single-transaction');
+  // The fixture URL's user and password are both "postgres" and its host is
+  // localhost: no argument carries the URL, the credentials or the host.
+  expect(logged.some(arg => arg.includes('postgres')), JSON.stringify(logged)).toBe(false);
+  expect(logged.some(arg => arg.includes('://')), JSON.stringify(logged)).toBe(false);
+  // The restore really happened through the spies: the data landed.
+  const client = new pg.Client({ connectionString: dbUrl(target) });
+  await client.connect();
+  try {
+    expect((await client.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
+  } finally {
+    await client.end();
+  }
 }, 120_000);

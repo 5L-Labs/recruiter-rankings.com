@@ -64,7 +64,10 @@ plaintext dump never exists on disk. It writes the ciphertext (`<file>.gpg`) and
 existing backup or sidecar, and the ciphertext is written to a temp file and moved
 into place only after the dump, encryption and sidecar all succeeded — a failed
 backup never leaves a partial or sidecar-less file behind. `DATABASE_URL` is never
-echoed (it can carry a password); the log names the database only. The dump
+echoed and never passed as a process argument (it can carry a password):
+`scripts/pg-url-env.sh` decomposes it into the libpq environment variables psql and
+pg_dump read, so no other local user can read the credentials in `ps`; the log names
+the database only. The dump
 excludes `rr_restore_pending` — the marker is tooling state for the database
 `restore.sh` is about to write, never store state, so it never travels in a backup
 (and `restore.sh` pre-stamps the target, so a dump carrying the table would
@@ -138,8 +141,9 @@ Two operational consequences of the marker's fail-closed placement:
 ```bash
 # 1. Restore into a fresh, EMPTY database (restore.sh refuses a non-empty one,
 #    refuses a backup without its sidecar, and checks the sidecar sha256 first;
-#    pg_restore runs as one transaction, and the passphrase reaches gpg through
-#    a file descriptor, not the command line):
+#    pg_restore runs as one transaction, the passphrase reaches gpg through a
+#    file descriptor, not the command line, and the connection URL's credentials
+#    reach libpq through the environment, not the command line):
 DATABASE_URL=<new empty database> [GNUPGHOME=<dir>] [GPG_PASSPHRASE=<secret>] \
   scripts/restore.sh /path/to/backup.gpg
 

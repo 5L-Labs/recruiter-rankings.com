@@ -128,8 +128,11 @@ keeps its last good build).
 2. Unexpected errors are sanitized in redirect URLs: only user-validation errors
    (the store's and forms' rejection messages) reach the `?error=` banner; everything
    else fails to the generic per-action fallback and is logged server-side.
-3. Backup/restore no longer pass the database URL (which can carry a password) as a
-   process argument; libpq reads it from the environment.
+3. Backup, restore and db-setup no longer pass the database URL (which can carry a
+   password) as a process argument: scripts/pg-url-env.sh decomposes it into the
+   single-key libpq variables libpq reads from the environment (libpq does not
+   expand a URI from PGDATABASE), and only the bare database name — which the
+   scripts already log — reaches a command line.
 4. CI permissions restricted: the modern-app workflow runs read-only on repository
    contents.
 5. Dependency advisories checked with `npm audit` (registry advisories only; no
