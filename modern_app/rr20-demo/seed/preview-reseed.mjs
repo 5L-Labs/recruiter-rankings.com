@@ -5,9 +5,11 @@
 // form are never listed in the picker, but they do accumulate in the database during a
 // walkthrough. This script wipes the database and re-applies the exact committed
 // snapshot (preview-seed.sql.gz — everything the provisioner builds from the approved
-// synthetic dump), then the RR-31 deterministic fixture supplement
-// (rr31-fixture-supplement.sql) on top, restoring the demo data to its committed
-// state. Nothing else can:
+// synthetic dump), then runs the RR-31 fixture step (rr31-fixture.mjs): the snapshot
+// predates migrations 0002-0007, so the store is below the migration head right
+// after the reset and the fixture skips there — it lands on the first boot after
+// the runbook's baseline+migrate (docs/BACKUP-RESTORE.md §1), the same operator
+// step the reply tables and the RR-23 cleanup state below need. Nothing else can:
 // it refuses to run without the confirmation below, refuses any database the preview
 // seed does not recognize, and refuses a snapshot whose hash does not match the
 // committed value.
@@ -73,8 +75,10 @@ async function main() {
       await client.query('ROLLBACK');
       throw error;
     }
-    // RR-31: the reset ends in the canonical state — snapshot plus the
-    // deterministic fixture, which the wipe removed and this step restores.
+    // RR-31: the store is at snapshot level here, so the fixture step skips (with
+    // a log naming the operator step) and the fixture lands on the first boot
+    // after the runbook's baseline+migrate — the same step the reply tables and
+    // the RR-23 cleanup state above need.
     await ensureRr31Fixture(client);
     const counts = await client.query(`SELECT (SELECT count(*) FROM public.rr8_reviews)::int AS reviews,
       (SELECT count(*) FROM public.rr20_demo_profiles WHERE fixture)::int AS fixture_personas,

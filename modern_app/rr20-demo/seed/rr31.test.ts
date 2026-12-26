@@ -6,17 +6,27 @@
 //     roster's names and public slugs never change (a regeneration can never
 //     move a listing's address);
 //   * fixture integrity — applying the supplement lands the exact roster, and
-//     every refusal (second apply, missing moderator, missing base tables, an
-//     existing Nick Fang listing, a mid-flight collision) fails closed, leaving
-//     nothing behind;
+//     every refusal (second apply, missing moderator, missing base tables, a
+//     store below the migration head — no profile_claims.identity_provider from
+//     0005, or timeline_management rows 0007 renames — an existing Nick Fang
+//     listing, a mid-flight collision) fails closed, leaving nothing behind;
 //   * threshold render — the public surfaces publish exactly the aggregates the
 //     five-distinct-approved-contributor threshold allows: a full profile, a
 //     chosen-category profile, a meta-only profile, an unrated profile, and the
 //     firm rollup that draws only on published components.
 //
-// Plus the boot step the seed scripts share: apply once, skip after, fail closed.
+// Plus the boot step the seed scripts share: apply once, skip after, skip a
+// store below the migration head and a walkthrough Nick Fang listing without
+// ever failing the boot, fail closed on every other refusal — and the whole
+// cycle proven against the real committed snapshot: seed, skip below head,
+// runbook baseline+migrate, apply, reseed, skip again, migrate, apply again.
+import { execFile } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import pg from 'pg';
 import { pool, resetDb } from '../../src/test/db';
 import { buildSupplementSql, drawNames, fixtureRecruiters, slugFor } from './rr31-generate.mjs';
 import { ensureRr31Fixture } from './rr31-fixture.mjs';
@@ -77,6 +87,32 @@ async function applySupplement() {
     client.release();
   }
 }
+
+// The minimal chain a timeline_management metric row needs — the dimension
+// migration 0007 renames — standing in for a store the migrate has not reached
+// yet. The identifiers deliberately avoid the rr31- prefix: every 'rr31-%'
+// query in this file means fixture personas and nothing else, and this chain
+// is not one (a prefixed user would make the helper's presence check skip
+// for the wrong reason).
+async function seedBelowHeadTimelineRow() {
+  await pool.query(`INSERT INTO users (email_hmac, clerk_user_id, role, created_at, updated_at)
+    VALUES ('below-head-user', 'below-head-user', 'candidate', now(), now())`);
+  await pool.query(`INSERT INTO companies (name, created_at, updated_at)
+    VALUES ('Below Head Co', now(), now())`);
+  await pool.query(`INSERT INTO recruiters (name, public_slug, company_id, created_at, updated_at)
+    SELECT 'Below Head Recruiter', 'A0A0A0A0', c.id, now(), now() FROM companies c WHERE c.name = 'Below Head Co'`);
+  await pool.query(`INSERT INTO rr8_slots (recruiter_id, contributor_id)
+    SELECT r.id, u.id FROM recruiters r, users u WHERE r.public_slug = 'A0A0A0A0' AND u.email_hmac = 'below-head-user'`);
+  await pool.query(`INSERT INTO rr8_reviews (slot_id, rating, status)
+    SELECT s.id, 4, 'approved' FROM rr8_slots s`);
+  await pool.query(`INSERT INTO rr8_metrics (review_id, dimension, score)
+    SELECT id, 'timeline_management', 4 FROM rr8_reviews`);
+}
+
+// 0005's effect, restored the same way the migration adds it — cleanBase
+// truncates rows but never columns, so a dropped identity_provider must come
+// back for the rest of the suite.
+const MIGRATION_0005 = new URL('../../migrations/0005-profile-claims-identity-provider.sql', import.meta.url);
 
 async function firmId(): Promise<number> {
   const { rows } = await pool.query(`SELECT id::int AS id FROM companies WHERE lower(name) = '5l labs'`);
@@ -213,6 +249,25 @@ describe('applying the supplement (fixture integrity)', () => {
   it('refuses a database with no moderator to attribute the claim approvals to', async () => {
     await pool.query(`DELETE FROM users WHERE role = 'moderator'`);
     await expect(applySupplement()).rejects.toThrow('needs a moderator');
+  });
+
+  it('refuses a store below migration head: no profile_claims.identity_provider (0005)', async () => {
+    await pool.query(`ALTER TABLE profile_claims DROP COLUMN identity_provider`);
+    try {
+      await expect(applySupplement()).rejects.toThrow(/migration 0005/);
+    } finally {
+      // Restore 0005's effect for the rest of the suite.
+      await pool.query(await readFile(MIGRATION_0005, 'utf8'));
+    }
+  });
+
+  it('refuses a store below migration head: timeline_management rows still live (0007)', async () => {
+    // The fixture writes expectation_management, so applying it ahead of 0007
+    // would leave rows 0007's collision pre-check then refuses; the supplement
+    // refuses the below-head store up front instead.
+    await seedBelowHeadTimelineRow();
+    await expect(applySupplement()).rejects.toThrow(/migration 0007/);
+    // cleanBase's truncate cascade wipes the chain before the next test.
   });
 
   it('refuses a database missing its base tables', async () => {
@@ -399,6 +454,189 @@ describe('the boot helper behind preview-seed and preview-reseed', () => {
       await expect(ensureRr31Fixture(client)).rejects.toThrow('needs a moderator');
     } finally {
       client.release();
+    }
+  });
+
+  it('applies even on a session the snapshot load poisoned (empty search_path)', async () => {
+    // The pg_dump snapshot ends with set_config('search_path', '', false) —
+    // session wide, on the very client that then runs this step — and the
+    // supplement's names are unqualified. The step must fix the session itself.
+    const client = await pool.connect();
+    try {
+      await client.query(`SELECT set_config('search_path', '', false)`);
+      try {
+        await expect(ensureRr31Fixture(client)).resolves.toBe(true);
+      } finally {
+        // Never hand a poisoned session back to the pool.
+        await client.query('RESET search_path');
+      }
+      const applied = await client.query(`SELECT count(*)::int AS n FROM rr8_reviews`);
+      expect(applied.rows[0].n).toBe(15);
+    } finally {
+      client.release();
+    }
+  });
+
+  it('skips — does not fail — a store below migration head (no identity_provider)', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await pool.query(`ALTER TABLE profile_claims DROP COLUMN identity_provider`);
+      const client = await pool.connect();
+      try {
+        await expect(ensureRr31Fixture(client)).resolves.toBe(false);
+      } finally {
+        client.release();
+        // Restore 0005's effect for the rest of the suite.
+        await pool.query(await readFile(MIGRATION_0005, 'utf8'));
+      }
+      const logs = spy.mock.calls.map(args => args.join(' '));
+      expect(logs.some(line => line.includes('below the migration head') && line.includes('0005'))).toBe(true);
+      // Skipped, not applied.
+      expect((await pool.query(`SELECT count(*)::int AS n FROM users WHERE email_hmac LIKE 'rr31-%'`)).rows[0].n).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('skips — does not fail — a store below migration head (timeline_management rows)', async () => {
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await seedBelowHeadTimelineRow();
+      const client = await pool.connect();
+      try {
+        await expect(ensureRr31Fixture(client)).resolves.toBe(false);
+      } finally {
+        client.release();
+      }
+      const logs = spy.mock.calls.map(args => args.join(' '));
+      expect(logs.some(line => line.includes('below the migration head') && line.includes('0007'))).toBe(true);
+      expect((await pool.query(`SELECT count(*)::int AS n FROM users WHERE email_hmac LIKE 'rr31-%'`)).rows[0].n).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('skips — does not fail — a walkthrough Nick Fang listing, pointing at the reset', async () => {
+    // A sign-up can register its own Nick Fang through the public form; user
+    // data must never brick the boot, so the step skips and says how to reset.
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+        VALUES ('Nick Fang', 'Z9Z9Z9Z9', now(), now())`);
+      const client = await pool.connect();
+      try {
+        await expect(ensureRr31Fixture(client)).resolves.toBe(false);
+      } finally {
+        client.release();
+      }
+      const logs = spy.mock.calls.map(args => args.join(' '));
+      expect(logs.some(line => line.includes('preview-reseed.mjs'))).toBe(true);
+      expect((await pool.query(`SELECT count(*)::int AS n FROM users WHERE email_hmac LIKE 'rr31-%'`)).rows[0].n).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('the boot path on a real snapshot', () => {
+  // The auditor's blocker, end to end: the committed preview-seed.sql.gz is below
+  // the migration head, so a fresh boot must seed the snapshot and skip the
+  // fixture (never fail), the runbook's baseline+migrate must bring the store
+  // to head, and the next boot must land the fixture by itself — the same
+  // cycle a preview-reseed.mjs reset repeats. Scratch database per
+  // scripts/migrate.test.ts (never rr_test, which this suite truncates), one
+  // child process per command, exactly as the service start command and the
+  // runbook run them.
+  const run = promisify(execFile);
+  const here = dirname(fileURLToPath(import.meta.url));
+  const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
+  const scratchName = `rr31_boot_${process.pid}`;
+  const scratchUrl = (() => {
+    const url = new URL(testUrl);
+    url.pathname = `/${scratchName}`;
+    return url.toString();
+  })();
+  const env = { ...process.env, DATABASE_URL: scratchUrl };
+  const boot = () => run(process.execPath, [join(here, 'preview-seed.mjs')], { env }).then(result => result.stdout);
+  const migrate = (...args: string[]) =>
+    run(process.execPath, [join(here, '../../scripts/migrate.mjs'), ...args], { env }).then(result => result.stdout);
+  const baseline = () =>
+    run(process.execPath, [join(here, '../../scripts/migrate.mjs'), '--baseline'], { env }).catch(error => error);
+
+  let adminClient: pg.Client;
+
+  beforeAll(async () => {
+    const admin = new URL(testUrl);
+    admin.pathname = '/postgres';
+    adminClient = new pg.Client({ connectionString: admin.toString() });
+    await adminClient.connect();
+    await adminClient.query(`DROP DATABASE IF EXISTS ${scratchName}`);
+    await adminClient.query(`CREATE DATABASE ${scratchName}`);
+  });
+  afterAll(async () => {
+    await adminClient.query(`DROP DATABASE IF EXISTS ${scratchName}`);
+    await adminClient.end();
+  });
+
+  it('seeds a fresh database, skips below head, then lands the fixture after the runbook migrate', { timeout: 240_000 }, async () => {
+    // 1. Fresh boot: the snapshot applies, and the fixture skips — the snapshot
+    //    is below the migration head, and the skip says the operator step.
+    const first = await boot();
+    expect(first).toContain('preview-seed: applied the synthetic snapshot');
+    expect(first).toContain('rr31-fixture: the store is below the migration head');
+
+    const scratch = new pg.Client({ connectionString: scratchUrl });
+    await scratch.connect();
+    try {
+      const rr31Users = () => scratch.query(`SELECT count(*)::int AS n FROM public.users WHERE email_hmac LIKE 'rr31-%'`).then(r => r.rows[0].n);
+      expect(await rr31Users()).toBe(0);
+
+      // 2. A second boot on the still-below-head store skips again — a boot can
+      //    never fail on a store the runbook has not migrated yet.
+      const second = await boot();
+      expect(second).toContain('already seeded');
+      expect(second).toContain('below the migration head');
+      expect(await rr31Users()).toBe(0);
+
+      // 3. The runbook (docs/BACKUP-RESTORE.md §1): the baseline records 0001
+      //    and refuses at 0002 on this stale snapshot — the documented refusal —
+      //    then the plain migrate applies 0002-0007 for real, leaving no
+      //    timeline rows behind.
+      const refusal = await baseline();
+      expect(refusal.code).toBe(1);
+      expect(String(refusal.stderr)).toContain('baseline refuses to record 0002');
+      expect((await migrate()).trim()).toBe('migrate: applied 6, already applied 1');
+      expect((await scratch.query(`SELECT count(*)::int AS n FROM public.rr8_metrics WHERE dimension = 'timeline_management'`)).rows[0].n).toBe(0);
+
+      // 4. The boot after the migrate lands the fixture by itself.
+      const third = await boot();
+      expect(third).toContain('already seeded');
+      expect(third).toContain('rr31-fixture: applied the deterministic fixture (9 fixture personas, 15 reviews)');
+      expect((await scratch.query(`SELECT count(*)::int AS n FROM public.recruiters WHERE lower(name) = 'nick fang'`)).rows[0].n).toBe(1);
+      expect(await rr31Users()).toBe(9);
+
+      // 5. A reseed wipes everything back to snapshot level; the fixture skips
+      //    there (exit 0, never a brick), and the cycle repeats.
+      const confirm = /const SNAPSHOT_SHA256 = '([0-9a-f]+)'/.exec(
+        await readFile(new URL('./preview-reseed.mjs', import.meta.url), 'utf8'))?.[1];
+      expect(confirm).toBeTruthy();
+      const reseed = await run(process.execPath, [join(here, 'preview-reseed.mjs')],
+        { env: { ...env, RR20_PREVIEW_RESEED_CONFIRM: confirm } }).then(result => result.stdout);
+      expect(reseed).toContain('preview-reseed: restored the committed fixture snapshot');
+      expect(reseed).toContain('below the migration head');
+      expect(await rr31Users()).toBe(0);
+
+      // 6. Baseline+migrate again on the reset store, then boot: the fixture
+      //    re-applies with no operator step beyond the runbook's.
+      const refusalAgain = await baseline();
+      expect(refusalAgain.code).toBe(1);
+      expect(String(refusalAgain.stderr)).toContain('baseline refuses to record 0002');
+      expect((await migrate()).trim()).toBe('migrate: applied 6, already applied 1');
+      const fourth = await boot();
+      expect(fourth).toContain('rr31-fixture: applied the deterministic fixture (9 fixture personas, 15 reviews)');
+      expect(await rr31Users()).toBe(9);
+    } finally {
+      await scratch.end();
     }
   });
 });

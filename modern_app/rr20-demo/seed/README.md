@@ -52,10 +52,18 @@ below-threshold sibling (three approved reviews, unclaimed — meta-only), and
 an unrated sibling (one pending review plus a pending claim — the moderation
 queue's actionable items). Six reviewer personas (Seed Reviewer 39-44) and
 three owner personas hold it, fifteen reviews and forty-six metric rows in
-all. Unlike the supplements above it needs no operator step:
-`preview-seed.mjs` applies it at every boot on both a fresh snapshot load and
-an already-seeded database (via `rr31-fixture.mjs`, one transaction, skip when
-its `rr31-%` users exist), and `preview-reseed.mjs` restores it after a reset.
+all. The supplement itself refuses a store below the migration head (no
+`profile_claims.identity_provider` — `0005` — or `timeline_management` rows
+`0007` renames), and the boot step (`rr31-fixture.mjs`, one transaction) is
+skip-aware about the same condition: the committed snapshot predates
+migrations `0002`–`0007`, so right after a fresh load or a
+`preview-reseed.mjs` reset the store is below head, the fixture skips with a
+log naming the operator step, and it applies itself on the first boot after
+the runbook's baseline+migrate (docs/BACKUP-RESTORE.md §1) — the same
+operator step the reply tables and the RR-23 cleanup state need. On a store
+already at head, `preview-seed.mjs` applies it at every boot (skip when its
+`rr31-%` users exist), so a database that has run the migrate once never
+needs another operator step for the fixture.
 
 `preview-reseed.mjs` resets a dirtied preview database back to this exact
 snapshot — the sign-up form accumulates non-fixture accounts during a

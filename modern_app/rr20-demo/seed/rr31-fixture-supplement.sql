@@ -34,13 +34,20 @@
 -- consults the clock — and the public slugs are sha256-derived from the names,
 -- so regenerating never changes a listing's identity or address. Applied in
 -- one transaction; refuses a second run, any database missing its base tables,
--- one without a moderator to attribute the claim approvals to, and one that
--- already holds a Nick Fang listing. It does NOT require the rr8_conversion
+-- a store below the migration head (no profile_claims.identity_provider — 0005
+-- — or timeline_management rows still live — 0007), one without a moderator to
+-- attribute the claim approvals to, and one that already holds a Nick Fang
+-- listing. It does NOT require the rr8_conversion
 -- marker, so a bare rr8 + demo-schema database can apply it too. Deliberately
 -- not part of preview-seed.sql.gz: the snapshot stays the provisioner's
 -- output, and preview-seed.mjs applies this step at boot on both a fresh
--- snapshot load and an already-seeded database, so it also re-applies by itself
--- after a preview-reseed.mjs reset.
+-- snapshot load and an already-seeded database. The committed snapshot
+-- predates migrations 0002-0007, so right after a fresh load (or a
+-- preview-reseed.mjs reset) the store is below head and the boot step
+-- (rr31-fixture.mjs) skips with a log naming the operator step — this
+-- refusal included — until the runbook's baseline+migrate
+-- (docs/BACKUP-RESTORE.md §1) brings the store to head; the fixture then
+-- applies itself on the next boot.
 
 DO $$ BEGIN
   IF EXISTS (SELECT 1 FROM users WHERE email_hmac LIKE 'rr31-supplement-%' OR email_hmac LIKE 'rr31-owner-%') THEN
@@ -51,6 +58,13 @@ DO $$ BEGIN
       'rr20_demo_profiles', 'rr20_demo_owner_moderator']) AS t(name)
     WHERE to_regclass('public.' || t.name) IS NULL) THEN
     RAISE EXCEPTION 'the RR-31 fixture supplement needs the base tables (legacy + rr8 store + demo tables)';
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'profile_claims' AND column_name = 'identity_provider') THEN
+    RAISE EXCEPTION 'the RR-31 fixture supplement needs migration 0005 (profile_claims.identity_provider); run scripts/migrate.mjs per docs/BACKUP-RESTORE.md first';
+  END IF;
+  IF EXISTS (SELECT 1 FROM rr8_metrics WHERE dimension = 'timeline_management') THEN
+    RAISE EXCEPTION 'the RR-31 fixture supplement needs migration 0007 (timeline_management rows are still live); run scripts/migrate.mjs per docs/BACKUP-RESTORE.md first';
   END IF;
   IF COALESCE((SELECT m.user_id FROM rr20_demo_owner_moderator m LIMIT 1),
               (SELECT min(id) FROM users WHERE role = 'moderator')) IS NULL THEN

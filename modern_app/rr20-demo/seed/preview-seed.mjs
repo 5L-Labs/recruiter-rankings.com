@@ -16,9 +16,14 @@
 //
 // RR-31: the deterministic fixture supplement (rr31-fixture-supplement.sql) rides
 // along on every boot, after the snapshot step on both paths above. It is not part
-// of the snapshot itself — the snapshot stays the provisioner's output — so an
-// already-seeded database picks the fixture up on the first boot after this code
-// deploys, and a preview-reseed.mjs reset restores it through the same step.
+// of the snapshot itself — the snapshot stays the provisioner's output — and the
+// snapshot predates migrations 0002-0007, so a fresh load is always below the
+// migration head: the fixture step skips there (rr31-fixture.mjs, with a log
+// naming the operator step) and applies itself on the first boot after the
+// runbook's baseline+migrate (docs/BACKUP-RESTORE.md §1). A store already at head
+// picks the fixture up on the first boot after this code deploys, and a
+// preview-reseed.mjs reset restores it through the same step once that migrate
+// has run.
 import { readFile } from 'node:fs/promises';
 import { createHash } from 'node:crypto';
 import { gunzipSync } from 'node:zlib';
@@ -42,7 +47,8 @@ async function main() {
         (SELECT count(*) FROM public.users)::int AS users`);
       console.log(`preview-seed: already seeded (${counts.rows[0].reviews} reviews, ${counts.rows[0].users} users); nothing to do`);
       // RR-31: an already-seeded database still owes itself the deterministic
-      // fixture; it applies here on the first boot after this code deploys, and
+      // fixture; it applies here on the first boot after this code deploys —
+      // once the store is at head, a no-op skip with a log until then — and
       // skips in one query on every boot after.
       await ensureRr31Fixture(client);
       return;
@@ -69,7 +75,10 @@ async function main() {
       (SELECT count(*) FROM public.rr8_metrics)::int AS metrics, (SELECT count(*) FROM public.users)::int AS users`);
     const row = counts.rows[0];
     console.log(`preview-seed: applied the synthetic snapshot (${row.reviews} reviews, ${row.metrics} metrics, ${row.users} users)`);
-    // RR-31: the deterministic fixture rides along on a fresh snapshot load too.
+    // RR-31: the deterministic fixture rides along on a fresh snapshot load too —
+    // a no-op skip with a log here, because the just-loaded snapshot is always
+    // below the migration head; the runbook's baseline+migrate
+    // (docs/BACKUP-RESTORE.md §1) brings it to head and the next boot applies.
     await ensureRr31Fixture(client);
   } finally {
     await client.end();
