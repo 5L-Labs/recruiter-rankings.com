@@ -92,7 +92,10 @@ beforeAll(async () => {
   await adminClient.connect();
   await adminClient.query('DROP DATABASE IF EXISTS rr_restore_test WITH (FORCE)');
   await adminClient.query('CREATE DATABASE rr_restore_test');
-  restorePool = new pg.Pool({ connectionString: restoreUrl.toString() });
+  // idleTimeoutMillis: 0 keeps every client countable for endPoolFully
+  // (pool-drain.ts): pg-pool's idle timer would otherwise remove — and start
+  // closing — a client before the drain snapshots totalCount.
+  restorePool = new pg.Pool({ connectionString: restoreUrl.toString(), idleTimeoutMillis: 0 });
   // Minimal legacy tables (no identity columns needed; nothing inserts into them
   // after the mirror) then the RR-8 schema, then the restored state itself.
   await restorePool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text);
@@ -297,7 +300,8 @@ it('replays a pre-backup quarantine that was lifted after the backup, and gates 
     await adminClient.query('CREATE DATABASE rr_lift_test');
     const liftUrl = new URL(testUrl);
     liftUrl.pathname = '/rr_lift_test';
-    const liftPool = new pg.Pool({ connectionString: liftUrl.toString() });
+    // idleTimeoutMillis: 0 keeps every client countable for endPoolFully (pool-drain.ts).
+    const liftPool = new pg.Pool({ connectionString: liftUrl.toString(), idleTimeoutMillis: 0 });
     try {
       await liftPool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
       await liftPool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
@@ -451,7 +455,8 @@ it('keeps a pre-backup re-approval made under a still-active quarantine, replayi
     await adminClient.query('CREATE DATABASE rr_reapprove_test');
     const reapproveUrl = new URL(testUrl);
     reapproveUrl.pathname = '/rr_reapprove_test';
-    const reapprovePool = new pg.Pool({ connectionString: reapproveUrl.toString() });
+    // idleTimeoutMillis: 0 keeps every client countable for endPoolFully (pool-drain.ts).
+    const reapprovePool = new pg.Pool({ connectionString: reapproveUrl.toString(), idleTimeoutMillis: 0 });
     try {
       await reapprovePool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
       await reapprovePool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
@@ -637,7 +642,8 @@ SELECT setval(pg_get_serial_sequence('rr8_slots', 'id'), 5),
     await adminClient.query(`CREATE DATABASE ${name}`);
     const url = new URL(testUrl);
     url.pathname = `/${name}`;
-    const mirrorPool = new pg.Pool({ connectionString: url.toString() });
+    // idleTimeoutMillis: 0 keeps every client countable for endPoolFully (pool-drain.ts).
+    const mirrorPool = new pg.Pool({ connectionString: url.toString(), idleTimeoutMillis: 0 });
     await mirrorPool.query(`CREATE TABLE users (id bigint PRIMARY KEY, email_hmac text, role text)`);
     await mirrorPool.query(`CREATE TABLE recruiters (id bigint PRIMARY KEY, name text, public_slug text, company_id bigint);
       CREATE TABLE companies (id bigint PRIMARY KEY, name text);

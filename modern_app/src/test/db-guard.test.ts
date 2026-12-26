@@ -43,7 +43,8 @@ const probes: { name: string; pool: pg.Pool }[] = [];
 async function createdb(name: string) {
   await adminClient.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
   await adminClient.query(`CREATE DATABASE ${name}`);
-  const probe = new pg.Pool({ connectionString: probeUrl(name) });
+  // idleTimeoutMillis: 0 keeps every client countable for endPoolFully (pool-drain.ts).
+  const probe = new pg.Pool({ connectionString: probeUrl(name), idleTimeoutMillis: 0 });
   probes.push({ name, pool: probe });
   return probe;
 }

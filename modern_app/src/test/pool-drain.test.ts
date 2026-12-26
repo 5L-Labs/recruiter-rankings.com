@@ -10,7 +10,9 @@
 // exception: every test passed and the run still exited 1 (run 51944042200).
 // These tests pin both halves: a mid-close client killed by a FORCE drop does
 // surface that FATAL, and after endPoolFully resolves the database has no
-// backend left for the drop to kill.
+// backend left for the drop to kill. The held-socket test below is the revert
+// detector — a bare pool.end() resolves from the state it proves the drain
+// waits in — and the refusal test pins the idleTimeoutMillis: 0 contract.
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import pg from 'pg';
 import { guardAdminDdl } from './db-guard';
@@ -29,7 +31,9 @@ const urlFor = (name: string) => {
 // the convention the other whole-database tests use. "unused" is never
 // actually created: a pool that opened no client never needs its database.
 const scratch = (label: string) => `rr_drain_${label}_${process.pid}_test`;
-const scratchNames = [scratch('close'), scratch('unused'), scratch('kill'), scratch('held')];
+const scratchNames = [
+  scratch('close'), scratch('unused'), scratch('kill'), scratch('held'), scratch('pin'), scratch('refused'),
+];
 
 let adminClient: pg.Client;
 
@@ -87,7 +91,7 @@ describe('endPoolFully', () => {
     const name = scratch('close');
     await dropScratch(name);
     await adminClient.query(`CREATE DATABASE ${name}`);
-    const scratchPool = new pg.Pool({ connectionString: urlFor(name) });
+    const scratchPool = new pg.Pool({ connectionString: urlFor(name), idleTimeoutMillis: 0 });
     // Use it the way the replay tests use restorePool: sequential queries
     // through one client, released back to idle each time.
     await scratchPool.query('SELECT 1');
@@ -108,7 +112,7 @@ describe('endPoolFully', () => {
   it('ends a pool that never opened a client without waiting on any socket', async () => {
     // pg-pool emits no 'remove' for a client it never created, so this must
     // resolve through the empty-pool path rather than hang.
-    const unused = new pg.Pool({ connectionString: urlFor(scratch('unused')) });
+    const unused = new pg.Pool({ connectionString: urlFor(scratch('unused')), idleTimeoutMillis: 0 });
     await endPoolFully(unused);
   });
 
@@ -119,7 +123,7 @@ describe('endPoolFully', () => {
     const name = scratch('held');
     await dropScratch(name);
     await adminClient.query(`CREATE DATABASE ${name}`);
-    const heldPool = new pg.Pool({ connectionString: urlFor(name) });
+    const heldPool = new pg.Pool({ connectionString: urlFor(name), idleTimeoutMillis: 0 });
     await heldPool.query('SELECT 1');
     const held = await heldPool.connect();
 
@@ -140,7 +144,7 @@ describe('endPoolFully', () => {
     const name = scratch('kill');
     await dropScratch(name);
     await adminClient.query(`CREATE DATABASE ${name}`);
-    const killPool = new pg.Pool({ connectionString: urlFor(name) });
+    const killPool = new pg.Pool({ connectionString: urlFor(name), idleTimeoutMillis: 0 });
     await killPool.query('SELECT 1');
 
     // Hold the client's outgoing writes (pg's Terminate message and the TCP
@@ -174,5 +178,67 @@ describe('endPoolFully', () => {
     expect((fatal as { code?: string }).code).toBe('57P01');
     // The drop won: the scratch database is gone and its backend with it.
     expect(await backendCount(name)).toBe(0);
+    // The killed backend closed its side, but this client's patched stream
+    // never ended, so the socket sits half-open in CLOSE_WAIT. Destroy it so
+    // no handle outlives the test (auditor nit on 4b39864): the 'close' it
+    // fires completes the pending client end, and its 'remove' lands on an
+    // ended pool with no listener left to care.
+    stream.destroy();
   }, 30_000);
+
+  it('still waits mid-close — the state a revert to bare pool.end() resolves from', async () => {
+    // The revert detector (auditor F2 on 4b39864): with endPoolFully replaced
+    // by a bare `await pool.end()` all four tests above still pass, because
+    // on loopback the socket close usually wins the race the drain exists to
+    // remove. This one cannot: it holds a client's writes open, so the only
+    // thing that can complete the teardown is the drain's 'remove' count —
+    // which cannot fire while the socket is held. A bare pool.end() resolves
+    // microseconds after the end; the drain must still be pending here.
+    const name = scratch('pin');
+    await dropScratch(name);
+    await adminClient.query(`CREATE DATABASE ${name}`);
+    const pinPool = new pg.Pool({ connectionString: urlFor(name), idleTimeoutMillis: 0 });
+    const client = await pinPool.connect();
+    await client.query('SELECT 1');
+    const stream = (client as unknown as pg.Client).connection.stream;
+    // Hold the outgoing writes — pg's Terminate message and the TCP FIN — but
+    // save the real methods: unlike the kill test this one lets go again.
+    const realWrite = stream.write.bind(stream);
+    const realEnd = stream.end.bind(stream);
+    stream.write = () => true;
+    stream.end = () => stream; // Node types end() as returning this; pg ignores the value
+    client.release();
+
+    let resolved = false;
+    const drain = endPoolFully(pinPool).then(() => {
+      resolved = true;
+    });
+    await new Promise((wake) => setTimeout(wake, 500));
+    // Provably mid-close: the drain cannot have completed, and the backend
+    // is exactly the thing a following FORCE drop would kill.
+    expect(resolved, 'a held-open socket must keep the drain pending').toBe(false);
+    expect(await backendCount(name)).toBe(1);
+
+    // Let the socket close: the last 'remove' completes the drain, and the
+    // backend the drop needs gone is gone.
+    stream.write = realWrite;
+    stream.end = realEnd;
+    realEnd();
+    await drain;
+    expect(await backendCount(name)).toBe(0);
+    await dropScratch(name);
+  }, 30_000);
+
+  it('refuses a pool whose idle timer can remove a client before the drain counts it', async () => {
+    // The idle-timer contract (auditor F1 on 4b39864): pg-pool's idle timer
+    // removes a client from totalCount and only then starts closing it, so a
+    // pool with idle removal enabled can slip a mid-close client past the
+    // drain's snapshot — a snapshot of zero skips the wait entirely. The
+    // refusal turns that rare CI flake into a loud error at the call site.
+    // This pool never connects; only its constructor defaults matter.
+    const refused = new pg.Pool({ connectionString: urlFor(scratch('refused')) });
+    await expect(endPoolFully(refused)).rejects.toThrow(/idleTimeoutMillis: 0/);
+    // The refusal happens before anything is ended, so the pool is untouched.
+    await refused.end();
+  });
 });
