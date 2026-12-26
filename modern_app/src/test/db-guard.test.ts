@@ -58,14 +58,22 @@ async function expectRefusal(probe: pg.Pool, message: RegExp) {
 }
 
 beforeAll(async () => {
+  // This file administers whole databases too (the probes below), so its own
+  // admin DDL passes the same gate it tests: the cluster is authorized through
+  // the suite's marked test database before the first probe is created.
+  await guardAdminDdl(testUrl.toString());
   adminClient = new pg.Client({ connectionString: admin.toString() });
   await adminClient.connect();
 });
 
 afterAll(async () => {
   for (const { pool: probe } of probes) await probe.end();
-  for (const { name } of probes) await adminClient.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
-  await adminClient.end();
+  // adminClient exists only if beforeAll passed the gate, so a refusal leaves
+  // the cluster untouched instead of throwing on the way out.
+  if (adminClient) {
+    for (const { name } of probes) await adminClient.query(`DROP DATABASE IF EXISTS ${name} WITH (FORCE)`);
+    await adminClient.end();
+  }
 });
 
 describe('the test-database URL assertion', () => {

@@ -612,7 +612,7 @@ describe('the boot path on a real snapshot', () => {
   const run = promisify(execFile);
   const here = dirname(fileURLToPath(import.meta.url));
   const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
-  const scratchName = `rr31_boot_${process.pid}`;
+  const scratchName = `rr31_boot_${process.pid}_test`;
   const scratchUrl = (() => {
     const url = new URL(testUrl);
     url.pathname = `/${scratchName}`;

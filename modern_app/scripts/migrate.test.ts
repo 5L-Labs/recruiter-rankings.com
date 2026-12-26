@@ -85,9 +85,14 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
-  for (const { name } of dbs) await adminClient.query(`DROP DATABASE IF EXISTS ${name}`);
-  await adminClient.end();
-  await rm(tempDir, { recursive: true, force: true });
+  // adminClient and tempDir exist only if beforeAll got past the gate, so a
+  // refusal leaves the cluster and the filesystem untouched instead of throwing
+  // on the way out.
+  if (adminClient) {
+    for (const { name } of dbs) await adminClient.query(`DROP DATABASE IF EXISTS ${name}`);
+    await adminClient.end();
+  }
+  if (tempDir) await rm(tempDir, { recursive: true, force: true });
 });
 
 it('refuses a database the RR stack does not own and leaves nothing behind', async () => {

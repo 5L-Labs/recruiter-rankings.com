@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import pg from 'pg';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { dropTestTables } from '../src/test/db-guard';
 import { anonymousFirmListing, anonymousListing, edit, eligibleAggregates, moderate, permanentlyDelete, publishedTopTraits, submit, submitFirm, DIMENSIONS, SUBMISSION_LIMIT, type Actor } from './reviews';
 import { quarantine, liftQuarantine } from './quarantine';
+const testUrl = new URL(process.env.DATABASE_URL ?? 'postgres://postgres:postgres@localhost:5432/rr_test');
 let recruiter: number;
 let candidates: Actor[];
 let moderator: Actor;
@@ -137,33 +139,58 @@ describe('RR-8 owned review persistence', () => {
     // The users-row FOR UPDATE lock's real job: make each contributor's
     // rolling-limit check and the charge it admits atomic. A fresh contributor
     // starts one charge below the limit and races two submissions to two
-    // DIFFERENT targets — no slot conflict exists to decide anything, so
-    // without the lock both transactions would read the same count, both pass,
-    // and the contributor would end up charged past the limit. With it, the
-    // second transaction waits for the first to commit, reads the winner's
-    // charge, and is refused before it creates anything.
+    // DIFFERENT targets — no slot conflict exists to decide anything. Two
+    // short transactions rarely overlap on their own (the loser just waits
+    // for a pool connection while the winner runs to commit), so a third
+    // connection holds a SHARE lock on rr8_slots while both racers run: every
+    // submission inserts a slot before it charges, so the first racer parks at
+    // its slot insert with the users-row lock still held — nothing can commit —
+    // and the second parks with it. Both are visibly parked on locks in
+    // pg_stat_activity before the blocker releases them, so the overlap is
+    // guaranteed, not lucky. Without the users-row lock both racers read the
+    // same count while parked and both charge past the limit once released;
+    // with it, the second reads the winner's committed charge and is refused
+    // before it creates anything.
     const user = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
       VALUES ('rr8-rate-race', 'candidate', now(), now()) RETURNING id`);
     const racer: Actor = { userId: Number(user.rows[0].id), role: 'candidate' };
     await pool.query('INSERT INTO rr8_submissions (contributor_id) SELECT $1 FROM generate_series(1, $2)',
       [racer.userId, SUBMISSION_LIMIT - 1]);
     const otherTarget = await insertRecruiter({ name: 'Rate Race Other', slug: 'RR-0002' });
-    const results = await Promise.allSettled([
-      submit(racer, recruiter, score(2)),
-      submit(racer, otherTarget, score(4)),
-    ]);
-    expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
-    expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
-    expect((results.find(result => result.status === 'rejected') as PromiseRejectedResult).reason)
-      .toMatchObject({ message: 'Submission limit' });
-    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_submissions WHERE contributor_id = $1',
-      [racer.userId])).rows[0].n).toBe(SUBMISSION_LIMIT);
-    // The refused submission created nothing: one slot, one review.
-    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_slots WHERE contributor_id = $1',
-      [racer.userId])).rows[0].n).toBe(1);
-    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id'
-      + ' WHERE s.contributor_id = $1', [racer.userId])).rows[0].n).toBe(1);
-  });
+    const blocker = new pg.Client({ connectionString: testUrl.toString() });
+    await blocker.connect();
+    try {
+      await blocker.query('BEGIN');
+      await blocker.query('LOCK TABLE rr8_slots IN SHARE MODE');
+      const pending = Promise.allSettled([
+        submit(racer, recruiter, score(2)),
+        submit(racer, otherTarget, score(4)),
+      ]);
+      // Wait until both racers are parked on locks (one on the blocker's table
+      // lock, the other on the winner's users-row lock) — proof the two
+      // transactions are genuinely inside each other's window.
+      const parked = async () => (await pool.query(`SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'`)).rows[0].n;
+      const deadline = Date.now() + 10_000;
+      while (await parked() < 2 && Date.now() < deadline) await new Promise(resolve => setTimeout(resolve, 20));
+      expect(await parked()).toBe(2);
+      await blocker.query('COMMIT');
+      const results = await pending;
+      expect(results.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+      expect(results.filter(result => result.status === 'rejected')).toHaveLength(1);
+      expect((results.find(result => result.status === 'rejected') as PromiseRejectedResult).reason)
+        .toMatchObject({ message: 'Submission limit' });
+      expect((await pool.query('SELECT count(*)::int AS n FROM rr8_submissions WHERE contributor_id = $1',
+        [racer.userId])).rows[0].n).toBe(SUBMISSION_LIMIT);
+      // The refused submission created nothing: one slot, one review.
+      expect((await pool.query('SELECT count(*)::int AS n FROM rr8_slots WHERE contributor_id = $1',
+        [racer.userId])).rows[0].n).toBe(1);
+      expect((await pool.query('SELECT count(*)::int AS n FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id'
+        + ' WHERE s.contributor_id = $1', [racer.userId])).rows[0].n).toBe(1);
+    } finally {
+      await blocker.end();
+    }
+  }, 30_000);
   it('records exactly one private decision per successful moderation transition', async () => {
     const id = await submit(candidates[0], recruiter, score(3));
     const decisions = async () => (await pool.query(`SELECT review_id::int, moderator_id::int, decision, decided_at

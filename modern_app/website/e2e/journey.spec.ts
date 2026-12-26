@@ -21,7 +21,7 @@ const PROFILE = `/recruiter/${SLUG}`;
 const HIDDEN_COPY =
   'Aggregate scores appear once 5 distinct approved contributors have rated this recruiter.';
 
-test('a review crosses the five-contributor threshold through the real UI', async ({ page }) => {
+test('a review crosses the five-contributor threshold through the real UI', async ({ page, request }) => {
   // 1. Signed out, /submit is a gate: the sign-in link carries the way back.
   await page.goto('/submit');
   await expect(page.getByRole('heading', { name: 'Sign in first' })).toBeVisible();
@@ -120,8 +120,11 @@ test('a review crosses the five-contributor threshold through the real UI', asyn
 
   // The public JSON surface agrees with the HTML (RR-33 3A item 5): below the
   // threshold it carries identity only — no count, average or dimensions — so
-  // the aggregate is gone from every public surface, not just the profile page.
-  const json = await page.request.get(`/api/recruiter/${SLUG}`);
+  // the aggregate is gone from every public surface, not just the profile
+  // page. Read through the request fixture, an isolated context that shares
+  // nothing with the browser, so the check is a stranger's read — the public
+  // surface itself, not the owner's session.
+  const json = await request.get(`/api/recruiter/${SLUG}`);
   expect(json.status()).toBe(200);
   const payload = await json.json();
   expect(payload.slug).toBe(SLUG);
