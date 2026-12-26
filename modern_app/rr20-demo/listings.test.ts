@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { insertCompany, insertRecruiter, pool, resetDb } from '../src/test/db';
 import { moderate, submit, submitFirm, type Actor } from '../rr8/reviews';
-import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries, firmContext, rosterContext, listingOptions, splitPublishedRows } from './listings';
+import { directoryEntries, directoryFacets, directoryHref, firmFilterSuggestion, normalizeDirectoryFilters, publicRecruiterProfile, publicFirmProfile, publicJson, sitemapEntries, firmContext, rosterContext, listingOptions, splitPublishedRows, profileSubtitle } from './listings';
 import { GET as directoryApi } from './app/api/directory/route';
 import robots from './app/robots';
 import { origin } from './app/origin';
@@ -517,5 +517,26 @@ describe('splitPublishedRows (RR-29)', () => {
 
   it('renders nothing and hides nothing on an empty set', () => {
     expect(splitPublishedRows([], average)).toEqual({ published: [], hasHidden: false });
+  });
+});
+
+describe('profile subtitle (RR-32)', () => {
+  it('names the firm a recruiter belongs to, region appended when present', () => {
+    expect(profileSubtitle('Recruiter', { region: 'APAC', companyName: '5L Labs', firmId: 16 })).toBe('Recruiter at 5L Labs · APAC');
+    expect(profileSubtitle('Recruiter', { companyName: '5L Labs', firmId: 16 })).toBe('Recruiter at 5L Labs');
+  });
+
+  it('says independent only when there is no firm', () => {
+    expect(profileSubtitle('Recruiter', { region: 'APAC' })).toBe('Independent recruiter · APAC');
+    expect(profileSubtitle('Recruiter')).toBe('Independent recruiter');
+  });
+
+  it('never claims a firm from a name alone: the id must be present too', () => {
+    expect(profileSubtitle('Recruiter', { companyName: '5L Labs' })).toBe('Independent recruiter');
+  });
+
+  it('keeps the firm subtitle exactly as it was', () => {
+    expect(profileSubtitle('Firm', { region: 'APAC' })).toBe('Recruiting firm · Fictional listing · APAC');
+    expect(profileSubtitle('Firm')).toBe('Recruiting firm · Fictional listing');
   });
 });

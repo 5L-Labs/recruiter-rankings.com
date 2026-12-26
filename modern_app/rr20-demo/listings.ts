@@ -307,3 +307,17 @@ export function splitPublishedRows<Row>(rows: readonly Row[], average: (row: Row
   }
   return { published, hasHidden };
 }
+
+// RR-32: the one-line subtitle under a profile (and submit-target) name. A
+// recruiter linked to a firm is "Recruiter at <Firm>", never a contradictory
+// "Independent recruiter"; a name without an id is not enough to claim a firm —
+// the same both-present rule the profile's firm link already gates on. The
+// synthetic disclosure is the eyebrow's job ("… profile · synthetic"), not this
+// line's. Pure so the exact strings are pinned by tests.
+export type SubtitleMeta = Pick<ProfileMeta, 'region' | 'companyName' | 'firmId'>;
+export function profileSubtitle(kind: 'Recruiter' | 'Firm', meta?: SubtitleMeta): string {
+  const region = meta?.region ? ` · ${meta.region}` : '';
+  if (kind === 'Firm') return `Recruiting firm · Fictional listing${region}`;
+  const at = meta?.companyName && meta?.firmId ? `Recruiter at ${meta.companyName}` : 'Independent recruiter';
+  return `${at}${region}`;
+}

@@ -315,6 +315,37 @@ describe('permitted paths still work for their own roles', () => {
   });
 });
 
+// RR-32: the form's month input submits YYYY-MM; the store wants a real date.
+// The action layer maps the bare month to its first day — same quarter, same
+// trends — and leaves full dates alone, so the old date input behaves identically.
+describe('RR-32: the month input lands as a real date', () => {
+  it('stores a YYYY-MM submission as the first day of that month', async () => {
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const contributor = await registerDemoUser('Month Reviewer', 'reviewer');
+    cookie(contributor);
+    expect(await redirected(submitReviewAction(form({
+      kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
+      rating: '5', dimension_responsiveness: '5', occurredAt: '2026-11',
+    })))).toBe('/recruiter/aa11bb22?submitted=1');
+    const stored = (await pool.query('SELECT occurred_at::text AS occurred FROM rr8_reviews')).rows[0];
+    expect(stored.occurred).toBe('2026-11-01');
+  });
+
+  it('passes a full date through unchanged', async () => {
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const contributor = await registerDemoUser('Date Reviewer', 'reviewer');
+    cookie(contributor);
+    expect(await redirected(submitReviewAction(form({
+      kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
+      rating: '3', dimension_responsiveness: '3', occurredAt: '2026-10-17',
+    })))).toBe('/recruiter/aa11bb22?submitted=1');
+    const stored = (await pool.query('SELECT occurred_at::text AS occurred FROM rr8_reviews')).rows[0];
+    expect(stored.occurred).toBe('2026-10-17');
+  });
+});
+
 // RR-24: the form's "Prefer not to say" is a skipped question, not "No". These pin the
 // stored answer per value and the effect on the published aggregate.
 describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {

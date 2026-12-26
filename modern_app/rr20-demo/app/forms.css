@@ -21,8 +21,10 @@
 .panel .eyebrow{margin-bottom:10px}
 .panel p.hint{color:var(--ink-2);font-size:13px;margin:0 0 18px}
 .field{display:flex;flex-direction:column;gap:5px;margin-bottom:14px;max-width:420px}
-/* Form labels: sentence case per the spec — label-md, 12px/600, muted ink. */
-.field label{font-size:12px;font-weight:600;letter-spacing:.1px;color:var(--ink-2)}
+/* Form labels: sentence case per the spec — label-md, 12px/600, muted ink.
+   .field-label is the same style on a span: pill groups label an aria group
+   (role="group" + aria-labelledby), which a <label> cannot point at. */
+.field label,.field .field-label{font-size:12px;font-weight:600;letter-spacing:.1px;color:var(--ink-2)}
 .field input,.field select,.field textarea{font:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:var(--surface);color:var(--ink)}
 /* Form selects and the listing combobox share one muted chevron (the --chevron
    token in style.css): the native arrow is swapped for the same triangle the
@@ -124,3 +126,37 @@ a.button-ghost{display:inline-block;text-decoration:none}
 .picker-option{display:block;width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:8px 10px;font:inherit;font-size:13px;color:var(--ink);cursor:pointer}
 .picker-option:hover{background:var(--surface-low)}
 .picker-more{font-size:12px;color:var(--ink-3);padding:8px 10px}
+/* RR-32 target context card: who you are rating, at the top of the form. White
+   on the white panel, set apart by its border (the spec's card tokens). The
+   h2 inside a panel already renders Playfair 24px. */
+.target-card{background:var(--surface);border:1px solid var(--line);border-radius:12px;padding:18px 20px;margin:0 0 18px}
+.target-card h2{margin:0}
+.target-card .target-subtitle{color:var(--ink-2);font-size:13px;margin:4px 0 0}
+.target-card .target-back{display:inline-block;font-size:12px;font-weight:600;margin-top:10px}
+/* RR-32 one-tap pills. Active = the terracotta highlight pair; inactive = white
+   with the line border. The neutral answer is itself a pill, so no clear gesture. */
+.pill-row{display:flex;gap:8px;flex-wrap:wrap}
+.pill{background:var(--surface);border:1px solid var(--line);border-radius:999px;color:var(--ink-2);font:inherit;font-size:13px;font-weight:600;padding:8px 16px;cursor:pointer}
+.pill:hover{border-color:var(--accent-ink);color:var(--accent-ink)}
+.pill[aria-pressed="true"]{background:var(--terra-bg);border-color:var(--terra);color:var(--terra-ink)}
+.pill[aria-pressed="true"]:hover{color:var(--terra-ink)}
+/* RR-32 rating rows: the five categories as one-tap rows in a single card,
+   hairline-separated, with the live counter in the section header. Selected
+   number = the fig-plum accent pair; tapping it again clears back to unrated. */
+.rating-header{display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:16px 0 8px;flex-wrap:wrap}
+.rating-header .eyebrow{margin:0}
+.rating-counter{font-size:12px;font-weight:600;color:var(--ink-3);font-variant-numeric:tabular-nums}
+.rating-rows{border:1px solid var(--line);border-radius:12px;margin:0 0 18px;overflow:hidden}
+.rating-row{display:flex;align-items:center;justify-content:space-between;gap:16px;padding:14px 16px;flex-wrap:wrap}
+.rating-row + .rating-row{border-top:1px solid var(--surface-high)}
+.rating-copy{display:flex;flex-direction:column;gap:2px;flex:1;min-width:220px}
+.rating-copy .rating-title{font-size:14px;font-weight:600}
+.rating-copy .rating-help{font-size:12px;color:var(--ink-3);line-height:17px}
+.rate-buttons{display:flex;gap:6px;flex-shrink:0}
+.rate-button{width:40px;height:40px;border-radius:8px;border:1px solid var(--line);background:var(--surface);color:var(--ink-2);font:inherit;font-size:14px;font-weight:600;cursor:pointer;font-variant-numeric:tabular-nums}
+.rate-button:hover{border-color:var(--accent-ink);color:var(--accent-ink)}
+.rate-button[aria-pressed="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.rate-button[aria-pressed="true"]:hover{color:#fff}
+/* RR-32 submit bar: the renamed primary action plus its calm one-line note. */
+.submit-bar{display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin:0}
+.submit-note{color:var(--ink-3);font-size:12px;line-height:18px;margin:0;flex:1;min-width:200px}

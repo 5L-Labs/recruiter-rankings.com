@@ -206,6 +206,9 @@ footer b{color:var(--ink-2)}
    and its published score right, on one baseline. */
 .context-roster{display:flex;flex-direction:column;gap:10px;margin:0 0 12px}
 .context-roster .context-link{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+/* RR-32: the firm link and its score share one flex row — name left, score
+   right — so the two never collide horizontally on a narrow card. */
+.context-pair{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
 .not-enough{background:var(--surface-low);border:1px solid var(--line);padding:28px;border-radius:24px}
 .not-enough span{color:var(--terra);font-size:24px}
 .not-enough h3{font-family:var(--font-display);font-size:24px;font-weight:600;line-height:30px;margin:14px 0 8px}

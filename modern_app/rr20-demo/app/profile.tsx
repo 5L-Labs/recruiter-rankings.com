@@ -3,7 +3,7 @@ import Avatar from './avatar';
 import Star from './star';
 import { DIMENSION_LABELS } from '../labels';
 import { DIMENSIONS } from '../../rr8/reviews';
-import { splitPublishedRows, type ProfileContext } from '../listings';
+import { splitPublishedRows, profileSubtitle, type ProfileContext } from '../listings';
 import type { QuarterlyTrend } from '../../rr8/trends';
 import type { PublishedReply } from '../../rr8/replies';
 import { REPLY_KINDS, REPLY_KIND_LABELS } from '../../rr8/replies';
@@ -70,10 +70,11 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
       <div>
         <div className="eyebrow muted">{kind} profile <span>· synthetic</span></div>
         <h1>{profile.displayName}</h1>
-        <p>
-          {kind === 'Firm' ? 'Recruiting firm' : 'Independent recruiter'} · Fictional listing
-          {meta?.region && <> · {meta.region}</>}
-        </p>
+        {/* RR-32: the subtitle names the firm a linked recruiter works for
+            ("Recruiter at 5L Labs · APAC"); "Independent recruiter" only when
+            there is no firm. The synthetic disclosure lives in the eyebrow
+            directly above, not on this line. */}
+        <p>{profileSubtitle(kind, meta)}</p>
         <p style={{ margin: '8px 0 0' }}>
           {kind === 'Recruiter' && (meta?.verification === 'linkedin'
             ? <span className="badge verified">Verified owner</span>
@@ -165,10 +166,14 @@ export default function ProfileView({ profile, trend, kind, url, user, submitKey
           <span className="eyebrow muted">Profile context</span>
           <h3>Works at {context.name}</h3>
           <p>Reviews about this recruiter also roll up into {context.name}, which carries its own score once enough candidates have rated the firm itself or its recruiters.</p>
+          {/* RR-32: the link text and the firm's score share one flex row —
+              name left, score right — so they never collide on a narrow card. */}
           <Link className="context-link" href={`/firm/${context.firmId}`}>
-            View {possessive(context.name)} profile ↗
-            {context.average !== undefined && context.count !== undefined &&
-              <span className="context-score"><Star size={13}/>{context.average.toFixed(1)} / 5 · {context.count} {context.count === 1 ? 'review' : 'reviews'}</span>}
+            <span className="context-pair">
+              View {possessive(context.name)} profile ↗
+              {context.average !== undefined && context.count !== undefined &&
+                <span className="context-score"><Star size={13}/>{context.average.toFixed(1)} / 5 · {context.count} {context.count === 1 ? 'review' : 'reviews'}</span>}
+            </span>
           </Link>
           <p className="context-note">Scores appear on a profile only after five distinct approved contributors have rated it — a quiet page means thin data, not a clean record.</p>
         </section>}

@@ -181,6 +181,17 @@ function wouldRecommendFrom(form: FormData): boolean | undefined {
   throw new Error('Invalid recommendation');
 }
 
+// RR-32: the form's month input (type="month") submits YYYY-MM, but the store
+// wants a real date — a bare month maps to its first day, landing in the same
+// quarter either way. A full YYYY-MM-DD (what the same control's text fallback
+// submits, or the old date input) passes through unchanged, and the store's
+// strict date validation still rejects everything else.
+function occurredFrom(raw: string): string | undefined {
+  const value = raw.trim();
+  if (!value) return undefined;
+  return /^\d{4}-\d{2}$/.test(value) ? `${value}-01` : value;
+}
+
 function ratingFrom(form: FormData): Rating {
   // RR-26: only categories on the one list (rr8/categories.json) are read;
   // injected `dimension_*` fields for anything else are ignored here and would
@@ -193,7 +204,7 @@ function ratingFrom(form: FormData): Rating {
   return {
     rating: Number(form.get('rating')),
     dimensions,
-    occurredAt: String(form.get('occurredAt') ?? '') || undefined,
+    occurredAt: occurredFrom(String(form.get('occurredAt') ?? '')),
     outcome: String(form.get('outcome') ?? '') || undefined,
     wouldRecommend: wouldRecommendFrom(form),
   };

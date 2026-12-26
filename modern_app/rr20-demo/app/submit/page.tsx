@@ -1,15 +1,18 @@
 import Link from 'next/link';
 import pool from '../../../src/lib/db';
 import { resolveAppSession } from '../../app-auth';
-import { DIMENSIONS, OUTCOMES } from '../../../rr8/reviews';
-import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
-import { submitReviewAction } from '../../actions';
+import { OUTCOMES } from '../../../rr8/reviews';
+import { profileSubtitle } from '../../listings';
 import { canonical } from '../origin';
+import ReviewForm from './review-form';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Share your experience · Synthetic Workflow Demo', alternates: { canonical: canonical('/submit') } };
 
-type Target = { kind: 'recruiter' | 'firm'; key: string; name: string; id: number };
+// The who-you-are-rating card at the top of the form: identity fields only, and
+// the same subtitle string the profile page renders (profileSubtitle), so the
+// form confirms the target without leaking anything the profile withholds.
+type Target = { kind: 'recruiter' | 'firm'; key: string; name: string; id: number; subtitle: string };
 
 // Structured-only review submission: overall score plus any of the categories on the
 // one list, a date and an outcome. No free-text field exists anywhere in the flow.
@@ -50,11 +53,26 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
   const key = picked[1] ?? '';
   let target: Target | null = null;
   if (kind === 'recruiter' && key) {
-    const found = await pool.query('SELECT id::int AS id, name, public_slug AS key FROM recruiters WHERE public_slug = $1', [key]);
-    if (found.rows[0]) target = { kind, key: String(found.rows[0].key), name: String(found.rows[0].name), id: Number(found.rows[0].id) };
+    // The subtitle needs the firm behind the recruiter ("Recruiter at 5L Labs"),
+    // so the query joins companies — the same fields profileSubtitle reads.
+    const found = await pool.query(`SELECT r.id::int AS id, r.name, r.public_slug AS key, r.region, c.name AS company_name, c.id::int AS firm_id
+      FROM recruiters r LEFT JOIN companies c ON c.id = r.company_id WHERE r.public_slug = $1`, [key]);
+    if (found.rows[0]) {
+      const row = found.rows[0] as Record<string, unknown>;
+      target = { kind, key: String(row.key), name: String(row.name), id: Number(row.id),
+        subtitle: profileSubtitle('Recruiter', {
+          region: row.region ? String(row.region) : undefined,
+          companyName: row.company_name ? String(row.company_name) : undefined,
+          firmId: row.firm_id ? Number(row.firm_id) : undefined,
+        }) };
+    }
   } else if (kind === 'firm' && /^[1-9]\d*$/.test(key)) {
-    const found = await pool.query('SELECT id::int AS id, name FROM companies WHERE id = $1', [Number(key)]);
-    if (found.rows[0]) target = { kind, key, name: String(found.rows[0].name), id: Number(found.rows[0].id) };
+    const found = await pool.query('SELECT id::int AS id, name, region FROM companies WHERE id = $1', [Number(key)]);
+    if (found.rows[0]) {
+      const row = found.rows[0] as Record<string, unknown>;
+      target = { kind, key, name: String(row.name), id: Number(row.id),
+        subtitle: profileSubtitle('Firm', { region: row.region ? String(row.region) : undefined }) };
+    }
   }
 
   if (!target) {
@@ -82,57 +100,22 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
     </main>;
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const maxMonth = new Date().toISOString().slice(0, 7);
+  const profileHref = target.kind === 'firm' ? `/firm/${target.key}` : `/recruiter/${target.key}`;
+  // RR-32: the target card at the top of the form carries the back link now, so
+  // the outer rail link this page used to render is gone on this variant — the
+  // gate and picker variants keep theirs.
   return <main className="profile">
-    <Link className="back" href={target.kind === 'firm' ? `/firm/${target.key}` : `/recruiter/${target.key}`}>← &nbsp; Back to the profile</Link>
     {query.error && <div className="banner error">{query.error}</div>}
     <section className="panel">
       <div className="eyebrow muted">Structured experience · no free text</div>
-      <h2>Rate {target.name}</h2>
+      <div className="target-card">
+        <h2>{target.name}</h2>
+        <p className="target-subtitle">{target.subtitle}</p>
+        <Link className="target-back" href={profileHref}>← &nbsp; Back to profile</Link>
+      </div>
       <p className="hint">Score the overall experience and any categories you can speak to. Scores are 1 (poor) to 5 (excellent). Your submission is anonymous in public and lands pending moderation.</p>
-      <form action={submitReviewAction}>
-        <input type="hidden" name="kind" value={target.kind}/>
-        <input type="hidden" name="key" value={target.key}/>
-        <input type="hidden" name="targetId" value={target.id}/>
-        <div className="field">
-          <label htmlFor="rating">Overall experience (required)</label>
-          <select id="rating" name="rating" required defaultValue="5">
-            {[5, 4, 3, 2, 1].map(value => <option key={value} value={value}>{value} — {['Poor', 'Below average', 'Average', 'Good', 'Excellent'][value - 1]}</option>)}
-          </select>
-        </div>
-        <div className="field-row">
-          <div className="field">
-            <label htmlFor="occurredAt">When did it happen?</label>
-            <input id="occurredAt" name="occurredAt" type="date" max={today}/>
-          </div>
-          <div className="field">
-            <label htmlFor="outcome">Outcome</label>
-            <select id="outcome" name="outcome" defaultValue="">
-              <option value="">Prefer not to say</option>
-              {OUTCOMES.map(outcome => <option key={outcome} value={outcome}>{OUTCOME_LABELS[outcome]}</option>)}
-            </select>
-          </div>
-          <div className="field">
-            <label htmlFor="wouldRecommend">Would you recommend them?</label>
-            <select id="wouldRecommend" name="wouldRecommend" defaultValue="">
-              <option value="">Prefer not to say</option>
-              <option value="yes">Yes</option>
-              <option value="no">No</option>
-            </select>
-          </div>
-        </div>
-        <div className="eyebrow muted" style={{ margin: '16px 0 8px' }}>Categories — score at least one</div>
-        <div className="field-row">
-          {DIMENSIONS.map(dimension => <div className="field" key={dimension}>
-            <label htmlFor={`dimension_${dimension}`}>{DIMENSION_LABELS[dimension]}</label>
-            <select id={`dimension_${dimension}`} name={`dimension_${dimension}`} defaultValue="">
-              <option value="">N/A</option>
-              {[5, 4, 3, 2, 1].map(value => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </div>)}
-        </div>
-        <button className="button-primary" type="submit">Submit for moderation</button>
-      </form>
+      <ReviewForm kind={target.kind} targetKey={target.key} targetId={target.id} outcomes={OUTCOMES} maxMonth={maxMonth}/>
     </section>
   </main>;
 }
