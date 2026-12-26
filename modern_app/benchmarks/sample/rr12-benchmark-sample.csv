@@ -1,0 +1,105 @@
+section,region,size,dimension,period,reviews,contributors,average,status
+overall,APAC,Medium company,,,5,5,3.60,published
+overall,APAC,*,,,5,5,3.60,published
+overall,EU,Enterprise,,,19,,3.89,published
+overall,EU,Large company,,,13,13,3.69,published
+overall,EU,Small company,,,18,,3.83,published
+overall,EU,*,,,50,,3.82,published
+overall,Remote,Small company,,,5,5,2.20,published
+overall,Remote,*,,,5,5,2.20,published
+overall,US,Enterprise,,,18,,3.50,published
+overall,US,Large company,,,6,6,4.00,published
+overall,US,Small company,,,7,7,3.71,published
+overall,US,*,,,31,,3.65,published
+overall,*,Enterprise,,,37,,3.70,published
+overall,*,Large company,,,19,,3.79,published
+overall,*,Medium company,,,5,5,3.60,published
+overall,*,Small company,,,30,,3.53,published
+overall,*,*,,,91,,3.66,published
+dimension,APAC,Medium company,expectation_management,,,,,suppressed
+dimension,APAC,Medium company,job_match_quality,,,,,suppressed
+dimension,APAC,Medium company,professionalism_respect,,,,,suppressed
+dimension,APAC,Medium company,responsiveness,,,,,suppressed
+dimension,APAC,Medium company,role_clarity,,,,,suppressed
+dimension,APAC,*,expectation_management,,,,,suppressed
+dimension,APAC,*,job_match_quality,,,,,suppressed
+dimension,APAC,*,professionalism_respect,,,,,suppressed
+dimension,APAC,*,responsiveness,,,,,suppressed
+dimension,APAC,*,role_clarity,,,,,suppressed
+dimension,EU,Enterprise,expectation_management,,,,,suppressed
+dimension,EU,Enterprise,job_match_quality,,,,,suppressed
+dimension,EU,Enterprise,professionalism_respect,,,,3.80,published
+dimension,EU,Enterprise,responsiveness,,,,,suppressed
+dimension,EU,Enterprise,role_clarity,,,,,suppressed
+dimension,EU,Large company,expectation_management,,,,4.17,published
+dimension,EU,Large company,job_match_quality,,,,4.17,published
+dimension,EU,Large company,professionalism_respect,,,,4.29,published
+dimension,EU,Large company,responsiveness,,,,4.20,published
+dimension,EU,Large company,role_clarity,,,,3.90,published
+dimension,EU,Small company,expectation_management,,,,,suppressed
+dimension,EU,Small company,job_match_quality,,,,,suppressed
+dimension,EU,Small company,professionalism_respect,,,,,suppressed
+dimension,EU,Small company,responsiveness,,,,,suppressed
+dimension,EU,Small company,role_clarity,,,,,suppressed
+dimension,EU,*,expectation_management,,,,4.17,published
+dimension,EU,*,job_match_quality,,,,4.17,published
+dimension,EU,*,professionalism_respect,,,,4.08,published
+dimension,EU,*,responsiveness,,,,4.20,published
+dimension,EU,*,role_clarity,,,,3.90,published
+dimension,Remote,Small company,expectation_management,,,,,suppressed
+dimension,Remote,Small company,job_match_quality,,,,,suppressed
+dimension,Remote,Small company,professionalism_respect,,,,,suppressed
+dimension,Remote,Small company,responsiveness,,,,,suppressed
+dimension,Remote,Small company,role_clarity,,,,,suppressed
+dimension,Remote,*,expectation_management,,,,,suppressed
+dimension,Remote,*,job_match_quality,,,,,suppressed
+dimension,Remote,*,professionalism_respect,,,,,suppressed
+dimension,Remote,*,responsiveness,,,,,suppressed
+dimension,Remote,*,role_clarity,,,,,suppressed
+dimension,US,Enterprise,expectation_management,,,,,suppressed
+dimension,US,Enterprise,job_match_quality,,,,,suppressed
+dimension,US,Enterprise,professionalism_respect,,,,,suppressed
+dimension,US,Enterprise,responsiveness,,,,4.20,published
+dimension,US,Enterprise,role_clarity,,,,,suppressed
+dimension,US,Large company,expectation_management,,,,,suppressed
+dimension,US,Large company,job_match_quality,,,,,suppressed
+dimension,US,Large company,professionalism_respect,,,,,suppressed
+dimension,US,Large company,responsiveness,,,,,suppressed
+dimension,US,Large company,role_clarity,,,,,suppressed
+dimension,US,Small company,expectation_management,,,,,suppressed
+dimension,US,Small company,job_match_quality,,,,,suppressed
+dimension,US,Small company,professionalism_respect,,,,,suppressed
+dimension,US,Small company,responsiveness,,,,4.60,published
+dimension,US,Small company,role_clarity,,,,,suppressed
+dimension,US,*,expectation_management,,,,,suppressed
+dimension,US,*,job_match_quality,,,,,suppressed
+dimension,US,*,professionalism_respect,,,,,suppressed
+dimension,US,*,responsiveness,,,,4.40,published
+dimension,US,*,role_clarity,,,,,suppressed
+dimension,*,Enterprise,expectation_management,,,,,suppressed
+dimension,*,Enterprise,job_match_quality,,,,,suppressed
+dimension,*,Enterprise,professionalism_respect,,,,3.80,published
+dimension,*,Enterprise,responsiveness,,,,4.20,published
+dimension,*,Enterprise,role_clarity,,,,,suppressed
+dimension,*,Large company,expectation_management,,,,4.17,published
+dimension,*,Large company,job_match_quality,,,,4.17,published
+dimension,*,Large company,professionalism_respect,,,,4.29,published
+dimension,*,Large company,responsiveness,,,,4.20,published
+dimension,*,Large company,role_clarity,,,,3.90,published
+dimension,*,Medium company,expectation_management,,,,,suppressed
+dimension,*,Medium company,job_match_quality,,,,,suppressed
+dimension,*,Medium company,professionalism_respect,,,,,suppressed
+dimension,*,Medium company,responsiveness,,,,,suppressed
+dimension,*,Medium company,role_clarity,,,,,suppressed
+dimension,*,Small company,expectation_management,,,,,suppressed
+dimension,*,Small company,job_match_quality,,,,,suppressed
+dimension,*,Small company,professionalism_respect,,,,,suppressed
+dimension,*,Small company,responsiveness,,,,4.60,published
+dimension,*,Small company,role_clarity,,,,,suppressed
+dimension,*,*,expectation_management,,,,4.17,published
+dimension,*,*,job_match_quality,,,,4.17,published
+dimension,*,*,professionalism_respect,,,,4.08,published
+dimension,*,*,responsiveness,,,,4.30,published
+dimension,*,*,role_clarity,,,,3.90,published
+quarter,EU,Large company,,Q4 2026,6,6,3.83,published
+quarter,*,*,,Q4 2026,6,6,3.83,published
