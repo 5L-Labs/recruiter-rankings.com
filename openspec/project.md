@@ -4,9 +4,30 @@
 
 Recruiter-Rankings.com is a privacy-focused platform for de-identified recruiter quality signals and candidate reviews. The platform serves as a proof-of-concept targeting ~$5/month hosting costs while maintaining strong data privacy protections, content moderation, and k-anonymity for aggregate data.
 
+## Application Boundaries
+
+The active development target is the Next.js rewrite in `modern_app/`. The Rails app and Jekyll site are retired: keep them as the workflow and schema reference, and do not fix or extend them.
+
+| Application | Status | Role |
+|---|---|---|
+| `modern_app/src/` | Active | Next.js rewrite foundation: public surfaces on the Rails schema (search, profiles, takedown, sitemap); write paths wait for Clerk |
+| `modern_app/rr8/` | Active | RR-8 review store: callable store and schema for slots/reviews/metrics, thresholded aggregates, moderation, quarantine, bulk import. Disposable store schema, **not** a production migration |
+| `modern_app/rr20-demo/` | Active | RR-20 synthetic end-to-end demo (separate Next build): the whole workflow on fictional data; see `modern_app/rr20-demo/README.md` |
+| `modern_app/rr10-preview/` | Kept preview | Database-backed RR-10 preview on fictional fixtures |
+| `modern_app/rr10-browser-preview/` | Kept preview | Browser-only preview with no database; never build features on it |
+| `modern_app/rr12/` | Benchmark | Benchmark sample data |
+| `modern_app/experiment/` | Archived (RR-33) | RR-14 isolated experiment; removed from the tree and preserved in Git history |
+| `web/` + `site/` | Legacy, retiring | Rails + Jekyll app: workflow and schema reference only |
+
+### Modern app rules
+
+- **Auth coexistence**: the foundation (`modern_app/src/`) is Clerk-only. `rr20-demo` runs real Clerk and the synthetic demo personas side by side — both at once is a supported configuration (RR-10). The demo personas exist only behind `RR20_DEMO_AUTH=enabled` (plus the hosted-preview switch in production), and demo-enabled startup fails closed unless the connected database carries the approved synthetic conversion marker (`rr8_conversion.source_sha256`). Clerk-only operation never consults that marker.
+- **PostgreSQL versions**: the orb's foundation setup installs PostgreSQL 15 (`.agents/setup`; Rails-era local docs say 16), but the RR-8/RR-20 stack targets PostgreSQL 17 everywhere: the approved synthetic dump is PG17 custom format, modern CI runs `postgres:17`, and the backup/restore rehearsals ran on 17.
+- Entry commands and per-app rules: `modern_app/AGENTS.md`, `modern_app/README.md`, `modern_app/HANDOFF.md`; runbook `modern_app/docs/BACKUP-RESTORE.md`.
+
 ## Tech Stack
 
-### Ruby on Rails Application (`web/`)
+### Legacy: Ruby on Rails Application (`web/`) — retiring, reference only
 - **Ruby**: 3.4.7
 - **Rails**: 8.1+
 - **Database**: PostgreSQL (managed via Render.com)
