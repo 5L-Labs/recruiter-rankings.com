@@ -72,3 +72,59 @@ jobs:
       # RR-33: the RR-20 app is the sole Next target, so this is the one build CI
       # runs — with no database and no sign-in env, exactly as a clean runner would.
       - run: npm run build
+
+  journey:
+    name: Browser journey (Playwright)
+    runs-on: ubuntu-latest
+    # Same read-only posture as the test job: the journey (RR-33 Tests 3A item 5)
+    # drives a real Chromium against a local `next start` production server and
+    # the disposable journey database that scripts/journey-db.sh provisions —
+    # never anything shared, and no credentials but the throwaway journey ones.
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: modern_app
+
+    services:
+      postgres:
+        image: postgres:17
+        ports:
+          - 5432:5432
+        env:
+          POSTGRES_DB: rr_test
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 5
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: modern_app/package-lock.json
+
+      - run: npm ci
+
+      # The browser the journey drives; --with-deps installs the OS libraries
+      # the headless Chromium build needs.
+      - run: npx playwright install --with-deps chromium
+
+      - name: Provision the disposable journey database
+        run: npm run journey:db
+        env:
+          PGHOST: localhost
+          PGPORT: 5432
+          PGUSER: postgres
+          PGPASSWORD: postgres
+
+      - run: npm run build
+
+      - name: Browser journey
+        run: npx playwright test

@@ -147,3 +147,7 @@ recruiters_draft.csv
 
 # Amp orb portal manifests (generated)
 .amp/portals/
+
+# playwright browser journey artifacts
+modern_app/playwright-report/
+modern_app/test-results/

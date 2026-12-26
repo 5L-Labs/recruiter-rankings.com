@@ -17,6 +17,7 @@ went and where it still lives in Git history.
 ```bash
 npm run lint && npm run typecheck   # static checks
 npm test                            # Vitest against Postgres (TEST_DATABASE_URL, default rr_test)
+npm run test:journey                # Playwright browser journey (provisions its own database, builds, runs)
 npm run build                       # canonical RR-20 build; needs no database
 npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DATABASE_URL if empty
 ```

@@ -9,6 +9,8 @@
     "lint": "eslint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
+    "test:journey": "npm run journey:db && npm run build && playwright test",
+    "journey:db": "bash scripts/journey-db.sh",
     "db:setup": "bash scripts/db-setup.sh",
     "cleanup": "tsx scripts/cleanup-retention.ts",
     "benchmark-sample": "tsx scripts/benchmark-sample.ts",
@@ -23,6 +25,7 @@
   },
   "devDependencies": {
     "@clerk/backend": "^3.8.4",
+    "@playwright/test": "1.66.1",
     "@types/node": "^24.19.2",
     "@types/pg": "^8.20.0",
     "@types/react": "^19",
