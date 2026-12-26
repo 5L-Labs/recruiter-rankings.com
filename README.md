@@ -8,6 +8,10 @@ Open Question - Let Recruiters Rank you (Why not?)
 ## Developer Guidelines
 For detailed architecture, setup, and contribution guidelines, please refer to [AGENTS.md](AGENTS.md).
 
+**Where the code lives**: active development is the Next.js app in `modern_app/`
+(canonical app: `modern_app/rr20-demo/`). The Rails app (`web/`) and Jekyll site
+(`site/`) are legacy and retiring; see `openspec/project.md` → Application Boundaries.
+
 
 #Recruiter Rankings Workflows
 Data Objects
@@ -48,34 +52,32 @@ Aggregate Score
 
 ## Database Backups
 
-Automated backups are handled via `BackupService` and can be triggered via Rake task or `ScheduledBackupJob`.
+Backups run on a Raspberry Pi 4 container (`scripts/`), not on Render and not in the app.
 
-### Configuration
-Set the following environment variables:
-- `RENDER_API_KEY`: Render API key for database discovery.
-- `RENDER_DB_NAME`: The name of the database on Render.
-- `BACKUP_ENCRYPTION_KEY`: Secret key for AES-256 backup encryption.
-- `BACKUP_RETENTION_DAYS`: How many days to keep backups (default: 7).
-- `AWS_BUCKET`: (Optional) S3 bucket name for off-site storage.
-- `AWS_REGION`, `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_ENDPOINT`: S3 credentials.
+- **What it does**: every day at 2 AM UTC it streams `pg_dump` (plain format) through
+  `gzip` straight into Cloudflare R2 — no temp file, no encryption layer. Files are named
+  `backup-YYYYMMDD-HHMMSS.sql.gz` and are pruned after `RETENTION_DAYS` days (default 30).
+  A healthchecks.io ping reports success and failure.
+- **Env vars** (`scripts/.env.local`): `DATABASE_URL`, `R2_BUCKET`, `R2_ENDPOINT_URL`,
+  `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, optional `RETENTION_DAYS`, `HEALTHCHECK_URL`.
+- **Manual run / restore** (container entrypoint modes are `daemon`, `backup`,
+  `restore [filename|latest]`, `render-restore`; restore needs `TARGET_DB_URL`):
 
-### Manual Backup
 ```bash
-DB_NAME=my-db rake db:backup:create
+docker compose run --rm backup backup
+docker compose run --rm -e TARGET_DB_URL="postgres://user:pass@host/db" backup restore latest
 ```
 
-### Scheduling on Render
-Add a "Cron Job" service on Render with the command:
-```bash
-bundle exec rake db:backup:create
-```
-Schedule it to run daily (e.g., `0 2 * * *`).
+- **Local restore without Docker** (from `web/`, uses `R2_*` env vars from `web/.env`):
 
-### Restore
-1. Download the `.sql.gz.enc` file.
-2. Decrypt: `openssl enc -d -aes-256-cbc -k $BACKUP_ENCRYPTION_KEY -in backup.enc -out backup.sql.gz`
-3. Gunzip: `gunzip backup.sql.gz`
-4. Restore: `psql $DATABASE_URL < backup.sql`
+```bash
+rake 'db:backup:restore[backup-20260301-020012.sql.gz,postgres://localhost/rr_restore_test]'
+```
+
+- **Independent monthly test**: `.github/workflows/backup.yml` ("Monthly Restore Test")
+  restores the newest backup into an ephemeral CI postgres and asserts row counts.
+
+Full documentation: `docs/BACKUP.md`, `docs/RUNBOOK_RESTORE.md`, `docs/DATA_RETENTION.md`.
 
 
 

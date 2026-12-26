@@ -10,11 +10,14 @@ data or credentials.
 
 ## Guardrails
 
-- Sign-in runs in exactly one mode, chosen by configuration and enforced at
-  startup (`rr20-demo/instrumentation.ts`). **Demo mode** is the fake path for
+- Sign-in has two modes and they coexist (RR-10), enforced at startup
+  (`rr20-demo/instrumentation.ts`): a deployment configures at least one,
+  and both at once is a supported, tested configuration. **Demo mode** is the fake path for
   the walkthrough below: `RR20_DEMO_AUTH=enabled` plus
   `RR20_DEMO_AUTH_SECRET` and `RR20_DEMO_MODERATOR_TOKEN`. It is not real
-  authentication. Public sign-in offers reviewer and recruiter only.
+  authentication. Demo-enabled startup also verifies that the connected store
+  carries the approved synthetic conversion marker (`rr8_conversion`,
+  RR-33) and refuses to start against any other database. Public sign-in offers reviewer and recruiter only.
   Moderation is owner-only: the server protects a single seeded moderator
   identity, and the owner reaches it with the token on `/signin`, resolved
   server-side — public sign-up, the account picker, or a submitted user id
@@ -44,8 +47,9 @@ data or credentials.
   `RR20_PREVIEW_DEMO_AUTH=enabled` **and** `RR20_PREVIEW_ORIGIN` together,
   the exact configuration a hosted synthetic preview (RR-23) runs with —
   and otherwise refuses to start without the Clerk keys, so a
-  production-build preview is possible with real keys; enabling both
-  modes at once is a startup error. Key configuration is runtime-only:
+  production-build preview is possible with real keys. Clerk and demo
+  sign-in coexist: enabling both at once is a supported configuration
+  (RR-10), not a startup error. Key configuration is runtime-only:
   `proxy.ts` passes the publishable key to `clerkMiddleware` explicitly,
   because Clerk's own middleware reads `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`,
   which Next.js inlines at build time — a build made without that env
@@ -194,13 +198,13 @@ The start command deliberately runs no migrations: the service image carries
 no `psql`, and the seed snapshot is committed, versioned state. Schema
 extensions beyond the snapshot reach a preview database as operator steps
 against the preview database, exactly like the seed supplements (which also
-need `psql`): the committed snapshot predates migrations `0002`–`0006` (not
-regenerated since RR-15), so a freshly seeded or reseeded preview needs the
+need `psql`): the committed snapshot predates migrations `0002`–`0007` (it
+carries `0001`'s effect only), so a freshly seeded or reseeded preview needs the
 runbook's baseline-then-plain-migrate (docs/BACKUP-RESTORE.md §1) before the
-right-of-reply tables and `rr9_cleanup_state` exist — until then the in-app
-cleanup logs each hourly check as failed and the reply features are absent.
-The deployed preview's ledger is already at `0005`, so a plain migrate is all
-it takes to pick up `0006`.
+right-of-reply tables, `profile_claims.identity_provider` and
+`rr9_cleanup_state` exist — until then the in-app cleanup logs each hourly
+check as failed and the reply features are absent. The deployed preview's
+ledger is already at head (`0007`), so the migration step is a no-op there.
 
 ## Demo walkthrough
 

@@ -27,7 +27,7 @@ DATABASE_URL=<database> npm run migrate -- --dir <dir>  # migrations live elsewh
   (`rr20-demo/seed/preview-seed.mjs`), bring the ledger to head with
   `DATABASE_URL=<database> npm run migrate -- --baseline` followed by a plain
   `npm run migrate`. The two commands compose fail-closed on any snapshot state:
-  the committed snapshot was last regenerated before migrations `0002`–`0006`
+  the committed snapshot was last regenerated before migrations `0002`–`0007`
   landed, so it carries `0001`'s effect but not the later ones — its baseline
   records `0001` and refuses at `0002` (expected on a stale snapshot: baseline
   never executes and never records a migration whose effect is missing), and the

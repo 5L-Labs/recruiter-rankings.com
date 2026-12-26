@@ -1,36 +1,40 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# modern_app (Next.js rewrite)
 
-## Getting Started
+The Next.js rewrite of the Rails + Jekyll app in `web/` and `site/`. The
+canonical application is the RR-20 demo (`rr20-demo/`): the whole synthetic
+workflow on the RR-8 review store. The older surfaces in `src/` (public pages
+on the Rails schema) are retained legacy, not a second primary target; see
+`openspec/project.md` → Application Boundaries for the full map.
 
-First, run the development server:
+## Layout
+
+| Path | What it is |
+|---|---|
+| `src/` | Legacy foundation: public surfaces on the Rails schema, Clerk-only sign-in |
+| `rr8/` | RR-8 review store: schema, store code and tests (the store `rr20-demo` runs on) |
+| `rr20-demo/` | **Canonical app** — the RR-20 synthetic end-to-end demo (separate Next build; see `rr20-demo/README.md`) |
+| `rr10-preview/`, `rr10-browser-preview/`, `rr12/` | Kept previews and benchmark data |
+| `experiment/` | RR-14 isolated experiment, kept in the tree as a reference |
+| `db/`, `migrations/`, `scripts/`, `docs/` | Schema baseline, store migrations, tooling, runbooks |
+
+## Commands (run from `modern_app/`)
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm run lint && npm run typecheck   # static checks
+npm test                            # Vitest against Postgres (TEST_DATABASE_URL, default rr_test)
+npm run build                       # legacy foundation build; needs no database
+npm run build:rr20                  # canonical RR-20 build; needs no database
+npm run db:setup -- --seed          # load db/schema.sql + db/seed.sql into $DATABASE_URL if empty
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+One test suite covers everything (foundation, store, demo); `fileParallelism`
+is off because the files share one disposable database. The RR-20 app seeds its
+own data: `rr20-demo/provision-demo.sh` provisions a fresh disposable store and
+converts the approved synthetic dump (`rr20-demo/README.md`).
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+## Docs
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+- Status of the legacy foundation: `HANDOFF.md`
+- Runbook (backups, restore, migrations): `docs/BACKUP-RESTORE.md`
+- Canonical project definition: `openspec/project.md` (repo root)
+- Rules for agents working here: `AGENTS.md`

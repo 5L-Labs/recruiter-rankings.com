@@ -5,8 +5,9 @@ This file serves as a guide for AI agents working on the `recruiter-rankings.com
 
 ## Repository Structure
 
-- `web/`: Ruby on Rails application (dynamic content, admin, API).
-- `site/`: Jekyll static site (marketing pages).
+- `modern_app/`: Next.js rewrite — **active development target** (canonical app: `modern_app/rr20-demo/`; see `modern_app/AGENTS.md`).
+- `web/`: Ruby on Rails application (legacy, retiring — workflow and schema reference only).
+- `site/`: Jekyll static site (legacy, retiring).
 - `AGENTS.md`: Comprehensive developer guide and project overview.
 - `gameplan.md`: Technical design and roadmap.
 
