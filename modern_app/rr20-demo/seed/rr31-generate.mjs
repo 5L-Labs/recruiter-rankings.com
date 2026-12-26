@@ -237,7 +237,8 @@ export async function buildSupplementSql() {
 -- so regenerating never changes a listing's identity or address. Applied in
 -- one transaction; refuses a second run, any database missing its base tables,
 -- a store below the migration head (no profile_claims.identity_provider — 0005
--- — or timeline_management rows still live — 0007), one without a moderator to
+-- — timeline_management rows still live, or a rr_schema_migrations ledger that
+-- exists without 0007 recorded — 0007), one without a moderator to
 -- attribute the claim approvals to, and one that already holds a Nick Fang
 -- listing. It does NOT require the rr8_conversion
 -- marker, so a bare rr8 + demo-schema database can apply it too. Deliberately
@@ -267,6 +268,19 @@ DO $$ BEGIN
   END IF;
   IF EXISTS (SELECT 1 FROM rr8_metrics WHERE dimension = 'timeline_management') THEN
     RAISE EXCEPTION 'the RR-31 fixture supplement needs migration 0007 (timeline_management rows are still live); run scripts/migrate.mjs per docs/BACKUP-RESTORE.md first';
+  END IF;
+  -- The data checks above cannot prove 0007 ran: a store paused at ledger 0006
+  -- with its timeline rows deleted passes them, takes the fixture, and then
+  -- bricks the migrate the runbook prescribes — 0007 would refuse the rows the
+  -- fixture wrote. Wherever the migrate's own ledger exists it must agree, so
+  -- read it too; a store with no ledger table at all keeps the data checks as
+  -- its only witnesses. The ledger reference sits inside its own IF branch so
+  -- a database without the table never plans it.
+  IF EXISTS (SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'rr_schema_migrations') THEN
+    IF NOT EXISTS (SELECT 1 FROM rr_schema_migrations WHERE name = '0007-rr26-expectation-management.sql') THEN
+      RAISE EXCEPTION 'the RR-31 fixture supplement needs migration 0007 recorded in rr_schema_migrations; run scripts/migrate.mjs per docs/BACKUP-RESTORE.md first';
+    END IF;
   END IF;
   IF COALESCE((SELECT m.user_id FROM rr20_demo_owner_moderator m LIMIT 1),
               (SELECT min(id) FROM users WHERE role = 'moderator')) IS NULL THEN

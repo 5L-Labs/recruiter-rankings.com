@@ -8,7 +8,8 @@
 //   * fixture integrity — applying the supplement lands the exact roster, and
 //     every refusal (second apply, missing moderator, missing base tables, a
 //     store below the migration head — no profile_claims.identity_provider from
-//     0005, or timeline_management rows 0007 renames — an existing Nick Fang
+//     0005, timeline_management rows 0007 renames, or a rr_schema_migrations
+//     ledger that exists without 0007 recorded — an existing Nick Fang
 //     listing, a mid-flight collision) fails closed, leaving nothing behind;
 //   * threshold render — the public surfaces publish exactly the aggregates the
 //     five-distinct-approved-contributor threshold allows: a full profile, a
@@ -107,6 +108,27 @@ async function seedBelowHeadTimelineRow() {
     SELECT s.id, 4, 'approved' FROM rr8_slots s`);
   await pool.query(`INSERT INTO rr8_metrics (review_id, dimension, score)
     SELECT id, 'timeline_management', 4 FROM rr8_reviews`);
+}
+
+// The migrate's ledger at 0006 — everything recorded except the last migration.
+// This is the auditor's gap exactly: with the timeline rows deleted too, the
+// data checks alone read the store as at-head, and only the ledger can say 0007
+// never ran. Mirrors the table scripts/migrate.mjs creates.
+const MIGRATIONS_THROUGH_0006 = [
+  '0001-rr20-demo-profiles-fixture.sql',
+  '0002-rr15-recruiter-replies.sql',
+  '0003-rr15-reply-kind.sql',
+  '0004-rr8-reply-tokens.sql',
+  '0005-profile-claims-identity-provider.sql',
+  '0006-rr23-cleanup-state.sql',
+];
+
+async function seedLedgerWithout0007() {
+  await pool.query(`CREATE TABLE IF NOT EXISTS rr_schema_migrations (
+    name text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT clock_timestamp())`);
+  await pool.query(`INSERT INTO rr_schema_migrations (name)
+    SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, [MIGRATIONS_THROUGH_0006]);
 }
 
 // 0005's effect, restored the same way the migration adds it — cleanBase
@@ -268,6 +290,22 @@ describe('applying the supplement (fixture integrity)', () => {
     await seedBelowHeadTimelineRow();
     await expect(applySupplement()).rejects.toThrow(/migration 0007/);
     // cleanBase's truncate cascade wipes the chain before the next test.
+  });
+
+  it('refuses a store whose ledger exists without 0007 recorded', async () => {
+    // The auditor's gap: the data checks pass this store — 0005's column is
+    // there and the timeline rows were deleted — but the migrate's own ledger
+    // says 0007 never ran, and the fixture's expectation_management rows would
+    // be exactly what 0007's collision pre-check later refuses. The refusal
+    // names the ledger so it cannot be mistaken for the data-based 0007 one.
+    await seedLedgerWithout0007();
+    try {
+      await expect(applySupplement()).rejects.toThrow(/recorded in rr_schema_migrations/);
+    } finally {
+      // rr_test has no ledger of its own; never leave one behind for the rest
+      // of the suite.
+      await pool.query('DROP TABLE IF EXISTS rr_schema_migrations');
+    }
   });
 
   it('refuses a database missing its base tables', async () => {
@@ -510,6 +548,29 @@ describe('the boot helper behind preview-seed and preview-reseed', () => {
       }
       const logs = spy.mock.calls.map(args => args.join(' '));
       expect(logs.some(line => line.includes('below the migration head') && line.includes('0007'))).toBe(true);
+      expect((await pool.query(`SELECT count(*)::int AS n FROM users WHERE email_hmac LIKE 'rr31-%'`)).rows[0].n).toBe(0);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('skips — does not fail — a store whose ledger stopped before 0007, data checks green', async () => {
+    // The auditor's gap exactly: 0005's column is there and the timeline rows
+    // were deleted, so only the migrate's ledger can say 0007 never ran. The
+    // skip must name the ledger so the log cannot read as the data-based one.
+    const spy = vi.spyOn(console, 'log').mockImplementation(() => undefined);
+    try {
+      await seedLedgerWithout0007();
+      const client = await pool.connect();
+      try {
+        await expect(ensureRr31Fixture(client)).resolves.toBe(false);
+      } finally {
+        client.release();
+        await pool.query('DROP TABLE IF EXISTS rr_schema_migrations');
+      }
+      const logs = spy.mock.calls.map(args => args.join(' '));
+      expect(logs.some(line => line.includes('below the migration head') && line.includes('rr_schema_migrations'))).toBe(true);
+      // Skipped, not applied.
       expect((await pool.query(`SELECT count(*)::int AS n FROM users WHERE email_hmac LIKE 'rr31-%'`)).rows[0].n).toBe(0);
     } finally {
       spy.mockRestore();

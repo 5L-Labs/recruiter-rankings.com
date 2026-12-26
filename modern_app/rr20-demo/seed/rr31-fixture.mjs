@@ -6,7 +6,8 @@
 // The step is skip-aware, deliberately: a database the fixture cannot take yet must
 // not brick the boot. That is every fresh snapshot load — the committed snapshot
 // predates migrations 0002-0007, so it is below the migration head (no 0005
-// profile_claims.identity_provider, timeline_management rows 0007 renames) — and
+// profile_claims.identity_provider, timeline_management rows 0007 renames, a
+// rr_schema_migrations ledger that exists without 0007 recorded) — and
 // every database holding a walkthrough's own Nick Fang listing (a sign-up can
 // create one, and user data must never block a boot). Both skip with a log naming
 // the operator step, and the fixture applies itself on the next boot once it has
@@ -35,7 +36,8 @@ export async function ensureRr31Fixture(client) {
   // supplement, whose base-tables precheck refuses it with a clear message.
   const shape = await client.query(`SELECT
     to_regclass('public.rr8_metrics') IS NOT NULL AS metrics,
-    to_regclass('public.recruiters') IS NOT NULL AS recruiters`);
+    to_regclass('public.recruiters') IS NOT NULL AS recruiters,
+    to_regclass('public.rr_schema_migrations') IS NOT NULL AS ledger`);
   if (shape.rows[0].metrics && shape.rows[0].recruiters) {
     // The head gate. The fixture writes profile_claims.identity_provider (0005's
     // column) and expectation_management rows (0007's dimension name), so a store
@@ -49,6 +51,20 @@ export async function ensureRr31Fixture(client) {
     const behind = [];
     if (!head.rows[0].identity_provider) behind.push('profile_claims.identity_provider is missing (migration 0005)');
     if (!head.rows[0].expectation_management) behind.push('rr8_metrics still holds timeline_management rows (migration 0007)');
+    // The two data checks cannot prove 0007 ran: a store paused at ledger 0006
+    // with its timeline rows deleted passes both, takes the fixture, and then
+    // bricks the migrate the runbook prescribes — 0007 would refuse the rows
+    // the fixture wrote. Wherever the migrate's own ledger exists it must agree
+    // that 0007 ran; a store with no ledger table at all (a fresh snapshot
+    // before its first migrate, the test database) keeps the data checks as its
+    // only witnesses.
+    if (shape.rows[0].ledger) {
+      const ledger = await client.query(`SELECT EXISTS (SELECT 1 FROM public.rr_schema_migrations
+        WHERE name = '0007-rr26-expectation-management.sql') AS at_head`);
+      if (!ledger.rows[0].at_head) {
+        behind.push('rr_schema_migrations does not record 0007-rr26-expectation-management.sql (migration 0007)');
+      }
+    }
     if (behind.length > 0) {
       console.log(`rr31-fixture: the store is below the migration head (${behind.join('; ')}); run scripts/migrate.mjs per docs/BACKUP-RESTORE.md §1 and the fixture applies itself on the next boot`);
       return false;
