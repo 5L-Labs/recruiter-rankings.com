@@ -32,7 +32,7 @@ beforeEach(async () => {
 });
 afterAll(() => pool.end());
 
-// Approve the first n candidate reviews for both targets.
+// Approve the first n candidate reviews for both targets, and return their ids.
 async function approveFirst(target: 'recruiter' | 'firm', n: number) {
   const ids: number[] = [];
   for (const candidate of candidates.slice(0, n)) {
@@ -40,6 +40,7 @@ async function approveFirst(target: 'recruiter' | 'firm', n: number) {
     ids.push(id);
   }
   for (const id of ids) await moderate(moderator, id, 'approve');
+  return ids;
 }
 
 async function recruiterId() {
@@ -76,6 +77,28 @@ describe('threshold on every public surface', () => {
     expect(await publicJson('firm', firmId)).toMatchObject({ count: 5, average: 5 });
     expect(await publicFirmProfile(firmId)).toMatchObject({ count: 5, average: 5 });
     expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ average: 4, count: 5, verified: false });
+  });
+
+  it('flips every public surface across the threshold, in both directions', async () => {
+    // Four distinct approved contributors keep the aggregate hidden...
+    const approved = await approveFirst('recruiter', 4);
+    expect(await publicRecruiterProfile(SLUG)).toEqual({ slug: SLUG, displayName: 'Synthetic Name', meta: { verified: false, verification: null } });
+    expect(await publicJson('recruiter', SLUG)).toEqual({ slug: SLUG, displayName: 'Synthetic Name', meta: { verified: false, verification: null } });
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).not.toHaveProperty('count');
+
+    // ...the fifth publishes it on every read path at once...
+    const fifth = await submit(candidates[4], await recruiterId(), score(4));
+    await moderate(moderator, fifth, 'approve');
+    expect(await publicRecruiterProfile(SLUG)).toMatchObject({ count: 5, average: 4 });
+    expect(await publicJson('recruiter', SLUG)).toMatchObject({ count: 5, average: 4 });
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).toMatchObject({ count: 5, average: 4 });
+
+    // ...and removing one approved review drops it back below the threshold,
+    // hiding the aggregate everywhere again — the same store drives all surfaces.
+    await moderate(moderator, approved[0], 'remove');
+    expect(await publicRecruiterProfile(SLUG)).toEqual({ slug: SLUG, displayName: 'Synthetic Name', meta: { verified: false, verification: null } });
+    expect(await publicJson('recruiter', SLUG)).toEqual({ slug: SLUG, displayName: 'Synthetic Name', meta: { verified: false, verification: null } });
+    expect((await directoryEntries()).entries.find(entry => entry.key === SLUG)).not.toHaveProperty('count');
   });
 
   it('carries the top-trait chip only on a published recruiter card (RR-28)', async () => {
@@ -201,6 +224,17 @@ describe('directory joined filters and pagination', () => {
     expect(await allKeys({ q: 'synthetic', kind: 'recruiter', region: 'us', company: '', size: '' })).toEqual([]);
     expect(await allKeys({ q: 'batch', kind: '', region: 'us', company: '', size: '' })).toHaveLength(30);
     expect(await allKeys({ q: 'batch recruiter', kind: '', region: '', company: '', size: 'enterprise' })).toEqual([]);
+  });
+
+  it('treats LIKE wildcards literally in name search', async () => {
+    await insertRecruiter({ name: 'Bob 100% Real', slug: 'bob100' });
+    // '%%' is two literal percent characters, not a match-anything pattern:
+    // the directory matches by position(), never LIKE.
+    expect(await allKeys({ q: '%%', kind: '', region: '', company: '', size: '' })).toEqual([]);
+    // A percent sign inside a real name matches as itself.
+    expect(await allKeys({ q: '100%', kind: '', region: '', company: '', size: '' })).toEqual(['recruiter:bob100']);
+    // So does a partial query ending in the same character.
+    expect(await allKeys({ q: 'bob 100%', kind: '', region: '', company: '', size: '' })).toEqual(['recruiter:bob100']);
   });
 
   it('paginates the directory without overlap, honoring filters and bounds', async () => {

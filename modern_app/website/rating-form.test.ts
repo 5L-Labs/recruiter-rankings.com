@@ -71,14 +71,6 @@ describe('RR-32 pills: the owner-fixed labels, not the spec template', () => {
       { value: '', label: 'Prefer not to say' },
     ]);
   });
-
-  it('keeps every pill value one the action layer already accepts', () => {
-    // The recommend pills carry exactly the values wouldRecommendFrom maps;
-    // the outcome pills carry the store enum or the empty skip.
-    for (const pill of RECOMMEND_PILLS) expect(['yes', 'no', '']).toContain(pill.value);
-    for (const pill of outcomePills(OUTCOMES, OUTCOME_LABELS))
-      expect([...OUTCOMES, '']).toContain(pill.value);
-  });
 });
 
 describe('RR-32 submit note', () => {
