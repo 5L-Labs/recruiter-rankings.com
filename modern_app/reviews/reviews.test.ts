@@ -96,6 +96,40 @@ describe('RR-8 owned review persistence', () => {
     await expect(submitFirm(candidates[0], firms[10], score(3))).rejects.toThrow('Submission limit');
     await submitFirm(candidates[1], firms[10], score(3));
   });
+  it('serializes same-contributor duplicate races: exactly one review, one limit charge', async () => {
+    // RR-14's concurrent-duplicate race, ported to the RR-8 store: two submissions
+    // from one contributor race for the same slot. The user-row lock serializes
+    // them and the slot's unique constraint decides; the loser is refused before
+    // it is charged anything. The recruiter and firm targets race separately —
+    // their slots live in the slot table's different target column.
+    const recruiterRace = await Promise.allSettled([
+      submit(candidates[0], recruiter, score(2)),
+      submit(candidates[0], recruiter, score(4)),
+    ]);
+    expect(recruiterRace.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(recruiterRace.filter(result => result.status === 'rejected')).toHaveLength(1);
+    expect((recruiterRace.find(result => result.status === 'rejected') as PromiseRejectedResult).reason)
+      .toMatchObject({ message: 'Duplicate' });
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_slots')).rows[0].n).toBe(1);
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_reviews')).rows[0].n).toBe(1);
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_submissions WHERE contributor_id = $1',
+      [candidates[0].userId])).rows[0].n).toBe(1);
+
+    const firm = await insertCompany('Race Firm');
+    const firmRace = await Promise.allSettled([
+      submitFirm(candidates[1], firm, score(5)),
+      submitFirm(candidates[1], firm, score(3)),
+    ]);
+    expect(firmRace.filter(result => result.status === 'fulfilled')).toHaveLength(1);
+    expect(firmRace.filter(result => result.status === 'rejected')).toHaveLength(1);
+    expect((firmRace.find(result => result.status === 'rejected') as PromiseRejectedResult).reason)
+      .toMatchObject({ message: 'Duplicate' });
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_slots WHERE company_id = $1', [firm])).rows[0].n).toBe(1);
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id WHERE s.company_id = $1',
+      [firm])).rows[0].n).toBe(1);
+    expect((await pool.query('SELECT count(*)::int AS n FROM rr8_submissions WHERE contributor_id = $1',
+      [candidates[1].userId])).rows[0].n).toBe(1);
+  });
   it('records exactly one private decision per successful moderation transition', async () => {
     const id = await submit(candidates[0], recruiter, score(3));
     const decisions = async () => (await pool.query(`SELECT review_id::int, moderator_id::int, decision, decided_at
