@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { transaction, quarantined, listingPublishes, type Actor } from './reviews';
 
 // RR-15 recruiter right-of-reply. Only the verified owner of a listing (an approved
@@ -72,15 +73,15 @@ export async function replyTokens(reviewIds: number[]): Promise<Map<number, stri
 // ownership and form fields never decide authorization.
 export async function submitReply(author: { userId: number }, token: string, rawKind: string): Promise<number> {
   const kind = typeof rawKind === 'string' ? rawKind.trim() : '';
-  if (!(REPLY_KINDS as readonly string[]).includes(kind)) throw new Error('Pick a response type');
+  if (!(REPLY_KINDS as readonly string[]).includes(kind)) throw new UserError('Pick a response type');
   return transaction(async client => {
     const user = await client.query('SELECT role FROM users WHERE id = $1 FOR UPDATE', [author.userId]);
-    if (!user.rowCount || user.rows[0].role !== 'recruiter') throw new Error('Forbidden');
-    if (await quarantined(client, author.userId)) throw new Error('Quarantined');
+    if (!user.rowCount || user.rows[0].role !== 'recruiter') throw new UserError('Forbidden');
+    if (await quarantined(client, author.userId)) throw new UserError('Quarantined');
     // The form's opaque reference resolves to one review of the listing. Garbage or
     // stale references stop here; the reference itself grants nothing.
     const reference = await client.query('SELECT review_id::bigint AS review_id FROM rr8_reply_tokens WHERE token = $1', [token]);
-    if (!reference.rowCount) throw new Error('Invalid response reference');
+    if (!reference.rowCount) throw new UserError('Invalid response reference');
     const reviewId = Number(reference.rows[0].review_id);
     // The review must be the slot's current one (the one aggregates use), and its
     // slot must belong to a recruiter: firm-direct reviews (recruiter_id NULL) have
@@ -90,12 +91,12 @@ export async function submitReply(author: { userId: number }, token: string, raw
     const review = await client.query(`SELECT r.status, s.recruiter_id
       FROM rr8_reviews r JOIN rr8_slots s ON s.id = r.slot_id
       WHERE r.id = $1 AND s.current_review_id = $1 FOR UPDATE OF r`, [reviewId]);
-    if (!review.rowCount || review.rows[0].recruiter_id === null) throw new Error('Not found or forbidden');
-    if (review.rows[0].status !== 'approved') throw new Error('Only approved feedback can be answered');
+    if (!review.rowCount || review.rows[0].recruiter_id === null) throw new UserError('Not found or forbidden');
+    if (review.rows[0].status !== 'approved') throw new UserError('Only approved feedback can be answered');
     const claim = await client.query(`SELECT 1 FROM profile_claims
       WHERE user_id = $1 AND recruiter_id = $2 AND verified_at IS NOT NULL AND revoked_at IS NULL`,
       [author.userId, review.rows[0].recruiter_id]);
-    if (!claim.rowCount) throw new Error('Forbidden');
+    if (!claim.rowCount) throw new UserError('Forbidden');
     // Reply slots open only once the listing itself publishes — the five-distinct-
     // approved threshold every public surface applies. A reply reveals that
     // approved feedback about the listing exists, and below the threshold nothing
@@ -103,26 +104,26 @@ export async function submitReply(author: { userId: number }, token: string, raw
     // different contributor; publishedReplies re-checks it on every read, so a
     // reply can never surface under the threshold.)
     if (!(await listingPublishes(client, review.rows[0].recruiter_id)))
-      throw new Error('Reply slots open once your listing publishes');
+      throw new UserError('Reply slots open once your listing publishes');
     const reply = await client.query(`INSERT INTO rr8_replies (review_id, author_id, kind, status)
       VALUES ($1, $2, $3, 'pending')
       ON CONFLICT (review_id, author_id) WHERE status <> 'removed' DO NOTHING RETURNING id`,
       [reviewId, author.userId, kind]);
-    if (!reply.rowCount) throw new Error('Duplicate reply');
+    if (!reply.rowCount) throw new UserError('Duplicate reply');
     return Number(reply.rows[0].id);
   });
 }
 
 export async function moderateReply(actor: Actor, replyId: number, action: ReplyAction): Promise<void> {
-  if (actor.role !== 'moderator') throw new Error('Forbidden');
+  if (actor.role !== 'moderator') throw new UserError('Forbidden');
   const transition = REPLY_TRANSITIONS[action];
-  if (!transition) throw new Error('Invalid action');
+  if (!transition) throw new UserError('Invalid action');
   await transaction(async client => {
     const reply = await client.query('SELECT review_id, author_id, status FROM rr8_replies WHERE id = $1 FOR UPDATE', [replyId]);
-    if (!reply.rowCount || !transition.from.includes(reply.rows[0].status)) throw new Error('Invalid transition or not found');
+    if (!reply.rowCount || !transition.from.includes(reply.rows[0].status)) throw new UserError('Invalid transition or not found');
     const updated = await client.query('UPDATE rr8_replies SET status = $1 WHERE id = $2 AND status = ANY($3::text[]) RETURNING id',
       [transition.to, replyId, transition.from]);
-    if (!updated.rowCount) throw new Error('Invalid transition or not found');
+    if (!updated.rowCount) throw new UserError('Invalid transition or not found');
     await client.query('INSERT INTO rr8_reply_decisions (reply_id, moderator_id, decision) VALUES ($1, $2, $3)',
       [replyId, actor.userId, action]);
     await client.query(`INSERT INTO rr8_audit_actions (action, actor_id, subject_type, subject_id, notes)

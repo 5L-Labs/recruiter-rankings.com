@@ -1,8 +1,9 @@
 'use server';
 
 import { cookies, headers } from 'next/headers';
-import { redirect } from 'next/navigation';
+import { redirect, unstable_rethrow } from 'next/navigation';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { SESSION_COOKIE, sessionValue, registerDemoUser, ownerSignIn, authStatus, type DemoRole, type SessionUser } from './session';
 import { resolveAppSession, isAppOwnerModerator, registerClerkUser } from './app-auth';
 import { clerkConfigured } from './clerk-keys';
@@ -33,6 +34,19 @@ function back(path: string, error?: string): never {
   redirect(error ? `${path}${path.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : path);
 }
 
+// The banner channel (RR-33): only validation and policy denials (UserError — the
+// store's and forms' rejection messages) reach the visitor as an ?error= banner.
+// Anything else is unexpected: log it server-side and show the action's generic
+// fallback, so internals (env vars, database errors, provider outages) never
+// leak into a redirect URL. A redirect() from inside a try block is a control
+// flow, not a failure: unstable_rethrow passes it through untouched.
+function bannerMessage(error: unknown, fallback: string): string {
+  unstable_rethrow(error);
+  if (error instanceof UserError) return error.message;
+  console.error(`server action failed unexpectedly: ${error instanceof Error ? error.stack ?? error.message : String(error)}`);
+  return fallback;
+}
+
 // Where to send the visitor after sign-in: same-site paths only (see safeNextPath).
 function safeNext(raw: FormDataEntryValue | null): string {
   return safeNextPath(typeof raw === 'string' ? raw : null);
@@ -57,7 +71,7 @@ async function requireOwnerModerator(path: string): Promise<SessionUser> {
 
 function numberField(form: FormData, name: string): number {
   const value = Number(form.get(name));
-  if (!Number.isSafeInteger(value) || value <= 0) throw new Error(`Invalid ${name}`);
+  if (!Number.isSafeInteger(value) || value <= 0) throw new UserError(`Invalid ${name}`);
   return value;
 }
 
@@ -77,7 +91,7 @@ export async function signInAction(form: FormData) {
     try {
       userId = await ownerSignIn(ownerToken);
     } catch (error) {
-      back(path, error instanceof Error ? error.message : 'Owner sign-in failed');
+      back(path, bannerMessage(error, 'Owner sign-in failed'));
     }
     (await cookies()).set(SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: 'lax', path: '/' });
     redirect(next || '/');
@@ -103,7 +117,7 @@ export async function signInAction(form: FormData) {
     try {
       userId = await registerDemoUser(displayName, role);
     } catch (error) {
-      back(path, error instanceof Error ? error.message : 'Could not create the account');
+      back(path, bannerMessage(error, 'Could not create the account'));
     }
   }
   (await cookies()).set(SESSION_COOKIE, sessionValue(userId), { httpOnly: true, sameSite: 'lax', path: '/' });
@@ -128,7 +142,7 @@ export async function registerClerkUserAction(form: FormData) {
   try {
     await registerClerkUser(role);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not register the account');
+    back(path, bannerMessage(error, 'Could not register the account'));
   }
   redirect(next || '/');
 }
@@ -150,7 +164,7 @@ export async function registerRecruiterAction(form: FormData) {
       linkedinUrl: String(form.get('linkedinUrl') ?? ''),
     }));
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not register the listing');
+    back(path, bannerMessage(error, 'Could not register the listing'));
   }
   redirect(`/recruiter/${encodeURIComponent(slug)}?registered=1`);
 }
@@ -163,7 +177,7 @@ export async function decideClaimAction(form: FormData) {
   try {
     await decideClaim(user, numberField(form, 'claimId'), decision);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not decide the claim');
+    back(path, bannerMessage(error, 'Could not decide the claim'));
   }
   back(path);
 }
@@ -174,11 +188,11 @@ export async function decideClaimAction(form: FormData) {
 function wouldRecommendFrom(form: FormData): boolean | undefined {
   const value = form.get('wouldRecommend');
   if (value === null) return undefined;
-  if (typeof value !== 'string') throw new Error('Invalid recommendation');
+  if (typeof value !== 'string') throw new UserError('Invalid recommendation');
   if (value === '') return undefined;
   if (value === 'yes') return true;
   if (value === 'no') return false;
-  throw new Error('Invalid recommendation');
+  throw new UserError('Invalid recommendation');
 }
 
 // RR-32: the form's month input (type="month") submits YYYY-MM, but the store
@@ -220,7 +234,7 @@ export async function submitReviewAction(form: FormData) {
     else if (kind === 'firm') await submitFirm(storeActor(user), numberField(form, 'targetId'), ratingFrom(form));
     else back(path, 'Pick a recruiter or firm');
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not submit the review');
+    back(path, bannerMessage(error, 'Could not submit the review'));
   }
   redirect(`${kind === 'firm' ? `/firm/${encodeURIComponent(key)}` : `/recruiter/${encodeURIComponent(key)}`}?submitted=1`);
 }
@@ -233,7 +247,7 @@ export async function moderateReviewAction(form: FormData) {
   try {
     await moderate(storeActor(user), numberField(form, 'reviewId'), decision);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not moderate the review');
+    back(path, bannerMessage(error, 'Could not moderate the review'));
   }
   back(path);
 }
@@ -250,7 +264,7 @@ export async function submitReplyAction(form: FormData) {
   try {
     await submitReply({ userId: user.userId }, String(form.get('token') ?? ''), String(form.get('kind') ?? ''));
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not submit the response');
+    back(path, bannerMessage(error, 'Could not submit the response'));
   }
   redirect(`${path}?replied=1`);
 }
@@ -263,7 +277,7 @@ export async function moderateReplyAction(form: FormData) {
   try {
     await moderateReply(storeActor(user), numberField(form, 'replyId'), decision);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not moderate the response');
+    back(path, bannerMessage(error, 'Could not moderate the response'));
   }
   back(path);
 }
@@ -276,7 +290,7 @@ export async function quarantineAction(form: FormData) {
   try {
     await quarantine(storeActor(user), numberField(form, 'userId'), reason);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not quarantine the contributor');
+    back(path, bannerMessage(error, 'Could not quarantine the contributor'));
   }
   back(path);
 }
@@ -287,7 +301,7 @@ export async function liftQuarantineAction(form: FormData) {
   try {
     await liftQuarantine(storeActor(user), numberField(form, 'userId'));
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not lift the quarantine');
+    back(path, bannerMessage(error, 'Could not lift the quarantine'));
   }
   back(path);
 }
@@ -307,7 +321,7 @@ export async function importCsvAction(form: FormData) {
   try {
     report = await importCsv(storeActor(user), file.name, csv);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not import the file');
+    back(path, bannerMessage(error, 'Could not import the file'));
   }
   redirect(`${path}?batch=${report.batchId}`);
 }
@@ -320,7 +334,7 @@ export async function approveBatchAction(form: FormData) {
     batchId = numberField(form, 'batchId');
     await approveAllFromBatch(storeActor(user), batchId);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not approve the batch');
+    back(path, bannerMessage(error, 'Could not approve the batch'));
   }
   redirect(`${path}?batch=${batchId}`);
 }
@@ -349,7 +363,7 @@ export async function submitIntakeAction(form: FormData) {
       console.error(`anonymous intake refused: ${error.message}`);
       back(path, 'Could not submit the request');
     }
-    back(path, error instanceof Error ? error.message : 'Could not submit the request');
+    back(path, bannerMessage(error, 'Could not submit the request'));
   }
   redirect('/feedback/thanks');
 }
@@ -363,7 +377,7 @@ export async function decideIntakeAction(form: FormData) {
   try {
     await decideIntake(user, numberField(form, 'requestId'), decision);
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not decide the request');
+    back(path, bannerMessage(error, 'Could not decide the request'));
   }
   back(path);
 }
@@ -375,7 +389,7 @@ export async function purgeIntakeAction(form: FormData) {
   try {
     await purgeIntake(user, numberField(form, 'requestId'));
   } catch (error) {
-    back(path, error instanceof Error ? error.message : 'Could not delete the private content');
+    back(path, bannerMessage(error, 'Could not delete the private content'));
   }
   back(path);
 }

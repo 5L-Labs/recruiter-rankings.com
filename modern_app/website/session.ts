@@ -1,5 +1,6 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { transaction } from '../reviews/reviews';
 import { previewDemoAuthEnabled } from './preview-auth';
 
@@ -65,11 +66,11 @@ export async function resolveSession(raw: string | undefined): Promise<SessionUs
 }
 
 export async function registerDemoUser(displayName: string, role: DemoRole) {
-  if (!authStatus().enabled) throw new Error('Sign-in is disabled');
+  if (!authStatus().enabled) throw new UserError('Sign-in is disabled');
   if (role !== 'reviewer' && role !== 'recruiter')
-    throw new Error('Public sign-up offers reviewer or recruiter only; moderation is owner-only');
+    throw new UserError('Public sign-up offers reviewer or recruiter only; moderation is owner-only');
   const name = displayName.trim().slice(0, 60);
-  if (!name) throw new Error('A display name is required');
+  if (!name) throw new UserError('A display name is required');
   return transaction(async client => {
     const user = await client.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
       VALUES ($1, $2, $3, now(), now()) RETURNING id::int`,
@@ -103,10 +104,10 @@ export async function isOwnerModerator(user: SessionUser): Promise<boolean> {
 // it works only with the demo setting, secret and token — and in production only behind
 // the hosted-preview switch (RR-23).
 export async function ownerSignIn(token: string): Promise<number> {
-  if (!authStatus().enabled) throw new Error('Sign-in is disabled');
-  if (!ownerTokenMatches(token)) throw new Error('That is not the owner token for this demo');
+  if (!authStatus().enabled) throw new UserError('Sign-in is disabled');
+  if (!ownerTokenMatches(token)) throw new UserError('That is not the owner token for this demo');
   const userId = await ownerModeratorId();
-  if (userId === null) throw new Error('No owner moderator is configured for this demo');
+  if (userId === null) throw new UserError('No owner moderator is configured for this demo');
   return userId;
 }
 

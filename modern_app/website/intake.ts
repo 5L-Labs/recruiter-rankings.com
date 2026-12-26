@@ -9,6 +9,7 @@ export {
 } from './intake-limit-mode';
 export type { IntakeLimitMode } from './intake-limit-mode';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { transaction } from '../reviews/reviews';
 import { senderBucket } from './peer';
 import type { SessionUser } from './session';
@@ -41,9 +42,9 @@ export const INTAKE_GLOBAL_LIMIT = 200;
 const CONTROL_CHARS = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 
 function textField(value: unknown, max: number, tooLong: string): string {
-  if (typeof value !== 'string') throw new Error('Invalid submission');
+  if (typeof value !== 'string') throw new UserError('Invalid submission');
   const trimmed = value.replace(CONTROL_CHARS, '').trim();
-  if (trimmed.length > max) throw new Error(tooLong);
+  if (trimmed.length > max) throw new UserError(tooLong);
   return trimmed;
 }
 
@@ -79,11 +80,11 @@ export function matchListingReference<T extends { kind: string; key: string }>(r
 // identity. Returns nothing the caller could use as a receipt or public reference.
 export async function submitIntake({ user, kind, reference, message, contact, peer }: IntakeSubmission): Promise<void> {
   if (typeof kind !== 'string' || !(INTAKE_KINDS as readonly string[]).includes(kind)) {
-    throw new Error('Pick a valid request type');
+    throw new UserError('Pick a valid request type');
   }
   const normalizedKind = kind as IntakeKind;
   const normalizedMessage = textField(message, MESSAGE_MAX, `The message is too long (${MESSAGE_MAX} characters at most)`);
-  if (!normalizedMessage) throw new Error('A message is required');
+  if (!normalizedMessage) throw new UserError('A message is required');
   const normalizedContact =
     textField(contact, CONTACT_MAX, `That contact detail is too long (${CONTACT_MAX} characters at most)`) || null;
 
@@ -99,12 +100,12 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
       // validates its rows.
       if (packedKind === 'firm' &&
         (!/^\d+$/.test(targetKey) || !Number.isSafeInteger(Number(targetKey)) || Number(targetKey) <= 0)) {
-        throw new Error('Invalid listing reference');
+        throw new UserError('Invalid listing reference');
       }
       targetKind = packedKind;
-    } else throw new Error('Invalid listing reference');
+    } else throw new UserError('Invalid listing reference');
   } else if (normalizedKind !== 'feedback') {
-    throw new Error(`A ${normalizedKind} needs a recruiter or firm to point at`);
+    throw new UserError(`A ${normalizedKind} needs a recruiter or firm to point at`);
   }
 
   // The public form promises deletion after the retention window, so honor the cutoff on
@@ -133,11 +134,11 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
     let companyId: number | null = null;
     if (targetKind === 'recruiter') {
       const found = await client.query('SELECT id FROM recruiters WHERE public_slug = $1', [targetKey]);
-      if (!found.rowCount) throw new Error('That listing does not exist');
+      if (!found.rowCount) throw new UserError('That listing does not exist');
       recruiterId = Number(found.rows[0].id);
     } else if (targetKind === 'firm') {
       const found = await client.query('SELECT id FROM companies WHERE id = $1', [Number(targetKey)]);
-      if (!found.rowCount) throw new Error('That listing does not exist');
+      if (!found.rowCount) throw new UserError('That listing does not exist');
       companyId = Number(found.rows[0].id);
     }
     const rate = await client.query(
@@ -145,7 +146,7 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
        WHERE bucket = $1 AND created_at > clock_timestamp() - ($2 || ' hours')::interval`,
       [bucket, INTAKE_WINDOW_HOURS]
     );
-    if (rate.rows[0].count >= INTAKE_LIMIT) throw new Error('Too many requests right now; try again later');
+    if (rate.rows[0].count >= INTAKE_LIMIT) throw new UserError('Too many requests right now; try again later');
     // The same generic refusal for the global ceiling: which limit tripped is not the
     // sender's business, and signed-in submissions never reach this check. In launch
     // mode the check is gone entirely — per-sender buckets are the only anonymous cap.
@@ -155,7 +156,7 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
          WHERE bucket LIKE 'anon:%' AND created_at > clock_timestamp() - ($1 || ' hours')::interval`,
         [INTAKE_WINDOW_HOURS]
       );
-      if (global.rows[0].count >= INTAKE_GLOBAL_LIMIT) throw new Error('Too many requests right now; try again later');
+      if (global.rows[0].count >= INTAKE_GLOBAL_LIMIT) throw new UserError('Too many requests right now; try again later');
     }
 
     const inserted = await client.query(
@@ -272,7 +273,7 @@ export async function decideIntake(
   requestId: number,
   decision: 'resolve' | 'reject'
 ): Promise<void> {
-  if (owner.role !== 'moderator') throw new Error('Forbidden');
+  if (owner.role !== 'moderator') throw new UserError('Forbidden');
   const action = decision === 'resolve' ? 'resolved' : 'rejected';
   await transaction(async client => {
     const decided = await client.query(
@@ -282,7 +283,7 @@ export async function decideIntake(
        RETURNING id`,
       [requestId, action, owner.userId]
     );
-    if (!decided.rowCount) throw new Error('Not found or already decided');
+    if (!decided.rowCount) throw new UserError('Not found or already decided');
     await client.query(`INSERT INTO rr9_request_events (request_id, action, acted_by) VALUES ($1, $2, $3)`, [
       requestId,
       action,
@@ -295,7 +296,7 @@ export async function decideIntake(
 // target, who submitted, when) stay for the audit trail. The database CHECK constraint
 // refuses any purge that would leave text behind.
 export async function purgeIntake(owner: SessionUser, requestId: number): Promise<void> {
-  if (owner.role !== 'moderator') throw new Error('Forbidden');
+  if (owner.role !== 'moderator') throw new UserError('Forbidden');
   await transaction(async client => {
     const purged = await client.query(
       `UPDATE rr9_private_requests
@@ -305,7 +306,7 @@ export async function purgeIntake(owner: SessionUser, requestId: number): Promis
        RETURNING id`,
       [requestId, owner.userId]
     );
-    if (!purged.rowCount) throw new Error('Not found or already purged');
+    if (!purged.rowCount) throw new UserError('Not found or already purged');
     await client.query(`INSERT INTO rr9_request_events (request_id, action, acted_by) VALUES ($1, 'purged', $2)`, [
       requestId,
       owner.userId

@@ -40,7 +40,12 @@ const { jar, Redirected, clerk, headerBag } = vi.hoisted(() => {
     headerBag: { 'x-forwarded-for': '203.0.113.5' } as Record<string, string>,
   };
 });
-vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Redirected(url); } }));
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => { throw new Redirected(url); },
+  // Production's unstable_rethrow passes redirect control errors through catch
+  // blocks; the mock mirrors that for the harness's Redirected errors.
+  unstable_rethrow: (error: unknown) => { if (error instanceof Redirected) throw error; },
+}));
 vi.mock('@clerk/nextjs/server', () => ({
   auth: async () => {
     if (clerk.sessionError) throw clerk.sessionError;
@@ -761,3 +766,57 @@ describe('clerk mode at the action boundary', () => {
   });
 });
 
+// RR-33: the ?error= banner channel. Only validation and policy denials (UserError —
+// the store's and forms' rejection messages) may reach the visitor; an unexpected
+// failure (a database outage, say) collapses to the action's generic fallback and
+// is logged server-side, and a redirect() thrown inside a try block passes through
+// as the control flow it is. These pin all three properties at the action boundary.
+describe('the ?error= banner channel (RR-33)', () => {
+  it('carries a store validation message to the banner', async () => {
+    const owner = await seedModerator('Sam Moderator', true);
+    const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewId = await submit({ userId: contributor, role: 'candidate' }, target[0].id, { rating: 5, dimensions: { responsiveness: 5 } });
+    cookie(owner);
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' })))).toBe('/moderate');
+    // Approving again is a store policy denial, so its message is the banner.
+    expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' }))))
+      .toBe(errorUrl('/moderate', 'Invalid transition or not found'));
+  });
+
+  it('sanitizes an unexpected error to the generic fallback and logs it server-side', async () => {
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    cookie(contributor);
+    const logged: string[] = [];
+    const logSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(...args.map(String)); });
+    try {
+      // The store dies mid-transaction with a real database error: a foreign-key
+      // violation, whose message names internal tables and constraints. The banner
+      // must show only the generic fallback; the specifics belong to the server log.
+      const url = await redirected(submitReviewAction(form({
+        kind: 'recruiter', key: 'aa11bb22', targetId: '424242', rating: '5', dimension_responsiveness: '5',
+      })));
+      expect(url).toBe('/submit?kind=recruiter&key=aa11bb22&error=Could%20not%20submit%20the%20review');
+      expect(url).not.toContain('rr8_slots');
+      expect(url).not.toContain('violates');
+      expect(logged.join('\n')).toContain('violates');
+      // The failed submission rolled back and stored nothing.
+      expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(0);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
+  it('passes a redirect from inside the try block through with its banner intact', async () => {
+    // submitReviewAction calls back() inside its try: the control error that throws
+    // must not be mistaken for a failure. Before RR-33 the catch folded the redirect
+    // URL itself into the banner.
+    const contributor = await registerDemoUser('Kind Reviewer', 'reviewer');
+    cookie(contributor);
+    expect(await redirected(submitReviewAction(form({
+      kind: 'firmware', key: 'aa11bb22', targetId: '1', rating: '5', dimension_responsiveness: '5',
+    })))).toBe('/submit?kind=firmware&key=aa11bb22&error=Pick%20a%20recruiter%20or%20firm');
+    expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(0);
+  });
+});

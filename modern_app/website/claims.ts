@@ -1,5 +1,6 @@
 import { randomBytes } from 'node:crypto';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import type { PoolClient } from 'pg';
 import { transaction } from '../reviews/reviews';
 import type { SessionUser } from './session';
@@ -18,12 +19,12 @@ function audit(client: PoolClient, action: string, actorId: number, claimId: num
 export type Registration = { user: SessionUser; name: string; region: string; firmId?: number; firmName?: string; linkedinUrl?: string };
 
 export async function registerRecruiterListing({ user, name, region, firmId, firmName, linkedinUrl }: Registration) {
-  if (user.role !== 'recruiter') throw new Error('Forbidden');
+  if (user.role !== 'recruiter') throw new UserError('Forbidden');
   const trimmedName = name.trim().slice(0, 60);
-  if (trimmedName.length < 2) throw new Error('A listing name is required');
-  if (!(REGIONS as readonly string[]).includes(region)) throw new Error('Pick a region');
+  if (trimmedName.length < 2) throw new UserError('A listing name is required');
+  if (!(REGIONS as readonly string[]).includes(region)) throw new UserError('Pick a region');
   const url = linkedinUrl?.trim() || undefined;
-  if (url && !LINKEDIN.test(url)) throw new Error('The LinkedIn profile URL looks invalid');
+  if (url && !LINKEDIN.test(url)) throw new UserError('The LinkedIn profile URL looks invalid');
   return transaction(async client => {
     let companyId = firmId ?? null;
     if (companyId === null && firmName?.trim()) {
@@ -36,7 +37,7 @@ export async function registerRecruiterListing({ user, name, region, firmId, fir
       }
     } else if (companyId !== null) {
       const exists = await client.query('SELECT id FROM companies WHERE id = $1', [companyId]);
-      if (!exists.rowCount) throw new Error('Unknown firm');
+      if (!exists.rowCount) throw new UserError('Unknown firm');
     }
     // 8-hex public slug, like the legacy seed; retry on a collision.
     let slug = '';
@@ -48,7 +49,7 @@ export async function registerRecruiterListing({ user, name, region, firmId, fir
         [trimmedName, slug, companyId, region, url ?? null]);
       if (inserted.rowCount) { recruiterRow = inserted.rows[0]; break; }
     }
-    if (!recruiterRow) throw new Error('Slug collision; try again');
+    if (!recruiterRow) throw new UserError('Slug collision; try again');
     const recruiterId = Number(recruiterRow.id);
     // The claim records how identity was established at registration (RR-15
     // follow-up): a real Clerk sign-in backs the claim with a linked identity
@@ -66,15 +67,15 @@ export async function registerRecruiterListing({ user, name, region, firmId, fir
 }
 
 export async function decideClaim(user: SessionUser, claimId: number, decision: 'approve' | 'reject') {
-  if (user.role !== 'moderator') throw new Error('Forbidden');
-  if (decision !== 'approve' && decision !== 'reject') throw new Error('Invalid decision');
+  if (user.role !== 'moderator') throw new UserError('Forbidden');
+  if (decision !== 'approve' && decision !== 'reject') throw new UserError('Invalid decision');
   return transaction(async client => {
     const decided = decision === 'approve'
       ? await client.query(`UPDATE profile_claims SET verified_at = now(), updated_at = now()
           WHERE id = $1 AND verified_at IS NULL AND revoked_at IS NULL RETURNING recruiter_id::int`, [claimId])
       : await client.query(`UPDATE profile_claims SET revoked_at = now(), updated_at = now()
           WHERE id = $1 AND verified_at IS NULL AND revoked_at IS NULL RETURNING recruiter_id::int`, [claimId]);
-    if (!decided.rowCount) throw new Error('Not found or already decided');
+    if (!decided.rowCount) throw new UserError('Not found or already decided');
     const recruiterId = decided.rows[0].recruiter_id;
     if (decision === 'approve')
       await client.query('UPDATE recruiters SET verified_at = now(), updated_at = now() WHERE id = $1', [recruiterId]);

@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { PoolClient } from 'pg';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { DIMENSIONS, OUTCOMES, moderate, quarantined, storeSubmission, transaction, validDate, type Actor, type Target } from './reviews';
 
 // RR-18 bulk import: a moderator uploads a CSV of synthetic reviews. Every row is validated;
@@ -53,44 +54,44 @@ export function parseCsv(text: string): string[][] {
 async function resolveTarget(client: PoolClient, kind: string, key: string): Promise<Target> {
   if (kind === 'recruiter') {
     const found = await client.query('SELECT id FROM recruiters WHERE public_slug = $1', [key]);
-    if (!found.rowCount) throw new Error(`unknown recruiter "${key}"`);
+    if (!found.rowCount) throw new UserError(`unknown recruiter "${key}"`);
     return { kind: 'recruiter', id: Number(found.rows[0].id) };
   }
   if (kind === 'firm') {
-    if (!/^\d+$/.test(key)) throw new Error('firm id must be a number');
+    if (!/^\d+$/.test(key)) throw new UserError('firm id must be a number');
     const found = await client.query('SELECT id FROM companies WHERE id = $1', [Number(key)]);
-    if (!found.rowCount) throw new Error(`unknown firm "${key}"`);
+    if (!found.rowCount) throw new UserError(`unknown firm "${key}"`);
     return { kind: 'firm', id: Number(found.rows[0].id) };
   }
-  throw new Error('target_kind must be recruiter or firm');
+  throw new UserError('target_kind must be recruiter or firm');
 }
 
 async function resolveContributor(client: PoolClient, reference: string): Promise<number> {
   const found = await client.query('SELECT id, role FROM users WHERE email_hmac = $1', [reference]);
-  if (!found.rowCount) throw new Error('unknown contributor');
-  if (found.rows[0].role !== 'candidate') throw new Error('contributor is not a reviewer');
+  if (!found.rowCount) throw new UserError('unknown contributor');
+  if (found.rows[0].role !== 'candidate') throw new UserError('contributor is not a reviewer');
   const userId = Number(found.rows[0].id);
-  if (await quarantined(client, userId)) throw new Error('contributor is quarantined');
+  if (await quarantined(client, userId)) throw new UserError('contributor is quarantined');
   return userId;
 }
 
 function parseRating(cells: string[], at: (name: string) => number) {
   const overall = cells[at('overall')];
-  if (!/^[1-5]$/.test(overall)) throw new Error('overall must be an integer from 1 to 5');
+  if (!/^[1-5]$/.test(overall)) throw new UserError('overall must be an integer from 1 to 5');
   const dimensions: Record<string, number> = {};
   for (const dimension of DIMENSIONS) {
     const value = cells[at(dimension)];
     if (value === '') continue;
-    if (!/^[1-5]$/.test(value)) throw new Error(`${dimension} must be an integer from 1 to 5`);
+    if (!/^[1-5]$/.test(value)) throw new UserError(`${dimension} must be an integer from 1 to 5`);
     dimensions[dimension] = Number(value);
   }
-  if (!Object.keys(dimensions).length) throw new Error('at least one dimension score is required');
+  if (!Object.keys(dimensions).length) throw new UserError('at least one dimension score is required');
   const occurredAt = cells[at('occurred_at')];
-  if (occurredAt !== '' && !validDate(occurredAt)) throw new Error('invalid occurred date (YYYY-MM-DD)');
+  if (occurredAt !== '' && !validDate(occurredAt)) throw new UserError('invalid occurred date (YYYY-MM-DD)');
   const outcome = cells[at('outcome')];
-  if (outcome !== '' && !(OUTCOMES as readonly string[]).includes(outcome)) throw new Error('invalid outcome');
+  if (outcome !== '' && !(OUTCOMES as readonly string[]).includes(outcome)) throw new UserError('invalid outcome');
   const wouldRecommend = cells[at('would_recommend')];
-  if (wouldRecommend !== '' && wouldRecommend !== 'true' && wouldRecommend !== 'false') throw new Error('would_recommend must be true or false');
+  if (wouldRecommend !== '' && wouldRecommend !== 'true' && wouldRecommend !== 'false') throw new UserError('would_recommend must be true or false');
   return {
     rating: Number(overall),
     dimensions,
@@ -101,8 +102,8 @@ function parseRating(cells: string[], at: (name: string) => number) {
 }
 
 export async function importCsv(actor: Actor, filename: string, csv: string): Promise<ImportReport> {
-  if (actor.role !== 'moderator') throw new Error('Forbidden');
-  if (Buffer.byteLength(csv, 'utf8') > MAX_BYTES) throw new Error('CSV is larger than 1MB');
+  if (actor.role !== 'moderator') throw new UserError('Forbidden');
+  if (Buffer.byteLength(csv, 'utf8') > MAX_BYTES) throw new UserError('CSV is larger than 1MB');
   const batchHash = createHash('sha256').update(csv, 'utf8').digest('hex');
   const known = await pool.query('SELECT id::int, accepted_count, rejected_count FROM rr8_import_batches WHERE batch_hash = $1', [batchHash]);
   if (known.rowCount) {
@@ -113,12 +114,12 @@ export async function importCsv(actor: Actor, filename: string, csv: string): Pr
     };
   }
   const table = parseCsv(csv);
-  if (table.length < 2) throw new Error('CSV needs a header row and at least one data row');
+  if (table.length < 2) throw new UserError('CSV needs a header row and at least one data row');
   const header = table[0].map(column => column.trim());
   const expected = [...COLUMNS];
   if (header.length !== expected.length || header.some((column, index) => column !== expected[index]))
-    throw new Error(`Header must be exactly these columns, in order: ${expected.join(', ')}`);
-  if (table.length - 1 > MAX_ROWS) throw new Error(`CSV exceeds the ${MAX_ROWS} row limit`);
+    throw new UserError(`Header must be exactly these columns, in order: ${expected.join(', ')}`);
+  if (table.length - 1 > MAX_ROWS) throw new UserError(`CSV exceeds the ${MAX_ROWS} row limit`);
   const at = (name: string) => header.indexOf(name);
   const rejected: RejectedRow[] = [];
   let accepted = 0;
@@ -130,7 +131,7 @@ export async function importCsv(actor: Actor, filename: string, csv: string): Pr
       const line = i + 1;
       try {
         const cells = table[i];
-        if (cells.length !== header.length) throw new Error(`expected ${header.length} columns, found ${cells.length}`);
+        if (cells.length !== header.length) throw new UserError(`expected ${header.length} columns, found ${cells.length}`);
         const target = await resolveTarget(client, cells[at('target_kind')], cells[at('target')]);
         const contributor = await resolveContributor(client, cells[at('contributor')]);
         await storeSubmission(client, contributor, target, parseRating(cells, at), id);
@@ -155,7 +156,7 @@ export async function approveAllFromBatch(
   actor: Actor,
   batchId: number,
 ): Promise<{ approved: number; skipped: { reviewId: number; reason: string }[] }> {
-  if (actor.role !== 'moderator') throw new Error('Forbidden');
+  if (actor.role !== 'moderator') throw new UserError('Forbidden');
   const pending = await pool.query(`SELECT r.id::int AS id FROM rr8_reviews r
     WHERE r.import_batch_id = $1 AND r.status = 'pending' ORDER BY r.id`, [batchId]);
   let approved = 0;

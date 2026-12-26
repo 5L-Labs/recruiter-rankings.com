@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { transaction } from '../reviews/reviews';
 import { auth, clerkClient } from '@clerk/nextjs/server';
 import { DB_ROLE, type DemoRole, type SessionUser } from './session';
@@ -100,16 +101,16 @@ function isVerifiedLinkedInAccount(account: ClerkExternalAccount): boolean {
 // require a LinkedIn connection on the Clerk account, verified server-side; a provider
 // failure refuses registration instead of skipping the check.
 export async function registerClerkUser(role: DemoRole): Promise<number> {
-  if (!clerkConfigured()) throw new Error('Clerk sign-in is not configured in this environment');
+  if (!clerkConfigured()) throw new UserError('Clerk sign-in is not configured in this environment');
   const { userId } = await clerkAuth();
-  if (!userId) throw new Error('Sign in with Clerk first');
+  if (!userId) throw new UserError('Sign in with Clerk first');
   // The public registration path can never create or touch the owner identity: the
   // configured owner's moderator row appears only through the session mapping. Without
   // this guard a first-time owner registering as a reviewer would lock themselves out
   // of the owner gate with a candidate row.
-  if (userId === ownerClerkUserId()) throw new Error('This account is the configured owner; it needs no registration');
+  if (userId === ownerClerkUserId()) throw new UserError('This account is the configured owner; it needs no registration');
   if (role !== 'reviewer' && role !== 'recruiter')
-    throw new Error('Public sign-up offers reviewer or recruiter only; moderation is owner-only');
+    throw new UserError('Public sign-up offers reviewer or recruiter only; moderation is owner-only');
   let displayName = '';
   let linkedIn = false;
   try {
@@ -119,9 +120,9 @@ export async function registerClerkUser(role: DemoRole): Promise<number> {
   } catch (error) {
     console.error('RR-7: Clerk user lookup failed; refusing registration (fail closed)');
     if (error instanceof Error && process.env.NODE_ENV !== 'production') console.error(`  ${error.message}`);
-    throw new Error('Could not verify your LinkedIn connection with Clerk; try again');
+    throw new UserError('Could not verify your LinkedIn connection with Clerk; try again');
   }
-  if (!linkedIn) throw new Error('Your Clerk account needs a LinkedIn connection to register');
+  if (!linkedIn) throw new UserError('Your Clerk account needs a LinkedIn connection to register');
   const name = (displayName || `Clerk user ${userId.slice(-8)}`).slice(0, 60);
   return transaction(async client => {
     const inserted = await client.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)

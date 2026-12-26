@@ -1,5 +1,6 @@
 import type { Pool, PoolClient } from 'pg';
 import pool from '../src/lib/db';
+import { UserError } from '../src/lib/user-error';
 import { DIMENSIONS } from './categories';
 
 // Identity is a synthetic test seam, not an authentication mechanism.
@@ -28,10 +29,10 @@ export function validDate(value: string) {
 function validate(input: Rating) {
   const entries = Object.entries(input.dimensions);
   if (!entries.length || ![input.rating, ...entries.map(([, v]) => v)].every(v => Number.isInteger(v) && v >= 1 && v <= 5) ||
-      entries.some(([name]) => !DIMENSIONS.includes(name))) throw new Error('Invalid rating');
-  if (input.occurredAt !== undefined && !validDate(input.occurredAt)) throw new Error('Invalid occurred date');
-  if (input.outcome !== undefined && !(OUTCOMES as readonly string[]).includes(input.outcome)) throw new Error('Invalid outcome');
-  if (input.wouldRecommend !== undefined && typeof input.wouldRecommend !== 'boolean') throw new Error('Invalid would-recommend');
+      entries.some(([name]) => !DIMENSIONS.includes(name))) throw new UserError('Invalid rating');
+  if (input.occurredAt !== undefined && !validDate(input.occurredAt)) throw new UserError('Invalid occurred date');
+  if (input.outcome !== undefined && !(OUTCOMES as readonly string[]).includes(input.outcome)) throw new UserError('Invalid outcome');
+  if (input.wouldRecommend !== undefined && typeof input.wouldRecommend !== 'boolean') throw new UserError('Invalid would-recommend');
 }
 export async function transaction<T>(fn: (client: PoolClient) => Promise<T>): Promise<T> {
   const client = await pool.connect();
@@ -61,11 +62,11 @@ export async function submitFirm(actor: Actor, companyId: number, input: Rating)
   return submitTarget(actor, { kind: 'firm', id: companyId }, input);
 }
 async function submitTarget(actor: Actor, target: Target, input: Rating): Promise<number> {
-  if (actor.role !== 'candidate') throw new Error('Forbidden');
+  if (actor.role !== 'candidate') throw new UserError('Forbidden');
   return transaction(async client => {
     const user = await client.query('SELECT id FROM users WHERE id = $1 FOR UPDATE', [actor.userId]);
-    if (!user.rowCount) throw new Error('Not found');
-    if (await quarantined(client, actor.userId)) throw new Error('Quarantined');
+    if (!user.rowCount) throw new UserError('Not found');
+    if (await quarantined(client, actor.userId)) throw new UserError('Quarantined');
     return storeSubmission(client, actor.userId, target, input);
   });
 }
@@ -75,10 +76,10 @@ export async function storeSubmission(client: PoolClient, contributorId: number,
   validate(input);
   const rate = await client.query(`SELECT count(*)::int AS count FROM rr8_submissions
     WHERE contributor_id = $1 AND submitted_at > clock_timestamp() - interval '24 hours'`, [contributorId]);
-  if (rate.rows[0].count >= SUBMISSION_LIMIT) throw new Error('Submission limit');
+  if (rate.rows[0].count >= SUBMISSION_LIMIT) throw new UserError('Submission limit');
   const slot = await client.query(`INSERT INTO rr8_slots (recruiter_id, company_id, contributor_id) VALUES ($1, $2, $3)
     ON CONFLICT DO NOTHING RETURNING id`, [target.kind === 'recruiter' ? target.id : null, target.kind === 'firm' ? target.id : null, contributorId]);
-  if (!slot.rowCount) throw new Error('Duplicate');
+  if (!slot.rowCount) throw new UserError('Duplicate');
   const review = await client.query(`INSERT INTO rr8_reviews (slot_id, rating, status, occurred_at, outcome, would_recommend, import_batch_id)
     VALUES ($1, $2, 'pending', $3, $4, $5, $6) RETURNING id`,
     [slot.rows[0].id, input.rating, input.occurredAt ?? null, input.outcome ?? null, input.wouldRecommend ?? null, importBatchId ?? null]);
@@ -98,34 +99,34 @@ async function lockCurrent(client: PoolClient, id: number) {
 }
 export async function edit(actor: Actor, id: number, input: Rating): Promise<void> {
   validate(input);
-  if (actor.role !== 'candidate') throw new Error('Forbidden');
+  if (actor.role !== 'candidate') throw new UserError('Forbidden');
   await transaction(async client => {
     const current = await lockCurrent(client, id);
-    if (!current || Number(current.contributor_id) !== actor.userId || current.status === 'removed') throw new Error('Not found or forbidden');
+    if (!current || Number(current.contributor_id) !== actor.userId || current.status === 'removed') throw new UserError('Not found or forbidden');
     const updated = await client.query(`UPDATE rr8_reviews SET rating = $1, status = 'pending',
       occurred_at = COALESCE($3, occurred_at), outcome = COALESCE($4, outcome), would_recommend = COALESCE($5, would_recommend)
       WHERE id = $2 AND status IN ('pending', 'approved') RETURNING id`,
       [input.rating, id, input.occurredAt ?? null, input.outcome ?? null, input.wouldRecommend ?? null]);
-    if (!updated.rowCount) throw new Error('Not found or forbidden');
+    if (!updated.rowCount) throw new UserError('Not found or forbidden');
     await client.query('DELETE FROM rr8_metrics WHERE review_id = $1', [id]);
     await metrics(client, id, input.dimensions);
   });
 }
 export async function moderate(actor: Actor, id: number, action: 'approve' | 'remove'): Promise<void> {
-  if (actor.role !== 'moderator') throw new Error('Forbidden');
-  if (action !== 'approve' && action !== 'remove') throw new Error('Invalid action');
+  if (actor.role !== 'moderator') throw new UserError('Forbidden');
+  if (action !== 'approve' && action !== 'remove') throw new UserError('Invalid action');
   await transaction(async client => {
     const current = await lockCurrent(client, id);
-    if (!current || (action === 'approve' ? current.status !== 'pending' : !['pending', 'approved'].includes(current.status))) throw new Error('Invalid transition or not found');
+    if (!current || (action === 'approve' ? current.status !== 'pending' : !['pending', 'approved'].includes(current.status))) throw new UserError('Invalid transition or not found');
     const updated = await client.query('UPDATE rr8_reviews SET status = $1 WHERE id = $2 AND status = ANY($3::text[]) RETURNING id',
       [action === 'approve' ? 'approved' : 'removed', id, action === 'approve' ? ['pending'] : ['pending', 'approved']]);
-    if (!updated.rowCount) throw new Error('Invalid transition or not found');
+    if (!updated.rowCount) throw new UserError('Invalid transition or not found');
     await client.query('INSERT INTO rr8_moderation_decisions (review_id, moderator_id, decision) VALUES ($1, $2, $3)',
       [id, actor.userId, action]);
   });
 }
 export async function permanentlyDelete(actor: Actor, id: number): Promise<void> {
-  if (actor.role !== 'moderator') throw new Error('Forbidden');
+  if (actor.role !== 'moderator') throw new UserError('Forbidden');
   await transaction(async client => {
     const current = await lockCurrent(client, id);
     if (!current) return;

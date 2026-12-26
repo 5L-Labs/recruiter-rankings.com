@@ -37,7 +37,12 @@ const { jar, Redirected, clerk, headerBag } = vi.hoisted(() => {
     headerBag: { 'x-forwarded-for': '203.0.113.5' } as Record<string, string>,
   };
 });
-vi.mock('next/navigation', () => ({ redirect: (url: string) => { throw new Redirected(url); } }));
+vi.mock('next/navigation', () => ({
+  redirect: (url: string) => { throw new Redirected(url); },
+  // Production's unstable_rethrow passes redirect control errors through catch
+  // blocks; the mock mirrors that for the harness's Redirected errors.
+  unstable_rethrow: (error: unknown) => { if (error instanceof Redirected) throw error; },
+}));
 vi.mock('@clerk/nextjs/server', () => ({
   auth: async () => {
     if (clerk.sessionError) throw clerk.sessionError;
