@@ -5,13 +5,11 @@ on:
     branches: [main]
     paths:
       - "modern_app/**"
-      - "web/db/schema.rb"
       - ".github/workflows/modern-app.yml"
   push:
     branches: [main]
     paths:
       - "modern_app/**"
-      - "web/db/schema.rb"
       - ".github/workflows/modern-app.yml"
 
 jobs:

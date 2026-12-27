@@ -1,6 +1,8 @@
 name: Monthly Restore Test
 
 # Daily backups are handled by the RPi4 container (scripts/).
+# Production only: verifies backups of the production Rails database until the
+# RR-35 cutover retires it; this workflow and scripts/ are then deleted.
 # This workflow only runs an independent monthly restore verification in CI.
 
 on:

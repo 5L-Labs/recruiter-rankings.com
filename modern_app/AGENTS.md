@@ -6,7 +6,7 @@ This version has breaking changes — APIs, conventions, and file structure may 
 
 # modern_app (Next.js rewrite)
 
-Replaces the Rails + Jekyll app in `web/` and `site/`. The canonical app is `website/`
+Replaces the retired Rails + Jekyll app (removed from `main` by RR-35; see Git history). The canonical app is `website/`
 (the RR-20 synthetic end-to-end demo) on the RR-8 review store (`reviews/`); `src/` holds the
 shared database/test helpers. The older Next foundation, the RR-10 previews and the RR-14
 experiment were retired by the RR-33 consolidation — `docs/CONSOLIDATION.md` records what
@@ -33,9 +33,9 @@ refuses otherwise — while Clerk-only startup never consults the marker
 ## Data rules
 
 - No ORM: plain `pg` queries, each covered by tests that run against the real schema.
-- `db/schema.sql` is generated from the Rails schema, which still owns production
-  migrations. When `web/db/schema.rb` changes, regenerate it with `rails db:schema:load`
-  then `pg_dump --schema-only --no-owner --no-privileges` (see the file header).
+- `db/schema.sql` is the baseline schema and is owned here. It started as a dump of the
+  retired Rails schema; change it directly and add a numbered migration under
+  `migrations/` for every change an existing database needs.
 - Ratings stay hidden until a target has five distinct approved contributors; the store
   (`reviews/`) enforces the threshold and public pages never query around it.
 - No public free text: reviews are structured taps, recruiter responses are fixed

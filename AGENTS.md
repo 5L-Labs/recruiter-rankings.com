@@ -53,9 +53,9 @@ Do not duplicate content from these files. Reference them and read them at the s
 | Document | Purpose | Read When |
 |----------|---------|-----------|
 | `openspec/project.md` | Canonical project definition (tech stack, entities, workflows, constraints) | Always — start here |
-| `GEMINI.md` | Setup commands, env vars, configuration, development notes | Setting up or running locally |
+| `GEMINI.md` | Short pointer for Gemini-based agents | Only if you are Gemini |
 | `gameplan.md` | Technical design, roadmap, threat model, monetization | Planning features or architecture |
-| `TESTING_STANDARDS.md` | Test suite structure, coverage areas, quality standards | Writing or reviewing tests |
+| `TESTING_STANDARDS.md` | Test suite layout and quality standards for `modern_app/` | Writing or reviewing tests |
 
 ---
 
@@ -65,7 +65,7 @@ This project uses the OpenSpec change management system for structured feature d
 
 - **Active changes**: `openspec/changes/` — proposals, specs, designs, and task lists in progress
 - **Merged specs**: `openspec/specs/` — completed and accepted specifications
-- **Workflow tools**: `.kilocode/workflows/opsx-*.md` — automation for the change lifecycle
+- **Workflow tools**: `.github/prompts/opsx-*.prompt.md` and `.github/skills/openspec-*` — automation for the change lifecycle
 - **New features**: Use the `opsx-new` workflow (proposal -> specs -> design -> tasks -> apply)
 - **Continue work**: Use `opsx-continue` to resume an in-progress change
 
@@ -76,8 +76,8 @@ This project uses the OpenSpec change management system for structured feature d
 ### Repository Structure
 
 - `modern_app/` — Next.js rewrite: the active development target (canonical app `modern_app/website/`, the RR-20 synthetic site); commands in `modern_app/AGENTS.md`
-- `web/` — Ruby on Rails application (legacy, retiring — workflow and schema reference only)
-- `site/` — Jekyll static site (legacy, retiring; builds to `web/public/`)
+- `.agents/` — orb setup and resume scripts
+- `docs/`, `scripts/`, `.github/workflows/backup.yml` — production Rails database backups and restore runbook, kept only until the RR-35 cutover
 - `openspec/` — Project specs and change management
 
 ### Git & Remote Operations
@@ -122,21 +122,11 @@ Work scoped to `modern_app/` (the active development target) verifies with the
 commands in `modern_app/AGENTS.md`: `npm run lint`, `npm run typecheck`,
 `npm test` and `npm run build`, all from `modern_app/`.
 
-Run these commands from `web/` before any change to the legacy Rails app is
-considered complete:
-
-```bash
-# Unit + integration tests (pre-existing 5F/2E from locale/any_instance issues are acceptable)
-PARALLEL_WORKERS=1 bundle exec rails test
-
-# End-to-end browser tests (requires headless Chrome / cuprite)
-PARALLEL_WORKERS=1 bundle exec rails test:system
-```
-
-`PARALLEL_WORKERS=1` is required to avoid Ruby/pg segfaults with the pg gem.
+`npm run test:journey` runs the Playwright browser journey. The retired Rails app was
+removed by RR-35; production still serves its last deploy until cutover, from Git
+history, with auto-deploy off.
 
 - Verify changes locally before committing
-- For `site/`: run `bundle exec jekyll build` to verify static site builds
 
 ### Documentation Maintenance
 
@@ -150,9 +140,7 @@ PARALLEL_WORKERS=1 bundle exec rails test:system
 
 Key principles (full details in `TESTING_STANDARDS.md`):
 
-- **Framework**: Minitest (Rails built-in) with parallel execution
-- **Primary focus**: Integration tests covering user flows
-- **System tests**: Capybara + Selenium for end-to-end browser testing
-- **Data quality**: Database constraint validation, relational integrity, aggregation accuracy
-- **Multi-lingual**: Translation completeness, locale persistence, character encoding
-- Run `rails test` for the full suite; `rails test:integration` for integration only
+- **Framework**: Vitest against a real disposable PostgreSQL; Playwright for the browser journey
+- **Primary focus**: behavior through public interfaces, permitted and denied paths alike
+- **Data quality**: database constraint validation, relational integrity, aggregation accuracy and the five-contributor threshold
+- Run `npm test` and `npm run test:journey` from `modern_app/`

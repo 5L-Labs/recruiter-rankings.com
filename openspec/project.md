@@ -6,7 +6,7 @@ Recruiter-Rankings.com is a privacy-focused platform for de-identified recruiter
 
 ## Application Boundaries
 
-The active development target is the Next.js rewrite in `modern_app/`. The Rails app and Jekyll site are retired: keep them as the workflow and schema reference, and do not fix or extend them.
+The only application is the Next.js app in `modern_app/`. The Rails app and Jekyll site were retired and removed from `main` by RR-35; they remain in Git history as a workflow and schema reference. Until the hosting cutover, production still serves the last Rails deploy (61d7295) with auto-deploy off, so merges to `main` do not redeploy it.
 
 | Application | Status | Role |
 |---|---|---|
@@ -15,100 +15,56 @@ The active development target is the Next.js rewrite in `modern_app/`. The Rails
 | `modern_app/benchmarks/` | Kept | RR-12 disclosure-safe benchmark sample data and methodology |
 | `modern_app/src/` | Active (shared helpers) | The shared `pg` pool (`src/lib/db.ts`) and test helpers (`src/test/db.ts`) used by the store, the site and the tooling |
 | `modern_app/experiment/`, `modern_app/rr10-preview/`, `modern_app/rr10-browser-preview/`, the root Next foundation | Retired (RR-33) | Removed from the tree and preserved in Git history; `modern_app/docs/CONSOLIDATION.md` records the retirement, the old URL mapping and the hosting cutover |
-| `web/` + `site/` | Legacy, retiring | Rails + Jekyll app: workflow and schema reference only |
+| Production DB backups: root `scripts/`, `docs/`, `.github/workflows/backup.yml` | Kept until cutover | Daily backup and monthly restore test of the production Rails database; deleted at the RR-35 cutover |
+| Rails app, Jekyll site and old agent tool folders | Removed (RR-35) | Preserved in Git history only; production serves the last Rails deploy until cutover |
 
 ### Modern app rules
 
 - **Auth coexistence**: the sole Next app (`modern_app/website/`) runs real Clerk and the synthetic demo personas side by side — both at once is a supported configuration (RR-10). The demo personas exist only behind `RR20_DEMO_AUTH=enabled` (plus the hosted-preview switch in production), and demo-enabled startup fails closed unless the connected database carries the approved synthetic conversion marker (`rr8_conversion.source_sha256`). Clerk-only operation never consults that marker.
-- **PostgreSQL versions**: the orb bootstrap (`.agents/setup`) installs PostgreSQL 15 (Rails-era local docs say 16), but the RR-8/RR-20 stack targets PostgreSQL 17 everywhere: the approved synthetic dump is PG17 custom format, modern CI runs `postgres:17`, and the backup/restore rehearsals ran on 17.
+- **PostgreSQL versions**: the orb bootstrap (`.agents/setup`) installs PostgreSQL 15, but the RR-8/RR-20 stack targets PostgreSQL 17 everywhere: the approved synthetic dump is PG17 custom format, modern CI runs `postgres:17`, and the backup/restore rehearsals ran on 17.
 - Entry commands and per-app rules: `modern_app/AGENTS.md`, `modern_app/README.md`; runbook `modern_app/docs/BACKUP-RESTORE.md`; consolidation record `modern_app/docs/CONSOLIDATION.md`.
 
 ## Tech Stack
 
-### Legacy: Ruby on Rails Application (`web/`) — retiring, reference only
-- **Ruby**: 3.4.7
-- **Rails**: 8.1+
-- **Database**: PostgreSQL (managed via Render.com)
-- **Server**: Puma web server
-- **Asset Pipeline**: Propshaft (modern Rails asset management)
-- **Key Gems**:
-  - `pg` (PostgreSQL adapter)
-  - `rack-attack` (rate limiting)
-  - `clerk-sdk-ruby-backend` (Clerk identity provider SDK)
-  - `pay` + `paddle` (payment processing)
-  - `jekyll` (static site integration)
-  - `faker` (seed data generation)
-  - `capybara` + `selenium-webdriver` (system testing)
-  - `brakeman` (security scanning)
-
-### Static Site (`site/`)
-- **Jekyll**: Static site generator for marketing pages
-- Builds into Rails `public/` directory for unified hosting
-
-### Infrastructure & Deployment
-- **Platform**: Render.com (single free-tier service)
-- **CI/CD**: Automatic deployment on push to main branch via `render.yaml`
-- **Database**: Managed PostgreSQL with connection string injection
-- **Regional**: Oregon (us-west-2)
+- **App**: Next.js 16.5.3 (App Router, server actions) with React 19.2, TypeScript, in `modern_app/website/`
+- **Database**: PostgreSQL 17 through plain `pg` queries (no ORM); baseline `modern_app/db/schema.sql` plus numbered migrations in `modern_app/migrations/`
+- **Auth**: Clerk (`@clerk/nextjs`) for real sign-in; synthetic demo personas only behind the demo switch
+- **Tests**: Vitest against a real disposable PostgreSQL; Playwright Chromium journey
+- **Hosting**: Render.com. The hosted preview runs the Next app; production still runs the retired Rails deploy until cutover (see `modern_app/docs/CONSOLIDATION.md`)
 
 ## Project Conventions
 
 ### Code Style
 
-- **Ruby Style**: Follow standard Rails conventions with Rubocop-style formatting
-- **Naming**: Snake_case for variables and methods, PascalCase for classes
-- **Controllers**: RESTful resource-oriented actions
-- **Views**: ERB templates following Rails conventions
-- **Migrations**: Descriptive action verbs (e.g., `add_index_to_users_on_email`)
-- **No Comments**: Avoid adding comments unless explicitly requested
+- TypeScript with ESLint (`eslint-config-next`); `npm run lint` and `npm run typecheck` from `modern_app/`
+- Schema changes land as a numbered migration with a verify line, never by editing a live database by hand
 
 ### Architecture Patterns
 
-#### Hybrid Deployment Pattern
-- **Monolithic Hosting**: Rails app and Jekyll site share single service
-- **Build Pipeline**: Jekyll builds to `web/public/` before Rails compilation
-- **Static Asset Serving**: Rails serves both dynamic and static content
-
 #### Privacy-First Design
-- **Data Anonymization**: Recruiters displayed with generated pseudonyms (RR-XXXXXXXXX format)
-- **Envelope Encryption**: Two-tier encryption system with KEK (key-encryption-key)
-- **k-Anonymity**: Aggregate data hidden until minimum thresholds met
-- **Company Bucketing**: Small companies (<50 employees) grouped as "Small company"
-- **HMAC Hashing**: Public email verification uses cryptographic pepper
+- **k-Anonymity**: ratings stay hidden until a target has five distinct approved contributors, on every public surface
+- **No public free text**: reviews are structured taps, recruiter replies are fixed phrases, intake messages are private and purgeable
+- **Company Bucketing**: small companies (<50 employees) grouped as "Small company"
+- **HMAC Hashing**: emails and anonymous senders are stored only as keyed hashes
 
 #### Verification System
-- **Challenge Token Pattern**: Users add tokens to LinkedIn profiles for verification
-- **No LinkedIn API**: Simple HTTP fetch with custom user agent
-- **Email Verification**: Envelope-encrypted storage with public HMAC hashes
+- Recruiter ownership is a moderator-approved claim; sign-in alone is never proof of ownership
+- Verified listings carry the "Moderator Approved (No IDP)" badge
 
 #### Role-Based Access Control
-- **Roles**: candidate, recruiter, moderator, admin
-- **Identity Provider**: Clerk (hosted sign-in, JWT session tokens, provider verification)
-- **Auth abstraction**: `AuthenticationService` wraps Clerk SDK; `ClerkAuthenticatable` + `AuthPolicy` concerns gate controllers
-- **Policy requirements**: `:candidate_submit` (email or LinkedIn), `:admin` (email + LinkedIn + GitHub + 2FA)
-- **Protected Namespaces**: Admin interface at `/admin/` gated by `require_admin!` (full Clerk credentials)
-- **Moderation Pipeline**: pending → approved → public (or removed/flagged)
+- **Roles**: candidate (reviewer), recruiter, moderator
+- **Identity**: sessions resolve server-side; roles are enforced in the store, never taken from form fields
+- **Moderation**: owner-only; pending → approved → public, or removed; quarantine blocks a user and pulls their reviews from aggregates until a moderator decides
 
 ### Testing Strategy
 
-- **Framework**: Minitest (Rails built-in)
-- **Auth in tests**: `ClerkTestHelper#sign_in_as_clerk(role:, providers:, two_factor:)` — injects a fake Clerk session; `FakeClerkMiddleware` swaps the real Clerk middleware in test env
-- **Test Types**: Primarily integration tests covering user flows
-- **Key Coverage Areas**:
-  - Site endpoint functionality
-  - Admin moderation workflows
-  - Recruiter profile and JSON APIs
-  - Locale persistence
-  - Response creation workflows
-- **Execution**: `rails test` runs full suite with parallel execution enabled
-- **System Tests**: Capybara + Selenium for end-to-end browser testing
+See `TESTING_STANDARDS.md` and `modern_app/AGENTS.md`.
 
 ### Git Workflow
 
-- **Branching**: Feature branches off main, merged via pull requests
-- **Deployment**: Automatic on push to main branch via Render.com
-- **Commit Messages**: Concise, focus on "why" not "what"
-- **Pre-commit Hooks**: Run Brakeman security scanning in development
+- **Branching**: feature branches off `main`, merged via pull requests
+- **Deployment**: the hosted preview deploys from its own branch; nothing deploys from `main` until the production cutover
+- **Commit Messages**: concise, focus on "why" not "what"
 
 ## Domain Context
 
@@ -148,20 +104,19 @@ The active development target is the Next.js rewrite in `modern_app/`. The Rails
 
 ### Budget & Hosting
 - **Target**: $5/month on Render.com free tier
-- **Architecture**: Single service shared between Rails app and Jekyll site
+- **Architecture**: Single Next.js web service
 - **Database**: Free tier PostgreSQL with connection limits
 - **Storage**: Minimal external storage to avoid egress fees
 
 ### Performance
 - **LinkedIn Fetch**: 5-second timeout for verification requests
 - **Pagination**: 10 items per page, max 50 per page
-- **Concurrency**: 2 workers × 5 threads per worker on Render
 
 ### Security & Moderation
 - **Rate Limits**: ≤10 reviews per 24 hours per IP
 - **Minimum Account Age**: Required prevent abuse
 - **Approval Required**: All reviews need moderator approval (except demo mode)
-- **Admin Access**: Clerk auth on `/admin/*` (email + LinkedIn + GitHub + 2FA required)
+- **Moderator Access**: owner-only `/moderate`
 
 ### Regulatory & Privacy
 - **k-Anonymity**: No aggregate data displayed below minimum thresholds
@@ -172,21 +127,24 @@ The active development target is the Next.js rewrite in `modern_app/`. The Rails
 ## External Dependencies
 
 ### Third-Party Services
-- **Clerk**: Identity provider (hosted sign-in UI, JWT sessions, OAuth connections for LinkedIn/GitHub/email). See `GEMINI.md` for required env vars.
+- **Clerk**: Identity provider (hosted sign-in UI, JWT sessions, OAuth connections for LinkedIn/GitHub/email). Env vars are listed in `modern_app/.env.example`.
 - **LinkedIn**: Public profile scraping for verification (no API usage)
 - **Render.com**: Hosting platform with managed PostgreSQL
-- **Paddle**: Payment processing via Pay gem
 
 ### External Systems
-- **Email Delivery**: Rails ActionMailer (SMTP configuration TBD)
+- **Email Delivery**: not yet chosen
 - **GitHub**: Repository hosting and deployment triggers
 
 ### Infrastructure Dependencies
 - **PostgreSQL**: Primary database with managed hosting
 - **Redis**: Not currently used; potential future caching layer
-- **CDN**: Not currently used; direct asset serving from Rails
+- **CDN**: Cloudflare in front of Render
 
 ### Network Considerations
 - **LinkedIn Access**: Requires custom user agent string and timeout handling
 - **Database Access**: Only allowed from Render services (ipAllowList: [])
-- **Static Assets**: Served directly from Rails public directory
+- **Static Assets**: served by the Next.js app
+
+## Historical change records
+
+`openspec/changes/` and `openspec/specs/` keep proposals written for the retired Rails app. Paths in them such as `web/` and `site/` point at code removed by RR-35 and are kept as the record of those decisions, not as live references.

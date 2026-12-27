@@ -1,5 +1,7 @@
 # Data Retention Policy
 
+> **Production only, until cutover.** This covers the production Rails database (`recruiter_rankings_production`), which still serves production. It stays on `main` until the RR-35 cutover retires that database, and is then deleted. The Rails app it mentions was removed from `main` by RR-35 and is in Git history; the modern app's backups are in `modern_app/docs/BACKUP-RESTORE.md`.
+
 This document describes what user data is retained, what is cleaned up, and when.
 
 See `gameplan.md` for the product-level privacy rationale.

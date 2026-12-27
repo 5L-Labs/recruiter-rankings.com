@@ -432,4 +432,4 @@ The fake sign-in provides no real identity, CSRF, rate limiting beyond the
 store's rolling 10-per-24h submission limit, or production readiness. The
 claim LinkedIn URL is validated for shape only and never contacted. Legacy
 free text and job roles are not converted (see `CONVERSION-MANIFEST.md`).
-The old Rails app in `web/` is retired and not used by this demo.
+The old Rails app is retired, removed from `main` by RR-35, and not used by this demo.
