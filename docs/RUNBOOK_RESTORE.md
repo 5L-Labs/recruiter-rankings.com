@@ -1,5 +1,7 @@
 # Runbook: Database Restore
 
+> Run every `cd web` Rails step below from a checkout of `12f219e`, the last `main` commit that still has `web/` (`git worktree add ../rr-rails 12f219e`).
+
 > **Production only, until cutover.** This covers the production Rails database (`recruiter_rankings_production`), which still serves production. It stays on `main` until the RR-35 cutover retires that database, and is then deleted. The Rails app it mentions was removed from `main` by RR-35 and is in Git history; the modern app's backups are in `modern_app/docs/BACKUP-RESTORE.md`.
 
 Estimated RTO: ~15 minutes for current database size.
