@@ -129,8 +129,9 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
     // Serialize the count-then-insert. Under READ COMMITTED, concurrent submissions
     // would each read the same sub-limit count and blow past the cap. Anonymous
     // submissions take the global lock first and then the sender lock, in one fixed
-    // order, so concurrent submissions can never deadlock; signed-in submissions touch
-    // only their own bucket lock, and in launch mode the global ceiling is off so its
+    // order, so concurrent submissions can never deadlock. Demo-account submissions
+    // (no Clerk identity, RR-33) take the same two locks in the same order;
+    // Clerk-verified submissions touch only their own bucket lock, and in launch mode the global ceiling is off so its
     // lock is not taken at all — a transaction that never waits on the global lock
     // cannot be part of a wait cycle with one that does.
     if (globalCeiling) await client.query("SELECT pg_advisory_xact_lock(hashtext('rr20-intake-global'))");

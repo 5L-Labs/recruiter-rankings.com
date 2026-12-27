@@ -64,6 +64,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   clearAuthEnv();
   await resetDb();
+  await pool.query('DELETE FROM rr9_intake_events');
 });
 afterEach(() => { vi.unstubAllEnvs(); vi.unstubAllGlobals(); });
 afterAll(async () => { await pool.end(); });
