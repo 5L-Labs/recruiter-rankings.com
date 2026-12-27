@@ -108,4 +108,4 @@ The `.github/workflows/backup.yml` workflow runs a restore test automatically on
 3. Asserts row counts > 0 for experiences, recruiters, and users
 4. Reports results in the GitHub Actions job summary
 
-To trigger a manual restore test: go to Actions → "Database Backup & Maintenance" → Run workflow → check "Run restore test".
+To trigger a manual restore test: go to Actions → **Monthly Restore Test** → Run workflow. The workflow takes no inputs; it always finds the latest backup in R2 and restores it into an ephemeral CI postgres container.

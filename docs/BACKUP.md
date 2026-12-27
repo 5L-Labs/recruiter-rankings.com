@@ -35,8 +35,12 @@ Backups run daily at 2 AM (container time). Logs stream to stdout — view with 
 docker compose run --rm backup backup
 
 # List what's in R2
-docker compose run --rm backup sh -c 'rclone lsf "r2:${R2_BUCKET}/"'
+docker compose run --rm --entrypoint sh backup -c 'rclone lsf "r2:${R2_BUCKET}/"'
 ```
+
+(`--entrypoint sh` is required: `scripts/entrypoint.sh` treats its first argument
+as a mode — `daemon|backup|restore|render-restore` — so a plain
+`docker compose run --rm backup sh -c '…'` prints usage and exits.)
 
 ---
 
@@ -66,7 +70,14 @@ This does all five steps unattended:
 2. Polls until it's available (~2 min) and extracts the External DB URL
 3. Restores the latest R2 backup into it
 4. Updates `DATABASE_URL` on your web service
-5. Triggers a deploy (Render runs `db:migrate` automatically)
+5. Triggers a deploy
+
+**Do not run step 5's redeploy until `web/bin/render-build.sh` stops calling
+`db:schema:load`.** That build script intentionally drops and recreates **all
+tables** (its own comment says so; it assumes an empty database). A deploy
+after a restore therefore wipes the freshly restored data — manual or
+automated. Restore into the new database and leave the service as-is until the
+build is changed to `db:migrate` and that change is verified.
 
 If the API doesn't return the External URL in time, the script pauses and asks you to paste it from the Render dashboard.
 
@@ -75,6 +86,8 @@ If the API doesn't return the External URL in time, the script pauses and asks y
 - `RENDER_SERVICE_ID`: Open your web service → the URL contains `srv-XXXX`
 
 **Debug mode:** set `RENDER_DEBUG=1` to print raw API responses at each step.
+Those responses include the external `DATABASE_URL` (with its password), so
+never paste raw debug output into tickets, threads or chat — redact first.
 
 ---
 
@@ -94,7 +107,10 @@ docker compose run --rm \
   backup restore backup-20260301-020012.sql.gz
 ```
 
-After restore, trigger a Render deploy manually — Render runs `db:migrate` automatically.
+After the restore, **do not trigger a Render deploy**: with the current
+`web/bin/render-build.sh` (which runs `db:schema:load` and drops every table), a
+deploy would destroy the restored data. See the warning in the render-restore
+section above.
 
 ---
 

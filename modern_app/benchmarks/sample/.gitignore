@@ -1,0 +1,3 @@
+# Seller-side state between versions: holds true counts for suppressed cells.
+# Internal bookkeeping, never a deliverable (see ../METHODOLOGY.md).
+rr12-benchmark-state.json

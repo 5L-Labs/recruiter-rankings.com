@@ -12,7 +12,10 @@ See `gameplan.md` for the product-level privacy rationale.
 
 **Table**: `identity_challenges`
 **Condition**: `expires_at < NOW() AND verified_at IS NULL`
-**Schedule**: Daily, immediately after the backup (2 AM UTC via `backup.yml`)
+**Schedule**: none today — the cleanup is **not wired to any scheduler**. The RPi4
+backup container's crontab runs only `/app/backup.sh` at 2 AM UTC, and
+`backup.yml` is the monthly restore test, so `rake data:retention:cleanup` must
+be run manually (or wired to a scheduler first) until that changes.
 **Rake task**: `rake data:retention:cleanup`
 
 Identity challenges are short-lived tokens issued during the email-verification flow. A challenge that has expired without being verified is safe to delete — the user would need to re-verify if they want to proceed.

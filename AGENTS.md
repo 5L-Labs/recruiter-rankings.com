@@ -75,8 +75,9 @@ This project uses the OpenSpec change management system for structured feature d
 
 ### Repository Structure
 
-- `web/` — Ruby on Rails application (dynamic content, admin, API)
-- `site/` — Jekyll static site (marketing pages, builds to `web/public/`)
+- `modern_app/` — Next.js rewrite: the active development target (canonical app `modern_app/website/`, the RR-20 synthetic site); commands in `modern_app/AGENTS.md`
+- `web/` — Ruby on Rails application (legacy, retiring — workflow and schema reference only)
+- `site/` — Jekyll static site (legacy, retiring; builds to `web/public/`)
 - `openspec/` — Project specs and change management
 
 ### Git & Remote Operations
@@ -117,7 +118,12 @@ At the end of any response, use one of two explicit signals — no signal means 
 
 ### Verification
 
-Run these commands from `web/` before any code change is considered complete:
+Work scoped to `modern_app/` (the active development target) verifies with the
+commands in `modern_app/AGENTS.md`: `npm run lint`, `npm run typecheck`,
+`npm test` and `npm run build`, all from `modern_app/`.
+
+Run these commands from `web/` before any change to the legacy Rails app is
+considered complete:
 
 ```bash
 # Unit + integration tests (pre-existing 5F/2E from locale/any_instance issues are acceptable)

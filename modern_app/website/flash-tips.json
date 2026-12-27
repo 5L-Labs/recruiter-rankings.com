@@ -1,0 +1,12 @@
+[
+  { "audience": "both", "text": "A score publishes only after five distinct approved contributors — anything less never shows, so no small group can be reverse-engineered." },
+  { "audience": "candidate", "text": "Every review is fully structured — ratings, a date and an outcome. Reviews have no free-text field, so nothing you write can be quoted back." },
+  { "audience": "recruiter", "text": "As a listing owner you see the quarter each published review arrived in — never who wrote it, what they scored, or when exactly." },
+  { "audience": "candidate", "text": "Your review lands pending first. A moderator approves it before it counts toward any public aggregate." },
+  { "audience": "both", "text": "Removed, pending or quarantined feedback never contributes to a public number — on any surface." },
+  { "audience": "recruiter", "text": "You can answer published feedback with one of three moderator-approved statements. A response never quotes an individual review." },
+  { "audience": "recruiter", "text": "Quarters with fewer than five published reviews fold into a single \"Other quarters\" bucket, so timing cannot be triangulated." },
+  { "audience": "candidate", "text": "Your identity is never published. Profiles show aggregates only — no individual reviews, no contributor names." },
+  { "audience": "recruiter", "text": "Firm rollups draw on recruiters whose own feedback already publishes, plus reviews written directly about the firm once that group clears five distinct contributors on its own. Suppressed components feed nothing." },
+  { "audience": "both", "text": "Anyone can request a takedown through the private feedback path; a moderator reviews every request." }
+]
