@@ -207,9 +207,20 @@ describe('the post-sign-in destination (RR-10 review CTA)', () => {
   });
 
   it('refuses every off-site or malformed destination, falling back to the home page', async () => {
-    for (const [index, evil] of ['https://evil.com/x', 'http://evil.com', '//evil.com', '\\evil.com', '/\\evil', 'javascript:alert(1)', '  /submit  ', ''].entries()) {
-      expect(await redirected(signInAction(form({ displayName: `Jordan ${index}`, role: 'reviewer', next: evil })))).toBe('/');
+    const { rows } = await pool.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
+      VALUES ('fixture-persona-2', 'fixture-hmac-2', 'candidate', now(), now()) RETURNING id::int AS id`);
+    await pool.query('INSERT INTO rr20_demo_profiles (user_id, display_name, fixture) VALUES ($1, $2, true)', [rows[0].id, 'Seed Reviewer 8']);
+    const evils = ['https://evil.com/x', 'http://evil.com', '//evil.com', '\\evil.com', '/\\evil', 'javascript:alert(1)', '  /submit  ', '',
+      // RR-33 security fix: browsers strip tab/LF/CR, so these became //evil.example.
+      '/\t/evil.example', '/\n/evil.example', '/\r/evil.example', '/%09/evil.example', '/%5Cevil', '/a/../..//evil.example'];
+    for (const evil of evils) {
+      expect(await redirected(signInAction(form({ existingUserId: String(rows[0].id), next: evil }))), JSON.stringify(evil)).toBe('/');
     }
+    await seedModerator('Sam Moderator', true);
+    expect(await redirected(signInAction(form({ ownerToken: 'owner-token-1', next: '/\t/evil.example' })))).toBe('/');
+    // A failed attempt never carries a refused destination back into the retry URL.
+    expect(await redirected(signInAction(form({ ownerToken: 'wrong', next: '/\t/evil.example' }))))
+      .toBe(errorUrl('/signin', 'That is not the owner token for this demo'));
   });
 
   it('preserves a sanitized destination across a failed sign-in attempt', async () => {
