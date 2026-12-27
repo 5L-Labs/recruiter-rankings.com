@@ -1,8 +1,0 @@
-{% if jekyll.environment == "production" %}
-User-agent: *
-Allow: /
-Sitemap: {{ site.url }}/sitemap.xml
-{% else %}
-User-agent: *
-Disallow: /
-{% endif %}

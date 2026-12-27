@@ -129,13 +129,10 @@ dist
 .yarn/install-state.gz
 .pnp.*
 
-# Rails runtime artifacts
-web/tmp/*
-web/log/*.log
-# Rails credentials key (never commit)
+# Credentials of the retired Rails stack (removed by RR-35). Kept so a checkout of an
+# older commit can never stage them.
 web/config/master.key
 scripts/.env.local
-web/vendor/bundle
 
 # Private inbox export + seed drafts (never commit)
 messages.csv

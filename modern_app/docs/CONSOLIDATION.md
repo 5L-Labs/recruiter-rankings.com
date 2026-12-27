@@ -71,7 +71,7 @@ retirement, not by this repository change.
 
 ## Legacy Rails routes with no retained equivalent
 
-From `web/config/routes.rb`, still served by the Rails app until cutover and **not**
+From the retired Rails routes (`web/config/routes.rb`, removed from `main` by RR-35 and kept in Git history), still served by production until cutover and **not**
 present in the retained site: `/about`, `/policies`, `/settings`, `/subscription`
 (new/create), the `/admin` namespace (the retained site has owner-only `/moderate`
 instead), the `/claim_identity/verify` step (the retained site verifies ownership

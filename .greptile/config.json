@@ -1,4 +1,4 @@
 {
-  "instructions": "The canonical application is the Next.js site in modern_app/ (modern_app/website is the app). The Rails app (web/), Jekyll site (site/), src/, the root docs/ and scripts/ folders, and the old agent tool folders are legacy code that will be deleted at the production cutover; do not review or suggest fixes for them. Data is synthetic only.",
-  "ignorePatterns": "web/**\nsite/**\nsrc/**\ndocs/**\nscripts/**\n.Jules/**\n.jules/**\n.agent/**\n.factory/**\n.gemini/**\n.kilocode/**\nopenspec/changes/archive/**\nDATABASE_SETUP.md\ngameplane_draft.md\nmerge_branches.py\npodman-compose.yml\n*.png\n**/package-lock.json"
+  "instructions": "The only application is the Next.js site in modern_app/ (modern_app/website is the app). The retired Rails app, Jekyll site and their tooling were removed from main by RR-35; do not suggest restoring them. Data is synthetic only.",
+  "ignorePatterns": "openspec/changes/archive/**\n**/package-lock.json"
 }

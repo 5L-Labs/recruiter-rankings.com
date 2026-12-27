@@ -4,9 +4,9 @@ Scope: the RR-8 store behind the Next preview — schema migrations, encrypted
 backups, restore, and the deletion replay that keeps moderator removals and hard
 deletes removed after a restore. Everything here was rehearsed end to end on a
 disposable local PostgreSQL 17; the measured results are in the last section. The
-old Rails app in `web/` has its own retired backup stack (`docs/BACKUP.md`,
-`docs/RUNBOOK_RESTORE.md`, `docs/DATA_RETENTION.md` at the repository root); this
-document is the modern app's replacement and does not extend those.
+retired Rails app had its own backup stack (a Raspberry Pi container and root `docs/`
+runbooks), removed from `main` by RR-35 and kept in Git history; this document is the
+modern app's replacement and does not extend that stack.
 
 All commands assume PostgreSQL and `gpg` locally, run from `modern_app/`, and use
 `DATABASE_URL` explicitly. Nothing here touches a shared or production database.
@@ -245,7 +245,7 @@ make before the preview or any production host uses this runbook.
    after each backup. Suggested retention: 30 daily + 12 monthly backups.
 2. **Off-box storage**: the `.gpg`, its sidecar and the delta capture must leave
    the host immediately (the rehearsal does this by hand; the legacy Rails stack
-   uploaded to object storage — see root `docs/BACKUP.md` for the pattern).
+   uploaded to object storage; its `docs/BACKUP.md` is in Git history from before RR-35).
 3. **Key custody**: the private key never lives on the app server. Custody of
    the key (and its passphrase, if any) belongs to the owner; a second key
    held by a different person is the cheap insurance against a lost key.

@@ -1,7 +1,7 @@
--- Baseline schema for the Next.js app, generated from the Rails app (web/db/schema.rb,
--- latest migration 20260309013150) via 'rails db:schema:load' + 'pg_dump --schema-only'.
--- Rails remains the owner of production migrations until cutover; regenerate this file
--- whenever web/db/schema.rb changes (see modern_app/AGENTS.md).
+-- Baseline schema for the Next.js app. It began as a 'pg_dump --schema-only' of the
+-- retired Rails schema (latest Rails migration 20260309013150) and is now owned here:
+-- edit it directly and add a numbered migration under migrations/ for every change
+-- an existing database needs (see modern_app/AGENTS.md).
 
 --
 -- PostgreSQL database dump

@@ -1,6 +1,6 @@
 # modern_app (Next.js rewrite)
 
-The Next.js rewrite of the Rails + Jekyll app in `web/` and `site/`. The
+The Next.js rewrite of the retired Rails + Jekyll app (removed from `main` by RR-35). The
 canonical application is the RR-20 demo (`website/`): the whole synthetic
 workflow on the RR-8 review store. The older Next foundation, the RR-10
 previews and the RR-14 experiment were retired by the RR-33 consolidation —

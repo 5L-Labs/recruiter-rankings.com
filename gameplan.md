@@ -1,5 +1,7 @@
 # Recruiter-Rankings — Gameplan and Technical Design (POC)
 
+> Historical POC design. The Rails + Jekyll stack it describes was retired and removed from `main` by RR-35; the current stack and boundaries are in `openspec/project.md`.
+
 Canonical domain: recruiter-rankings.com (with hyphen)
 Launch region: US (single-region POC)
 Budget target: ~$5/month
