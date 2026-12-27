@@ -117,8 +117,13 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
   // address (RR-23), so one abusive sender can no longer exhaust the intake for every
   // other visitor. A global anonymous cap bounds intake against rotating senders —
   // but only while the limit mode says so (see intakeLimitMode).
-  const bucket = user ? `user:${user.userId}` : senderBucket(typeof peer === 'string' ? peer : '');
-  const globalCeiling = !user && intakeLimitMode() === 'pre-launch';
+  // RR-33: only a Clerk-verified account keeps a personal bucket outside the ceiling.
+  // A demo account costs nothing to mint, so it gets its own 'demo:' bucket that the
+  // global ceiling counts together with anonymous senders.
+  const clerkVerified = !!user?.clerkUserId;
+  const bucket = !user ? senderBucket(typeof peer === 'string' ? peer : '')
+    : clerkVerified ? `user:${user.userId}` : `demo:${user.userId}`;
+  const globalCeiling = !clerkVerified && intakeLimitMode() === 'pre-launch';
 
   await transaction(async client => {
     // Serialize the count-then-insert. Under READ COMMITTED, concurrent submissions
@@ -153,7 +158,7 @@ export async function submitIntake({ user, kind, reference, message, contact, pe
     if (globalCeiling) {
       const global = await client.query(
         `SELECT count(*)::int AS count FROM rr9_intake_events
-         WHERE bucket LIKE 'anon:%' AND created_at > clock_timestamp() - ($1 || ' hours')::interval`,
+         WHERE (bucket LIKE 'anon:%' OR bucket LIKE 'demo:%') AND created_at > clock_timestamp() - ($1 || ' hours')::interval`,
         [INTAKE_WINDOW_HOURS]
       );
       if (global.rows[0].count >= INTAKE_GLOBAL_LIMIT) throw new UserError('Too many requests right now; try again later');

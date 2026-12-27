@@ -294,8 +294,13 @@ Two RR-9 gaps this closes:
    pinned by a test that replays the rotation through the action layer
    (`actions.test.ts`), is accepted as demo-only by the owner decision in the
    PR description, and does not exist in production, which runs proxy mode
-   behind Render's edge (`cf-connecting-ip`). Signed-in
-   users keep their own personal buckets and are not counted against it.
+   behind Render's edge (`cf-connecting-ip`). Clerk-verified
+   users keep their own personal buckets and are not counted against it. A
+   demo-session account (no Clerk identity) costs nothing to mint, so since
+   RR-33 it gets a per-account `demo:` bucket that the global ceiling counts
+   together with anonymous senders, and demo sign-up itself is limited to 5
+   accounts per sender per 24h (`SIGNUP_LIMIT` in `website/session.ts`,
+   `signup:` buckets in the same limiter table and window).
    The ceiling itself is the owner's explicit setting, not a hard-coded fact:
    `RR20_INTAKE_LIMIT_MODE` (`website/intake.ts`) selects `pre-launch` —
    the default, also when the variable is unset or empty: the 200/24h

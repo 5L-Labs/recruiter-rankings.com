@@ -5,7 +5,7 @@ import { pool, resetDb } from '../src/test/db';
 import { dropTestTables } from '../src/test/db-guard';
 import { submit, anonymousListing } from '../reviews/reviews';
 import { COLUMNS } from '../reviews/bulk';
-import { SESSION_COOKIE, sessionValue, registerDemoUser } from './session';
+import { SESSION_COOKIE, sessionValue, registerDemoUser, SIGNUP_LIMIT } from './session';
 import {
   signInAction, signOutAction, moderateReviewAction, decideClaimAction, quarantineAction,
   liftQuarantineAction, importCsvAction, approveBatchAction, submitReviewAction, registerClerkUserAction,
@@ -150,8 +150,8 @@ describe('public sign-in action', () => {
   it('never resolves an account that registered itself, only seeded fixture personas', async () => {
     // Self-registered accounts carry the same pickable roles but are not fixtures —
     // the audit probe: the picker must not hand out their sessions by id.
-    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
-    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter');
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
+    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter', '198.51.100.7');
     // A fixture persona as the provisioner seeds it: the only kind the picker offers.
     const { rows } = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at)
       VALUES ('fixture-persona-1', 'candidate', now(), now()) RETURNING id::int AS id`);
@@ -178,7 +178,7 @@ describe('public sign-in action', () => {
   });
 
   it('clears the session on sign-out', async () => {
-    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     cookie(reviewer);
     await redirected(signOutAction());
     expect(jar.has(SESSION_COOKIE)).toBe(false);
@@ -223,6 +223,26 @@ describe('the post-sign-in destination (RR-10 review CTA)', () => {
       .toBe(errorUrl('/signin', 'That is not the owner token for this demo'));
   });
 
+  it('refuses demo sign-up past the per-sender limit while Clerk registration is unaffected (RR-33)', async () => {
+    for (let i = 0; i < SIGNUP_LIMIT; i += 1) {
+      expect(await redirected(signInAction(form({ displayName: `Minted ${i}`, role: 'reviewer' })))).toBe('/');
+    }
+    expect(await redirected(signInAction(form({ displayName: 'Minted extra', role: 'reviewer' }))))
+      .toBe(errorUrl('/signin', 'Too many new accounts from here right now; try again later or pick a fixture persona'));
+    // A different sender address is its own bucket.
+    headerBag['x-forwarded-for'] = '198.51.100.77';
+    expect(await redirected(signInAction(form({ displayName: 'Other sender', role: 'reviewer' })))).toBe('/');
+    // Clerk-verified registration from the exhausted sender still goes through.
+    headerBag['x-forwarded-for'] = '203.0.113.5';
+    process.env.CLERK_PUBLISHABLE_KEY = 'pk_test_rr7_slice';
+    process.env.CLERK_SECRET_KEY = 'sk_test_rr7_slice';
+    clerk.sessionUserId = 'user_after_limit';
+    expect(await redirected(registerClerkUserAction(form({ role: 'reviewer' })))).toBe('/');
+    delete process.env.CLERK_PUBLISHABLE_KEY;
+    delete process.env.CLERK_SECRET_KEY;
+    clerk.sessionUserId = null;
+  });
+
   it('preserves a sanitized destination across a failed sign-in attempt', async () => {
     const url = await redirected(signInAction(form({ displayName: 'Jordan Reviewer', role: 'moderator', next: '/submit?kind=review&key=jane-doe' })));
     expect(url).toBe('/signin?next=%2Fsubmit%3Fkind%3Dreview%26key%3Djane-doe&error=Public%20sign-up%20offers%20reviewer%20or%20recruiter%20only');
@@ -244,7 +264,7 @@ describe('moderation actions gate on the owner identity', () => {
   });
 
   it('refuses a reviewer session on every moderation action', async () => {
-    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     cookie(reviewer);
     for (const [name, action] of Object.entries(moderationActions)) {
       const path = name === 'bulk-import' || name === 'approve a batch' ? '/moderate/bulk' : '/moderate';
@@ -253,7 +273,7 @@ describe('moderation actions gate on the owner identity', () => {
   });
 
   it('refuses a recruiter session on every moderation action', async () => {
-    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter');
+    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter', '198.51.100.7');
     cookie(recruiter);
     expect(await redirected(moderateReviewAction(form({ reviewId: '1', decision: 'approve' }))))
       .toBe(errorUrl('/moderate', 'Only the owner can moderate'));
@@ -271,7 +291,7 @@ describe('moderation actions gate on the owner identity', () => {
   it('the owner session approves a pending review through the audited store path', async () => {
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
-    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     const reviewId = await submit({ userId: contributor, role: 'candidate' }, target[0].id, { rating: 5, dimensions: { responsiveness: 5 } });
     cookie(owner);
     expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' })))).toBe('/moderate');
@@ -285,7 +305,7 @@ describe('moderation actions gate on the owner identity', () => {
   it('the owner session bulk-imports and approves a batch, and reports skips', async () => {
     await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now())`);
-    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     const hmac = (await pool.query('SELECT email_hmac FROM users WHERE id = $1', [contributor])).rows[0].email_hmac;
     const csv = [
       COLUMNS.join(','),
@@ -305,7 +325,7 @@ describe('permitted paths still work for their own roles', () => {
   it('a reviewer session submits a review through the action layer', async () => {
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
-    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     cookie(contributor);
     expect(await redirected(submitReviewAction(form({
       kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
@@ -317,7 +337,7 @@ describe('permitted paths still work for their own roles', () => {
   it('ignores injected dimension fields for categories not on the list (RR-26)', async () => {
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
-    const contributor = await registerDemoUser('Tampered Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Tampered Reviewer', 'reviewer', '198.51.100.7');
     cookie(contributor);
     // A tampered form adds retired and made-up categories alongside a real one;
     // only the categories on the list (reviews/categories.json) are read or stored.
@@ -338,7 +358,7 @@ describe('RR-32: the month input lands as a real date', () => {
   it('stores a YYYY-MM submission as the first day of that month', async () => {
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
-    const contributor = await registerDemoUser('Month Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Month Reviewer', 'reviewer', '198.51.100.7');
     cookie(contributor);
     expect(await redirected(submitReviewAction(form({
       kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
@@ -351,7 +371,7 @@ describe('RR-32: the month input lands as a real date', () => {
   it('passes a full date through unchanged', async () => {
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
-    const contributor = await registerDemoUser('Date Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Date Reviewer', 'reviewer', '198.51.100.7');
     cookie(contributor);
     expect(await redirected(submitReviewAction(form({
       kind: 'recruiter', key: 'aa11bb22', targetId: String(target[0].id),
@@ -373,7 +393,7 @@ describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
   });
 
   it('stores a blank answer as unanswered (null), not as No', async () => {
-    const contributor = await registerDemoUser('Skipped Question', 'reviewer');
+    const contributor = await registerDemoUser('Skipped Question', 'reviewer', '198.51.100.7');
     cookie(contributor);
     expect(await redirected(submitReviewAction(form({
       kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
@@ -384,7 +404,7 @@ describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
 
   it('stores yes and no as true and false', async () => {
     for (const [name, answer, expected] of [['Yes Reviewer', 'yes', true], ['No Reviewer', 'no', false]] as const) {
-      const contributor = await registerDemoUser(name, 'reviewer');
+      const contributor = await registerDemoUser(name, 'reviewer', '198.51.100.7');
       cookie(contributor);
       expect(await redirected(submitReviewAction(form({
         kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
@@ -395,7 +415,7 @@ describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
   });
 
   it('rejects any other value server-side and stores nothing', async () => {
-    const contributor = await registerDemoUser('Tampered Form', 'reviewer');
+    const contributor = await registerDemoUser('Tampered Form', 'reviewer', '198.51.100.7');
     cookie(contributor);
     for (const answer of ['maybe', 'YES', 'true']) {
       expect(await redirected(submitReviewAction(form({
@@ -417,7 +437,7 @@ describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
       ['Five Reviewer', '4', ''],
     ] as const;
     for (const [name, rating, answer] of submissions) {
-      const contributor = await registerDemoUser(name, 'reviewer');
+      const contributor = await registerDemoUser(name, 'reviewer', '198.51.100.7');
       cookie(contributor);
       expect(await redirected(submitReviewAction(form({
         kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
@@ -461,7 +481,7 @@ describe('RR-9 intake actions', () => {
   });
 
   it('attributes a signed-in intake, and refuses oversized text and file payloads', async () => {
-    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     cookie(reviewer);
     expect(await redirected(submitIntakeAction(form({ kind: 'correction', reference: 'recruiter:aa11bb22', message: 'Region should be US', contact: 'jordan@example.net' }))))
       .toBe('/feedback/thanks');
@@ -569,8 +589,8 @@ describe('RR-9 intake actions', () => {
   it('keeps every queue decision and deletion owner-only, then lets the owner act', async () => {
     await redirected(submitIntakeAction(form({ kind: 'feedback', reference: '', message: 'note one', contact: '' })));
     await redirected(submitIntakeAction(form({ kind: 'takedown', reference: 'recruiter:aa11bb22', message: 'note two', contact: '' })));
-    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer');
-    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter');
+    const reviewer = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
+    const recruiter = await registerDemoUser('Alex Rivera', 'recruiter', '198.51.100.7');
     const impostor = await seedModerator('Impostor Moderator', false);
     const queueActions = {
       'resolve a request': (id: string) => decideIntakeAction(form({ requestId: id, decision: 'resolve' })),
@@ -787,7 +807,7 @@ describe('the ?error= banner channel (RR-33)', () => {
     const owner = await seedModerator('Sam Moderator', true);
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
-    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     const reviewId = await submit({ userId: contributor, role: 'candidate' }, target[0].id, { rating: 5, dimensions: { responsiveness: 5 } });
     cookie(owner);
     expect(await redirected(moderateReviewAction(form({ reviewId: String(reviewId), decision: 'approve' })))).toBe('/moderate');
@@ -797,7 +817,7 @@ describe('the ?error= banner channel (RR-33)', () => {
   });
 
   it('sanitizes an unexpected error to the generic fallback and logs it server-side', async () => {
-    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     cookie(contributor);
     const logged: string[] = [];
     const logSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(...args.map(String)); });
@@ -823,7 +843,7 @@ describe('the ?error= banner channel (RR-33)', () => {
     // submitReviewAction calls back() inside its try: the control error that throws
     // must not be mistaken for a failure. Before RR-33 the catch folded the redirect
     // URL itself into the banner.
-    const contributor = await registerDemoUser('Kind Reviewer', 'reviewer');
+    const contributor = await registerDemoUser('Kind Reviewer', 'reviewer', '198.51.100.7');
     cookie(contributor);
     expect(await redirected(submitReviewAction(form({
       kind: 'firmware', key: 'aa11bb22', targetId: '1', rating: '5', dimension_responsiveness: '5',

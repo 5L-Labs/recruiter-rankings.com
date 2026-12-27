@@ -115,7 +115,7 @@ export async function signInAction(form: FormData) {
     const role = String(form.get('role') ?? '') as DemoRole;
     if (role !== 'reviewer' && role !== 'recruiter') back(path, 'Public sign-up offers reviewer or recruiter only');
     try {
-      userId = await registerDemoUser(displayName, role);
+      userId = await registerDemoUser(displayName, role, peerFromHeaders(await headers()));
     } catch (error) {
       back(path, bannerMessage(error, 'Could not create the account'));
     }

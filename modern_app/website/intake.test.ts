@@ -32,7 +32,9 @@ beforeEach(async () => {
 });
 afterAll(() => pool.end());
 
+// A demo-session user: no Clerk identity, so no account cost behind it.
 const session = (userId: number, role: string): SessionUser => ({ userId, role, displayName: `user ${userId}` });
+const clerkSession = (userId: number, clerkUserId: string): SessionUser => ({ ...session(userId, 'candidate'), clerkUserId });
 const rows = async (sql: string, params: unknown[] = []) => (await pool.query(sql, params)).rows;
 const intakeRows = () => rows('SELECT * FROM rr9_private_requests ORDER BY id');
 const eventRows = () => rows('SELECT * FROM rr9_request_events ORDER BY id');
@@ -240,11 +242,32 @@ describe('RR-9 private intake store', () => {
     await expect(submitIntake(base({ peer: '198.51.100.60', message: 'fresh but over the ceiling' })))
       .rejects.toThrow('Too many requests right now; try again later');
     expect(await intakeRows()).toHaveLength(INTAKE_GLOBAL_LIMIT);
-    // The ceiling bounds anonymous intake only: a signed-in user is still served.
-    const reviewer = session(await insertUser('candidate'), 'candidate');
-    await submitIntake(base({ user: reviewer, message: 'signed while anonymous is at the ceiling' }));
+    // RR-33: a demo account (no Clerk identity) counts as anonymous for the ceiling...
+    const demo = session(await insertUser('candidate'), 'candidate');
+    await expect(submitIntake(base({ user: demo, message: 'demo account over the ceiling' })))
+      .rejects.toThrow('Too many requests right now; try again later');
+    // ...while a Clerk-verified user keeps a personal bucket and is still served.
+    const verified = clerkSession(await insertUser('candidate'), 'user_verified_1');
+    await submitIntake(base({ user: verified, message: 'signed while anonymous is at the ceiling' }));
     expect(await intakeRows()).toHaveLength(INTAKE_GLOBAL_LIMIT + 1);
   }, 20000);
+
+  it('caps many demo accounts together at the global ceiling (RR-33)', async () => {
+    // Minted demo accounts each have their own per-user bucket, but together they
+    // and anonymous senders can never pass INTAKE_GLOBAL_LIMIT in the window.
+    const accounts = Math.ceil(INTAKE_GLOBAL_LIMIT / INTAKE_LIMIT) + 2;
+    const demos = await Promise.all(Array.from({ length: accounts }, async () => session(await insertUser('candidate'), 'candidate')));
+    await submitIntake(base({ peer: '203.0.113.200', message: 'one anonymous note shares the ceiling' }));
+    const outcomes = await Promise.allSettled(demos.flatMap(demo =>
+      Array.from({ length: INTAKE_LIMIT }, (_, i) => submitIntake(base({ user: demo, message: `demo ${demo.userId}-${i}` })))));
+    expect(outcomes.filter(outcome => outcome.status === 'fulfilled')).toHaveLength(INTAKE_GLOBAL_LIMIT - 1);
+    expect(await intakeRows()).toHaveLength(INTAKE_GLOBAL_LIMIT);
+    // Each demo account still has its own per-user cap below the ceiling.
+    expect((await rows(`SELECT max(n)::int AS n FROM (SELECT count(*) AS n FROM rr9_intake_events WHERE bucket LIKE 'demo:%' GROUP BY bucket) t`))[0].n)
+      .toBeLessThanOrEqual(INTAKE_LIMIT);
+    await expect(submitIntake(base({ peer: '198.51.100.61', message: 'fresh anonymous sender' })))
+      .rejects.toThrow('Too many requests right now; try again later');
+  }, 30000);
 
   it('shares one fallback bucket when no peer address can be resolved', async () => {
     for (let i = 0; i < INTAKE_LIMIT; i += 1) {
@@ -407,7 +430,11 @@ describe('RR-23 anonymous limit mode (RR20_INTAKE_LIMIT_MODE)', () => {
     // The service-wide ceiling is at its limit, but a fresh sender is still served:
     // in launch mode per-sender buckets are the only anonymous cap.
     await submitIntake(base({ peer: '198.51.100.80', message: 'fresh sender over the old ceiling' }));
-    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT + 1);
+    // Launch mode is unchanged for accounts too: a demo account and a Clerk user are
+    // each served on their own per-user bucket.
+    await submitIntake(base({ user: session(await insertUser('candidate'), 'candidate'), message: 'demo account in launch mode' }));
+    await submitIntake(base({ user: clerkSession(await insertUser('candidate'), 'user_launch_1'), message: 'clerk user in launch mode' }));
+    expect(await intakeRows()).toHaveLength(INTAKE_LIMIT + 3);
   });
 
   it("defaults to 'pre-launch': unset or empty keeps the global ceiling", async () => {

@@ -56,9 +56,10 @@ vi.mock('next/headers', () => ({
 }));
 
 beforeAll(async () => {
-  await dropTestTables(pool, { demo: true });
+  await dropTestTables(pool, { demo: true, rr9: true });
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./rr9-schema.sql', import.meta.url), 'utf8'));
 });
 beforeEach(async () => {
   clearAuthEnv();
@@ -406,7 +407,7 @@ describe('the session seam across modes', () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
     const { registerDemoUser } = await import('./session');
-    const demoId = await registerDemoUser('Demo Persona', 'reviewer');
+    const demoId = await registerDemoUser('Demo Persona', 'reviewer', '198.51.100.7');
     const seeded = await seedClerkUser('user_jordan', 'candidate', 'Jordan Reviewer');
     jar.set(SESSION_COOKIE, sessionValue(demoId));
     clerk.sessionUserId = null;
@@ -435,7 +436,7 @@ describe('the session seam across modes', () => {
   it('in demo mode the cookie path is unchanged', async () => {
     enableDemo();
     const { registerDemoUser } = await import('./session');
-    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewerId = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     jar.set(SESSION_COOKIE, sessionValue(reviewerId));
     const user = await resolveAppSession();
     expect(user).toEqual({ userId: reviewerId, role: 'candidate', displayName: 'Jordan Reviewer' });

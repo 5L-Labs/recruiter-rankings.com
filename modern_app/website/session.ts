@@ -3,6 +3,7 @@ import pool from '../src/lib/db';
 import { UserError } from '../src/lib/user-error';
 import { transaction } from '../reviews/reviews';
 import { previewDemoAuthEnabled } from './preview-auth';
+import { senderBucket } from './peer';
 
 // Fake sign-in for the synthetic RR-20 demo. This is deliberately NOT an authentication
 // mechanism: it only turns on with an explicit setting plus a secret, refuses production
@@ -65,13 +66,33 @@ export async function resolveSession(raw: string | undefined): Promise<SessionUs
   return { userId: result.rows[0].user_id, role: result.rows[0].role, displayName: result.rows[0].display_name ?? `user ${result.rows[0].user_id}` };
 }
 
-export async function registerDemoUser(displayName: string, role: DemoRole) {
+// RR-33: demo sign-up is rate limited per sender. Without it, a script could mint
+// unlimited demo accounts and use each one's own intake, review and claim limits to
+// flood the owner's queues. The bucket is the same keyed hash of the peer address that
+// anonymous intake uses (peer.ts), under its own prefix, counted in the shared limiter
+// table over the same rolling window.
+export const SIGNUP_LIMIT = 5;
+export const SIGNUP_WINDOW_HOURS = 24;
+
+export async function registerDemoUser(displayName: string, role: DemoRole, peer: string) {
   if (!authStatus().enabled) throw new UserError('Sign-in is disabled');
   if (role !== 'reviewer' && role !== 'recruiter')
     throw new UserError('Public sign-up offers reviewer or recruiter only; moderation is owner-only');
   const name = displayName.trim().slice(0, 60);
   if (!name) throw new UserError('A display name is required');
+  const bucket = `signup:${senderBucket(peer)}`;
   return transaction(async client => {
+    // Serialize count-then-insert per sender, as intake does, so concurrent sign-ups
+    // from one sender cannot each read a sub-limit count.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [bucket]);
+    const rate = await client.query(
+      `SELECT count(*)::int AS count FROM rr9_intake_events
+       WHERE bucket = $1 AND created_at > clock_timestamp() - ($2 || ' hours')::interval`,
+      [bucket, SIGNUP_WINDOW_HOURS]
+    );
+    if (rate.rows[0].count >= SIGNUP_LIMIT) throw new UserError('Too many new accounts from here right now; try again later or pick a fixture persona');
+    await client.query('INSERT INTO rr9_intake_events (bucket) VALUES ($1)', [bucket]);
+    await client.query(`DELETE FROM rr9_intake_events WHERE created_at < clock_timestamp() - interval '1 day'`);
     const user = await client.query(`INSERT INTO users (clerk_user_id, email_hmac, role, created_at, updated_at)
       VALUES ($1, $2, $3, now(), now()) RETURNING id::int`,
       [`demo-user_${randomBytes(8).toString('hex')}`, `demo-${randomBytes(16).toString('hex')}`, DB_ROLE[role]]);

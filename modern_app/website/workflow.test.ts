@@ -16,9 +16,10 @@ import type { SessionUser } from './session';
 // thresholded aggregate. Every step below is also what the demo video walks through.
 
 beforeAll(async () => {
-  await dropTestTables(pool, { demo: true });
+  await dropTestTables(pool, { demo: true, rr9: true });
   await pool.query(await readFile(new URL('../reviews/schema.sql', import.meta.url), 'utf8'));
   await pool.query(await readFile(new URL('./demo-schema.sql', import.meta.url), 'utf8'));
+  await pool.query(await readFile(new URL('./rr9-schema.sql', import.meta.url), 'utf8'));
   process.env.RR20_DEMO_AUTH = 'enabled';
   process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
 });
@@ -54,9 +55,9 @@ describe('RR-20 end-to-end synthetic workflow', () => {
     await resetDb();
 
     // (1) A new recruiter registers; sign-in alone is not ownership.
-    const recruiterUserId = await registerDemoUser('Alex Rivera', 'recruiter');
+    const recruiterUserId = await registerDemoUser('Alex Rivera', 'recruiter', '198.51.100.7');
     const moderatorUserId = await seedOwnerModerator();
-    const reviewerUserId = await registerDemoUser('Jordan Reviewer', 'reviewer');
+    const reviewerUserId = await registerDemoUser('Jordan Reviewer', 'reviewer', '198.51.100.7');
     const { slug, claimId } = await registerRecruiterListing({
       user: session(recruiterUserId, 'recruiter'),
       name: 'Alex Rivera', region: 'US', linkedinUrl: 'https://www.linkedin.com/in/alex-rivera-demo/',

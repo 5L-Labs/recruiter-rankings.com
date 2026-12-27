@@ -121,10 +121,16 @@ async function seedBareModerator(): Promise<number> {
   return rows[0].id;
 }
 
+// Demo sign-up is rate limited per sender (RR-33); each helper sign-up comes from its
+// own address so a test can build a five-contributor listing.
+let senderCounter = 0;
+const freshSender = () => { senderCounter += 1; headerBag['x-forwarded-for'] = `198.51.100.${senderCounter % 250}`; };
+
 type Listing = { slug: string; recruiterId: number; ownerId: number };
 // Registers a recruiter account, lists them, and has the owner moderator verify the
 // claim — the full RR-7 chain a real listing owner passes before RR-15 applies.
 async function verifiedListing(name: string, firm: string): Promise<Listing> {
+  freshSender();
   expect(await redirected(signInAction(form({ displayName: name, role: 'recruiter' })))).toBe('/');
   const { rows: ownerRows } = await pool.query(`SELECT id::int AS id FROM users WHERE role = 'recruiter' ORDER BY id DESC LIMIT 1`);
   const ownerId = ownerRows[0].id;
@@ -143,6 +149,7 @@ async function verifiedListing(name: string, firm: string): Promise<Listing> {
 
 async function approvedReview(listing: Listing, reviewerName: string, occurredAt = '2026-11-04'): Promise<number> {
   const moderator = await seedOwnerModerator();
+  freshSender();
   expect(await redirected(signInAction(form({ displayName: reviewerName, role: 'reviewer' })))).toBe('/');
   await redirected(submitReviewAction(form({
     kind: 'recruiter', key: listing.slug, targetId: String(listing.recruiterId), rating: '4',
