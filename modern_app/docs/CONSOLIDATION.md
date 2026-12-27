@@ -71,6 +71,8 @@ retirement, not by this repository change.
 
 ## Legacy Rails routes with no retained equivalent
 
+The production Rails database's backup stack (root `scripts/`, `docs/BACKUP.md`, `docs/RUNBOOK_RESTORE.md`, `docs/DATA_RETENTION.md`, `.github/workflows/backup.yml`) stays on `main` until the RR-35 cutover, then is deleted.
+
 From the retired Rails routes (`web/config/routes.rb`, removed from `main` by RR-35 and kept in Git history), still served by production until cutover and **not**
 present in the retained site: `/about`, `/policies`, `/settings`, `/subscription`
 (new/create), the `/admin` namespace (the retained site has owner-only `/moderate`

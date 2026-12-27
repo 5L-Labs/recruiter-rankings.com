@@ -15,7 +15,8 @@ The only application is the Next.js app in `modern_app/`. The Rails app and Jeky
 | `modern_app/benchmarks/` | Kept | RR-12 disclosure-safe benchmark sample data and methodology |
 | `modern_app/src/` | Active (shared helpers) | The shared `pg` pool (`src/lib/db.ts`) and test helpers (`src/test/db.ts`) used by the store, the site and the tooling |
 | `modern_app/experiment/`, `modern_app/rr10-preview/`, `modern_app/rr10-browser-preview/`, the root Next foundation | Retired (RR-33) | Removed from the tree and preserved in Git history; `modern_app/docs/CONSOLIDATION.md` records the retirement, the old URL mapping and the hosting cutover |
-| Rails app, Jekyll site, their backup tooling and old agent tool folders | Removed (RR-35) | Preserved in Git history only; production serves the last Rails deploy until cutover |
+| Production DB backups: root `scripts/`, `docs/`, `.github/workflows/backup.yml` | Kept until cutover | Daily backup and monthly restore test of the production Rails database; deleted at the RR-35 cutover |
+| Rails app, Jekyll site and old agent tool folders | Removed (RR-35) | Preserved in Git history only; production serves the last Rails deploy until cutover |
 
 ### Modern app rules
 

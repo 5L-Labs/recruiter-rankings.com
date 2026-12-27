@@ -77,6 +77,7 @@ This project uses the OpenSpec change management system for structured feature d
 
 - `modern_app/` — Next.js rewrite: the active development target (canonical app `modern_app/website/`, the RR-20 synthetic site); commands in `modern_app/AGENTS.md`
 - `.agents/` — orb setup and resume scripts
+- `docs/`, `scripts/`, `.github/workflows/backup.yml` — production Rails database backups and restore runbook, kept only until the RR-35 cutover
 - `openspec/` — Project specs and change management
 
 ### Git & Remote Operations

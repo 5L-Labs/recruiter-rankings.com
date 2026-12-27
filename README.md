@@ -53,9 +53,13 @@ Aggregate Score
 
 ## Database Backups
 
-Backups of the modern app's store: see `modern_app/docs/BACKUP-RESTORE.md`. The
-retired Rails stack's Raspberry Pi backup container and its docs were removed by RR-35
-and remain in Git history.
+Backups of the modern app's store: see `modern_app/docs/BACKUP-RESTORE.md`.
+
+The production Rails database still serves production until the RR-35 cutover. Until
+then its backups keep running from the Raspberry Pi container in `scripts/` (daily
+`pg_dump` to R2), verified monthly by `.github/workflows/backup.yml`; see
+`docs/BACKUP.md`, `docs/RUNBOOK_RESTORE.md` and `docs/DATA_RETENTION.md`. All of these
+are deleted at cutover.
 
 
 

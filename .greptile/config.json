@@ -1,4 +1,4 @@
 {
-  "instructions": "The only application is the Next.js site in modern_app/ (modern_app/website is the app). The retired Rails app, Jekyll site and their tooling were removed from main by RR-35; do not suggest restoring them. Data is synthetic only.",
-  "ignorePatterns": "openspec/changes/archive/**\n**/package-lock.json"
+  "instructions": "The only application is the Next.js site in modern_app/ (modern_app/website is the app). The retired Rails app, Jekyll site and their tooling were removed from main by RR-35; do not suggest restoring them. Data is synthetic only. The root docs/, scripts/ and .github/workflows/backup.yml are the production Rails database's backup stack, kept only until the RR-35 cutover; do not review them.",
+  "ignorePatterns": "docs/**\nscripts/**\n.github/workflows/backup.yml\nopenspec/changes/archive/**\n**/package-lock.json"
 }
