@@ -116,7 +116,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
         <Link className="target-back" href={profileHref}>← &nbsp; Back to profile</Link>
       </div>
       <p className="hint">Score the overall experience and any categories you can speak to. Scores are 1 (poor) to 5 (excellent). Your submission is anonymous in public and lands pending moderation.</p>
-      <ReviewForm kind={target.kind} targetKey={target.key} targetId={target.id} outcomes={OUTCOMES} maxMonth={maxMonth}/>
+      <ReviewForm kind={target.kind} targetKey={target.key} outcomes={OUTCOMES} maxMonth={maxMonth}/>
     </section>
   </main>;
 }

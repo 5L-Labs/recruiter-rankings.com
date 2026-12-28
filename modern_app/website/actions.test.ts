@@ -335,6 +335,22 @@ describe('permitted paths still work for their own roles', () => {
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(1);
   });
 
+  it('derives the review target from kind and key, ignoring a forged targetId (RR-36)', async () => {
+    const { rows: shown } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Shown Recruiter', 'cc33dd44', now(), now()) RETURNING id::int AS id`);
+    const { rows: other } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
+      VALUES ('Other Recruiter', 'ee55ff66', now(), now()) RETURNING id::int AS id`);
+    cookie(await registerDemoUser('Forging Reviewer', 'reviewer', '198.51.100.7'));
+    expect(await redirected(submitReviewAction(form({
+      kind: 'recruiter', key: 'cc33dd44', targetId: String(other[0].id), rating: '5', dimension_responsiveness: '5',
+    })))).toBe('/recruiter/cc33dd44?submitted=1');
+    const slots = await pool.query('SELECT recruiter_id::int AS id FROM rr8_slots');
+    expect(slots.rows.map(row => row.id)).toEqual([shown[0].id]);
+    // An unknown key stores nothing.
+    expect(await redirected(submitReviewAction(form({ kind: 'recruiter', key: 'nope0000', rating: '5', dimension_responsiveness: '5' }))))
+      .toBe(`/submit?kind=recruiter&key=nope0000&error=${bannerCode('That listing does not exist')}`);
+  });
+
   it('ignores injected dimension fields for categories not on the list (RR-26)', async () => {
     const { rows: target } = await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at)
       VALUES ('Target Recruiter', 'aa11bb22', now(), now()) RETURNING id::int AS id`);
@@ -823,12 +839,14 @@ describe('the ?error= banner channel (RR-33)', () => {
     const logged: string[] = [];
     const logSpy = vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => { logged.push(...args.map(String)); });
     try {
-      // The store dies mid-transaction with a real database error: a foreign-key
+      // The store dies mid-transaction with a real database error: a check-constraint
       // violation, whose message names internal tables and constraints. The banner
       // must show only the generic fallback; the specifics belong to the server log.
+      await pool.query(`INSERT INTO recruiters (name, public_slug, created_at, updated_at) VALUES ('Target Recruiter', 'aa11bb22', now(), now())`);
+      await pool.query('ALTER TABLE rr8_slots ADD CONSTRAINT rr36_probe CHECK (false) NOT VALID');
       const url = await redirected(submitReviewAction(form({
-        kind: 'recruiter', key: 'aa11bb22', targetId: '424242', rating: '5', dimension_responsiveness: '5',
-      })));
+        kind: 'recruiter', key: 'aa11bb22', rating: '5', dimension_responsiveness: '5',
+      }))).finally(() => pool.query('ALTER TABLE rr8_slots DROP CONSTRAINT rr36_probe'));
       expect(url).toBe(`/submit?kind=recruiter&key=aa11bb22&error=${bannerCode('Could not submit the review')}`);
       expect(url).not.toContain('rr8_slots');
       expect(url).not.toContain('violates');

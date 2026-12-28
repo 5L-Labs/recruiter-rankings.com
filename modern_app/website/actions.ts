@@ -230,10 +230,18 @@ export async function submitReviewAction(form: FormData) {
   const key = String(form.get('key') ?? '');
   const path = `/submit?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`;
   const user = await requireUser(path, ['candidate']);
+  // RR-36: the target comes from kind and key, the same values the redirect and the
+  // page use, never from a client-supplied id, so a forged form cannot land a review
+  // on a different listing than the one shown.
+  if (kind !== 'recruiter' && kind !== 'firm') back(path, 'Pick a recruiter or firm');
+  const found = kind === 'recruiter'
+    ? await pool.query('SELECT id::int AS id FROM recruiters WHERE public_slug = $1', [key])
+    : /^\d{1,15}$/.test(key) ? await pool.query('SELECT id::int AS id FROM companies WHERE id = $1', [Number(key)]) : { rows: [] };
+  if (!found.rows.length) back(path, 'That listing does not exist');
+  const targetId = Number(found.rows[0].id);
   try {
-    if (kind === 'recruiter') await submit(storeActor(user), numberField(form, 'targetId'), ratingFrom(form));
-    else if (kind === 'firm') await submitFirm(storeActor(user), numberField(form, 'targetId'), ratingFrom(form));
-    else back(path, 'Pick a recruiter or firm');
+    if (kind === 'recruiter') await submit(storeActor(user), targetId, ratingFrom(form));
+    else await submitFirm(storeActor(user), targetId, ratingFrom(form));
   } catch (error) {
     back(path, bannerMessage(error, 'Could not submit the review'));
   }

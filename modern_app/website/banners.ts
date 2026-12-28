@@ -99,7 +99,7 @@ export const BANNERS: Readonly<Record<string, string>> = Object.freeze({
   'bulk-row-limit': `CSV exceeds the ${MAX_ROWS} row limit`,
   'intake-correction-needs-target': 'A correction needs a recruiter or firm to point at',
   'intake-takedown-needs-target': 'A takedown needs a recruiter or firm to point at',
-  ...Object.fromEntries(['batchId', 'claimId', 'firmId', 'replyId', 'requestId', 'reviewId', 'targetId', 'userId']
+  ...Object.fromEntries(['batchId', 'claimId', 'firmId', 'replyId', 'requestId', 'reviewId', 'userId']
     .map(name => [`invalid-${name.toLowerCase()}`, `Invalid ${name}`])),
 });
 
