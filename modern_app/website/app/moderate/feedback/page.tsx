@@ -3,6 +3,7 @@ import { appAuthStatus, resolveAppSession, isAppOwnerModerator } from '../../../
 import { ownerIntakeQueue, intakeCounts, intakeEvents, type IntakeRequestRow } from '../../../intake';
 import { decideIntakeAction, purgeIntakeAction } from '../../../actions';
 import { canonical } from '../../origin';
+import { bannerText } from '../../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Private requests · Synthetic Workflow Demo', robots: { index: false, follow: false }, alternates: { canonical: canonical('/moderate/feedback') } };
@@ -20,7 +21,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
   const user = await resolveAppSession();
   if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel"><div className="eyebrow muted">Private requests</div>
       <h2>Owner moderation only</h2>
       <p className="hint">{auth.clerk
@@ -46,7 +47,7 @@ export default async function FeedbackQueue({ searchParams }: { searchParams: Pr
 
   return <main className="profile">
     <Link className="back" href="/moderate">← &nbsp; Back to moderation</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
       <div>
         <div className="eyebrow muted">Private requests · synthetic</div>

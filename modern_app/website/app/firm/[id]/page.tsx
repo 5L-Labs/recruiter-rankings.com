@@ -4,6 +4,7 @@ import { quarterlyTrend } from '../../../../reviews/trends';
 import { resolveAppSession } from '../../../app-auth';
 import ProfileView from '../../profile';
 import { canonical } from '../../origin';
+import { bannerText } from '../../../banners';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata({ params }: { params: Promise<{ id: string }> }) {
@@ -27,7 +28,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
   ]);
   if (!profile) notFound();
   return <>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     {query.submitted === '1' && !query.error && <div className="banner success">Thanks — your review is pending moderation.</div>}
     <ProfileView profile={profile} trend={trend} kind="Firm" url={canonical(`/firm/${id}`)} user={user} submitKey={id} context={context} />
   </>;

@@ -5,6 +5,7 @@ import { matchListingReference, MESSAGE_MAX, CONTACT_MAX, RETENTION_DAYS } from 
 import { listingOptions } from '../../listings';
 import ListingPicker from '../listing-picker';
 import { canonical } from '../origin';
+import { bannerText } from '../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Feedback, corrections and takedowns · Synthetic Workflow Demo', alternates: { canonical: canonical('/feedback') } };
@@ -28,7 +29,7 @@ export default async function Feedback({ searchParams }: { searchParams: Promise
 
   return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <div className="split">
       <section className="panel">
         <div className="eyebrow muted">Private · feedback, corrections, takedowns</div>

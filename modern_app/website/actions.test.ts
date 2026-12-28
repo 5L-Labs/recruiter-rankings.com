@@ -12,6 +12,7 @@ import {
   submitIntakeAction, decideIntakeAction, purgeIntakeAction,
 } from './actions';
 import { INTAKE_LIMIT, INTAKE_GLOBAL_LIMIT, MESSAGE_MAX } from './intake';
+import { bannerCode } from './banners';
 
 // RR-22 regression suite for the server-action layer. The store already refuses wrong
 // roles; these tests prove the same at the cookie/action boundary — where a visitor can
@@ -101,7 +102,7 @@ async function redirected(promise: Promise<unknown>): Promise<string> {
   try { await promise; } catch (error) { if (error instanceof Redirected) return error.url; throw error; }
   throw new Error('expected a redirect');
 }
-const errorUrl = (path: string, message: string) => `${path}?error=${encodeURIComponent(message)}`;
+const errorUrl = (path: string, message: string) => `${path}?error=${bannerCode(message)}`;
 
 // A moderator identity exists only seeded; the public surface can never create one.
 async function seedModerator(displayName: string, marker: boolean): Promise<number> {
@@ -245,7 +246,7 @@ describe('the post-sign-in destination (RR-10 review CTA)', () => {
 
   it('preserves a sanitized destination across a failed sign-in attempt', async () => {
     const url = await redirected(signInAction(form({ displayName: 'Jordan Reviewer', role: 'moderator', next: '/submit?kind=review&key=jane-doe' })));
-    expect(url).toBe('/signin?next=%2Fsubmit%3Fkind%3Dreview%26key%3Djane-doe&error=Public%20sign-up%20offers%20reviewer%20or%20recruiter%20only');
+    expect(url).toBe(`/signin?next=%2Fsubmit%3Fkind%3Dreview%26key%3Djane-doe&error=${bannerCode('Public sign-up offers reviewer or recruiter only')}`);
   });
 });
 
@@ -421,7 +422,7 @@ describe('RR-24: a skipped would-recommend is unanswered, never "No"', () => {
       expect(await redirected(submitReviewAction(form({
         kind: 'recruiter', key: 'aa11bb22', targetId: String(targetId),
         rating: '4', dimension_responsiveness: '4', wouldRecommend: answer,
-      })))).toBe('/submit?kind=recruiter&key=aa11bb22&error=Invalid%20recommendation');
+      })))).toBe(`/submit?kind=recruiter&key=aa11bb22&error=${bannerCode('Invalid recommendation')}`);
     }
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(0);
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_slots')).rows[0].count).toBe(0);
@@ -828,7 +829,7 @@ describe('the ?error= banner channel (RR-33)', () => {
       const url = await redirected(submitReviewAction(form({
         kind: 'recruiter', key: 'aa11bb22', targetId: '424242', rating: '5', dimension_responsiveness: '5',
       })));
-      expect(url).toBe('/submit?kind=recruiter&key=aa11bb22&error=Could%20not%20submit%20the%20review');
+      expect(url).toBe(`/submit?kind=recruiter&key=aa11bb22&error=${bannerCode('Could not submit the review')}`);
       expect(url).not.toContain('rr8_slots');
       expect(url).not.toContain('violates');
       expect(logged.join('\n')).toContain('violates');
@@ -847,7 +848,7 @@ describe('the ?error= banner channel (RR-33)', () => {
     cookie(contributor);
     expect(await redirected(submitReviewAction(form({
       kind: 'firmware', key: 'aa11bb22', targetId: '1', rating: '5', dimension_responsiveness: '5',
-    })))).toBe('/submit?kind=firmware&key=aa11bb22&error=Pick%20a%20recruiter%20or%20firm');
+    })))).toBe(`/submit?kind=firmware&key=aa11bb22&error=${bannerCode('Pick a recruiter or firm')}`);
     expect((await pool.query('SELECT count(*)::int AS count FROM rr8_reviews')).rows[0].count).toBe(0);
   });
 });

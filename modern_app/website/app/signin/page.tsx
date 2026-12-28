@@ -4,6 +4,7 @@ import { demoAccounts } from '../../session';
 import { appAuthStatus, resolveAppSession, clerkAuth } from '../../app-auth';
 import { signInAction, registerClerkUserAction } from '../../actions';
 import { canonical, safeNextPath } from '../origin';
+import { bannerText } from '../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Sign in · Synthetic Workflow Demo', alternates: { canonical: canonical('/signin') } };
@@ -137,7 +138,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
 
   return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     {auth.demo && auth.clerk ? <div className="tabset">
       <input type="radio" id="signin-demo" name="signin-view" className="tab-radio" defaultChecked/>
       <input type="radio" id="signin-clerk" name="signin-view" className="tab-radio"/>

@@ -11,6 +11,7 @@ import {
 import { ownerReplyPanel, replyQueue } from './replies';
 import { dashboardCounts } from './moderation';
 import { publicRecruiterProfile } from './listings';
+import { bannerCode } from './banners';
 
 // RR-15 end-to-end suite at the app boundary: the cookie/action layer a visitor can
 // reach, plus the two reads the pages render from. The store already owns the invariants
@@ -96,7 +97,7 @@ async function redirected(promise: Promise<unknown>): Promise<string> {
   try { await promise; } catch (error) { if (error instanceof Redirected) return error.url; throw error; }
   throw new Error('expected a redirect');
 }
-const errorUrl = (path: string, message: string) => `${path}?error=${encodeURIComponent(message)}`;
+const errorUrl = (path: string, message: string) => `${path}?error=${bannerCode(message)}`;
 
 let moderatorCounter = 0;
 // The owner marker is a single row per database (RR-22): reuse it once seeded.

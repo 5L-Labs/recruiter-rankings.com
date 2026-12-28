@@ -16,6 +16,7 @@ import { importCsv, approveAllFromBatch, type ImportReport } from '../reviews/bu
 import { submitIntake, decideIntake, purgeIntake, InvalidIntakeLimitModeError } from './intake';
 import { peerFromHeaders, MissingSenderSecretError } from './peer';
 import { safeNextPath } from './app/origin';
+import { bannerCode } from './banners';
 
 // Every action re-resolves the session — Clerk first, then the demo cookie, whichever
 // path is live — and lets the store enforce roles and invariants. Errors surface as
@@ -31,7 +32,7 @@ function storeActor(user: SessionUser): Actor {
 }
 
 function back(path: string, error?: string): never {
-  redirect(error ? `${path}${path.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : path);
+  redirect(error ? `${path}${path.includes('?') ? '&' : '?'}error=${bannerCode(error)}` : path);
 }
 
 // The banner channel (RR-33): only validation and policy denials (UserError — the
