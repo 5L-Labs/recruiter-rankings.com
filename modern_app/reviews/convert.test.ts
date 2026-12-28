@@ -48,7 +48,7 @@ describe('RR-20 legacy conversion into RR-8 storage', () => {
     const firstEarly = await insertInteraction(recruiter, first, '2026-11-18 10:00:00', '2026-11-25 10:00:00');
     const keptEarly = await insertExperience(firstEarly, { rating: 3, status: 'approved', metrics: { responsiveness: 3 } });
     const firstLate = await insertInteraction(recruiter, first, '2026-11-20 09:00:00', '2026-11-27 09:00:00');
-    await insertExperience(firstLate, { rating: 5, status: 'approved', outcome: 'hired', wouldRecommend: true, metrics: { responsiveness: 5, role_clarity: 4 } });
+    await insertExperience(firstLate, { rating: 5, status: 'approved', outcome: 'hired', wouldRecommend: true, metrics: { responsiveness: 5, role_clarity: 4, timeline_management: 3 } });
     // Single pending review with context.
     const secondInteraction = await insertInteraction(recruiter, second, '2026-11-25 15:00:00', '2026-11-26 08:00:00');
     await insertExperience(secondInteraction, { rating: 2, status: 'pending', outcome: 'ghosted', wouldRecommend: false });
@@ -71,6 +71,7 @@ describe('RR-20 legacy conversion into RR-8 storage', () => {
       FROM rr8_metrics m JOIN rr8_reviews r ON r.id = m.review_id JOIN rr8_slots s ON s.id = r.slot_id JOIN users u ON u.id = s.contributor_id
       ORDER BY u.email_hmac, m.dimension`)).rows;
     expect(metrics).toEqual([
+      { email_hmac: 'conv-first', dimension: 'expectation_management', score: 3 },
       { email_hmac: 'conv-first', dimension: 'responsiveness', score: 5 },
       { email_hmac: 'conv-first', dimension: 'role_clarity', score: 4 },
       { email_hmac: 'conv-third', dimension: 'responsiveness', score: 4 },
@@ -80,7 +81,7 @@ describe('RR-20 legacy conversion into RR-8 storage', () => {
     const marker = (await pool.query('SELECT * FROM rr8_conversion')).rows[0];
     expect(marker).toMatchObject({
       id: 1, source_sha256: SOURCE_SHA, legacy_reviews: 5, kept_reviews: 3, deduped_reviews: 2,
-      approved_reviews: 2, pending_reviews: 1, metrics_kept: 3,
+      approved_reviews: 2, pending_reviews: 1, metrics_kept: 4,
     });
     expect(marker.converted_at).toBeInstanceOf(Date);
     expect(keptEarly).toBeGreaterThan(0);
