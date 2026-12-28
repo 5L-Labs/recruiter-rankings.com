@@ -1,4 +1,5 @@
 import { readFile } from 'node:fs/promises';
+import pg from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { dropTestTables } from '../src/test/db-guard';
@@ -180,6 +181,38 @@ async function tokenFor(reviewId: number): Promise<string> {
 }
 
 describe('RR-15 right-of-reply at the app boundary', () => {
+  it('reads the threshold and the rows from one snapshot (RR-36)', async () => {
+    const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
+    const [removed] = await publishListing(listing);   // exactly five: at the threshold
+    // Park the row query until a removal has committed on another connection: with
+    // two separate statements the panel would render four rows below the threshold.
+    const original = pg.Client.prototype.query;
+    let parked = false;
+    const spy = vi.spyOn(pg.Client.prototype, 'query').mockImplementation(function (this: pg.Client, ...args: unknown[]) {
+      const sql = typeof args[0] === 'string' ? args[0] : '';
+      if (!parked && sql.trimStart().startsWith('WITH published AS')) {
+        parked = true;
+        const side = new pg.Client({ connectionString: process.env.DATABASE_URL });
+        return side.connect()
+          .then(() => side.query(`UPDATE rr8_reviews SET status = 'removed' WHERE id = $1`, [removed]))
+          .finally(() => side.end())
+          .then(() => (original as (...a: unknown[]) => unknown).apply(this, args));
+      }
+      return (original as (...a: unknown[]) => unknown).apply(this, args);
+    } as typeof original);
+    try {
+      const panel = await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug);
+      expect(parked).toBe(true);
+      expect(panel).toMatchObject({ publishes: true });
+      expect(panel!.reviews).toHaveLength(5);
+    } finally {
+      spy.mockRestore();
+    }
+    // The next read sees the removal and shows nothing.
+    expect(await ownerReplyPanel({ userId: listing.ownerId, role: 'recruiter', displayName: 'Quinn Owner' }, listing.slug))
+      .toEqual({ publishes: false, repliesPending: 0, reviews: [] });
+  });
+
   it('walks the whole flow: owner replies, moderation publishes, hide and unhide count', async () => {
     const listing = await verifiedListing('Quinn Owner', 'Quinn Talent Co');
     await publishListing(listing);
