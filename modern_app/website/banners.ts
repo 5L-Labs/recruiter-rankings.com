@@ -94,6 +94,7 @@ export const BANNERS: Readonly<Record<string, string>> = Object.freeze({
   "too-many-new-accounts-from-here-right-no": "Too many new accounts from here right now; try again later or pick a fixture persona",
   "that-is-not-the-owner-token-for-this-dem": "That is not the owner token for this demo",
   "no-owner-moderator-is-configured-for-thi": "No owner moderator is configured for this demo",
+  'too-many-owner-sign-in-attempts': 'Too many owner sign-in attempts; try again later',
   // Messages built from constants: fixed per deployment, so registered as computed.
   'bulk-header-columns': `Header must be exactly these columns, in order: ${COLUMNS.join(', ')}`,
   'bulk-row-limit': `CSV exceeds the ${MAX_ROWS} row limit`,

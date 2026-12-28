@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { dropTestTables } from '../src/test/db-guard';
-import { authStatus, parseSessionValue, sessionValue, resolveSession, registerDemoUser, SIGNUP_LIMIT, demoAccounts, ownerSignIn, isOwnerModerator, ownerModeratorId, SESSION_COOKIE } from './session';
+import { authStatus, parseSessionValue, sessionValue, resolveSession, registerDemoUser, SIGNUP_LIMIT, OWNER_ATTEMPT_LIMIT, demoAccounts, ownerSignIn, isOwnerModerator, ownerModeratorId, SESSION_COOKIE } from './session';
 
 beforeAll(async () => {
   await dropTestTables(pool, { demo: true, rr9: true });
@@ -122,19 +122,30 @@ describe('owner moderation (RR-22)', () => {
 
   it('rejects a wrong, empty, or unset owner token, and a missing marker', async () => {
     await seedModerator('Sam Moderator');
-    await expect(ownerSignIn('owner-token-1!')).rejects.toThrow('not the owner token');
-    await expect(ownerSignIn('')).rejects.toThrow('not the owner token');
+    await expect(ownerSignIn('owner-token-1!', '198.51.100.7')).rejects.toThrow('not the owner token');
+    await expect(ownerSignIn('', '198.51.100.7')).rejects.toThrow('not the owner token');
     delete process.env.RR20_DEMO_MODERATOR_TOKEN;
-    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('not the owner token');
+    await expect(ownerSignIn('owner-token-1', '198.51.100.7')).rejects.toThrow('not the owner token');
     process.env.RR20_DEMO_MODERATOR_TOKEN = 'owner-token-1';
     await pool.query('DELETE FROM rr20_demo_owner_moderator');
-    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('No owner moderator is configured');
+    await expect(ownerSignIn('owner-token-1', '198.51.100.7')).rejects.toThrow('No owner moderator is configured');
+  });
+
+  it('locks a sender out after OWNER_ATTEMPT_LIMIT wrong tokens, the right one included (RR-36)', async () => {
+    const moderatorId = await seedModerator('Sam Moderator');
+    for (let i = 0; i < OWNER_ATTEMPT_LIMIT; i += 1)
+      await expect(ownerSignIn(`guess-${i}`, '203.0.113.44')).rejects.toThrow('not the owner token');
+    await expect(ownerSignIn('owner-token-1', '203.0.113.44')).rejects.toThrow('Too many owner sign-in attempts');
+    // Another sender is unaffected, and the window rolls.
+    await expect(ownerSignIn('owner-token-1', '203.0.113.45')).resolves.toBe(moderatorId);
+    await pool.query(`UPDATE rr9_intake_events SET created_at = clock_timestamp() - interval '61 minutes' WHERE bucket LIKE 'owner-fail:%'`);
+    await expect(ownerSignIn('owner-token-1', '203.0.113.44')).resolves.toBe(moderatorId);
   });
 
   it('signs the owner in server-side from the token, never from a client-supplied identity', async () => {
     const moderatorId = await seedModerator('Sam Moderator');
     expect(await ownerModeratorId()).toBe(moderatorId);
-    const signedIn = await ownerSignIn('owner-token-1');
+    const signedIn = await ownerSignIn('owner-token-1', '198.51.100.7');
     expect(signedIn).toBe(moderatorId);
   });
 
@@ -159,15 +170,16 @@ describe('owner moderation (RR-22)', () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 'rr20-test-secret';
     delete process.env.RR20_DEMO_AUTH;
-    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('Sign-in is disabled');
+    await expect(ownerSignIn('owner-token-1', '198.51.100.7')).rejects.toThrow('Sign-in is disabled');
     process.env.RR20_DEMO_AUTH = 'enabled';
     vi.stubEnv('NODE_ENV', 'production');
-    await expect(ownerSignIn('owner-token-1')).rejects.toThrow('Sign-in is disabled');
+    await expect(ownerSignIn('owner-token-1', '198.51.100.7')).rejects.toThrow('Sign-in is disabled');
     // RR-23: the hosted-preview switch plus the declared origin reopens the owner path.
     process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
     process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
+    vi.stubEnv('RR20_SENDER_KEY_SECRET', 'rr36-sender-secret'); // required in production (RR-36 boot check)
     const moderatorId = await ownerModeratorId();
-    await expect(ownerSignIn('owner-token-1')).resolves.toBe(moderatorId);
+    await expect(ownerSignIn('owner-token-1', '198.51.100.7')).resolves.toBe(moderatorId);
     vi.stubEnv('NODE_ENV', 'test');
   });
 

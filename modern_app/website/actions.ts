@@ -90,7 +90,7 @@ export async function signInAction(form: FormData) {
   if (typeof ownerToken === 'string' && ownerToken !== '') {
     let userId: number;
     try {
-      userId = await ownerSignIn(ownerToken);
+      userId = await ownerSignIn(ownerToken, peerFromHeaders(await headers()));
     } catch (error) {
       back(path, bannerMessage(error, 'Owner sign-in failed'));
     }
