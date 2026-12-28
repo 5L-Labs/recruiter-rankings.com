@@ -76,7 +76,7 @@ test('a review crosses the five-contributor threshold through the real UI', asyn
   await page.getByRole('button', { name: 'Sign out' }).click();
   await expect(page).toHaveURL(/\/$/);
   await page.goto('/signin');
-  await page.locator('#ownerToken').fill('rr-journey-owner-token');
+  await page.locator('#ownerToken').fill('rr-journey-owner-token-0123456789');
   await page.getByRole('button', { name: 'Sign in as owner' }).click();
   await expect(page).toHaveURL(/\/$/);
 
