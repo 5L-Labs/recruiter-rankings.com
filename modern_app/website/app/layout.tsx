@@ -4,6 +4,7 @@ import { ClerkProvider, SignOutButton } from '@clerk/nextjs';
 import { Playfair_Display, Montserrat, Source_Code_Pro } from 'next/font/google';
 import { resolveAppSession, appAuthStatus } from '../app-auth';
 import { signOutAction } from '../actions';
+import { clerkAllowedRedirectOrigins } from './origin';
 import './style.css';
 import './narrow.css';
 import './story.css';
@@ -46,5 +47,5 @@ export default async function Layout({ children }: Readonly<{ children: React.Re
   </>;
   // ClerkProvider mounts only when real sign-in is configured; the demo mode and the
   // unconfigured state render exactly as before.
-  return <html lang="en" className={`${display.variable} ${text.variable} ${mono.variable}`}><body>{clerk ? <ClerkProvider publishableKey={auth.publishableKey!}>{body}</ClerkProvider> : body}</body></html>;
+  return <html lang="en" className={`${display.variable} ${text.variable} ${mono.variable}`}><body>{clerk ? <ClerkProvider publishableKey={auth.publishableKey!} allowedRedirectOrigins={clerkAllowedRedirectOrigins()}>{body}</ClerkProvider> : body}</body></html>;
 }

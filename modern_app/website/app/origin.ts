@@ -36,3 +36,15 @@ export function safeNextPath(raw: string | null | undefined): string {
   if (url.pathname.startsWith('//') || decodedPath.startsWith('//') || UNSAFE_CHARS.test(decodedPath)) return '';
   return url.pathname + url.search + url.hash;
 }
+
+// RR-36: Clerk returns a newly signed-in visitor here, not straight to the target, so a
+// first-time Clerk user always meets the role step on /signin before anything else;
+// a registered user sees the link onward to the (already sanitized) target.
+export function clerkReturnPath(next: string): string {
+  const target = safeNextPath(next);
+  return target ? `/signin?next=${encodeURIComponent(target)}` : '/signin';
+}
+
+// RR-36: Clerk honors its own ?redirect_url= ahead of fallbackRedirectUrl; restricting
+// it to this site's origin closes that path explicitly instead of relying on Clerk's default.
+export const clerkAllowedRedirectOrigins = (): string[] => [origin];
