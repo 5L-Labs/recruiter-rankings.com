@@ -1,4 +1,5 @@
 import { COLUMNS, MAX_ROWS } from '../reviews/bulk';
+import { CONTACT_MAX, MESSAGE_MAX } from './intake';
 
 // RR-36: the ?error= query carries a short code, never text. A page renders only the
 // fixed message registered for that code, so a crafted link can no longer put words
@@ -97,6 +98,8 @@ export const BANNERS: Readonly<Record<string, string>> = Object.freeze({
   'too-many-owner-sign-in-attempts': 'Too many owner sign-in attempts; try again later',
   // Messages built from constants: fixed per deployment, so registered as computed.
   'bulk-header-columns': `Header must be exactly these columns, in order: ${COLUMNS.join(', ')}`,
+  'intake-message-too-long': `The message is too long (${MESSAGE_MAX} characters at most)`,
+  'intake-contact-too-long': `That contact detail is too long (${CONTACT_MAX} characters at most)`,
   'bulk-row-limit': `CSV exceeds the ${MAX_ROWS} row limit`,
   'intake-correction-needs-target': 'A correction needs a recruiter or firm to point at',
   'intake-takedown-needs-target': 'A takedown needs a recruiter or firm to point at',

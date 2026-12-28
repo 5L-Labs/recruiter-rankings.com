@@ -136,6 +136,11 @@ describe('owner moderation (RR-22)', () => {
     for (let i = 0; i < OWNER_ATTEMPT_LIMIT; i += 1)
       await expect(ownerSignIn(`guess-${i}`, '203.0.113.44')).rejects.toThrow('not the owner token');
     await expect(ownerSignIn('owner-token-1', '203.0.113.44')).rejects.toThrow('Too many owner sign-in attempts');
+    // A parallel burst from a fresh sender gets exactly OWNER_ATTEMPT_LIMIT compares.
+    const burst = await Promise.allSettled(Array.from({ length: 20 }, (_, i) => ownerSignIn(`burst-${i}`, '203.0.113.46')));
+    const reasons = burst.map(o => (o.status === 'rejected' ? String((o.reason as Error).message) : 'ok'));
+    expect(reasons.filter(r => r.includes('not the owner token'))).toHaveLength(OWNER_ATTEMPT_LIMIT);
+    expect(reasons.filter(r => r.includes('Too many owner sign-in attempts'))).toHaveLength(20 - OWNER_ATTEMPT_LIMIT);
     // Another sender is unaffected, and the window rolls.
     await expect(ownerSignIn('owner-token-1', '203.0.113.45')).resolves.toBe(moderatorId);
     await pool.query(`UPDATE rr9_intake_events SET created_at = clock_timestamp() - interval '61 minutes' WHERE bucket LIKE 'owner-fail:%'`);

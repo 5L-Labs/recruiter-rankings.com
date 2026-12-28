@@ -26,6 +26,9 @@ describe('error banners', () => {
 
   it('round-trips a code to its fixed text and keeps codes URL-safe', () => {
     expect(bannerText(bannerCode('Sign in first'))).toBe('Sign in first');
+    // Messages built through a variable, which the source scan cannot see (audit F2).
+    for (const message of ['The message is too long (2000 characters at most)', 'That contact detail is too long (254 characters at most)'])
+      expect(bannerText(bannerCode(message))).toBe(message);
     for (const code of Object.keys(BANNERS)) expect(code).toMatch(/^[a-z0-9-]+$/);
   });
 
