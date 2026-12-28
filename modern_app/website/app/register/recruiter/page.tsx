@@ -4,6 +4,7 @@ import { resolveAppSession } from '../../../app-auth';
 import { REGIONS } from '../../../claims';
 import { registerRecruiterAction } from '../../../actions';
 import { canonical } from '../../origin';
+import { bannerText } from '../../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Register a listing · Synthetic Workflow Demo', alternates: { canonical: canonical('/register/recruiter') } };
@@ -22,7 +23,7 @@ export default async function RegisterRecruiter({ searchParams }: { searchParams
   </main>;
   if (user.role !== 'recruiter') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel"><div className="eyebrow muted">Recruiter registration</div>
       <h2>Only recruiter accounts can register listings</h2>
       <p className="hint">You are signed in as a {user.role === 'candidate' ? 'reviewer' : user.role}. Sign in with a recruiter-role account, or create one on the sign-in page.</p></section>
@@ -30,7 +31,7 @@ export default async function RegisterRecruiter({ searchParams }: { searchParams
   const firms = await pool.query('SELECT id::int AS id, name FROM companies ORDER BY name LIMIT 500');
   return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel">
       <div className="eyebrow muted">Recruiter registration · synthetic</div>
       <h2>Register a recruiter listing</h2>

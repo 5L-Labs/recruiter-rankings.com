@@ -27,6 +27,24 @@ port=${RR20_DEMO_PORT:-5433}
 admin=${RR20_DEMO_ADMIN_URL:-postgres://postgres:postgres@localhost:$port/postgres}
 target="${admin%/*}/$db"
 
+# RR-36: this drops $db, so check the target before anything else. The name must be
+# an rr20_ demo database (also keeps it a plain identifier in the DROP below), and an
+# existing database is dropped only when it carries this snapshot's conversion
+# marker, i.e. a previous run of this script made it. Anything else is refused.
+if [[ ! "$db" =~ ^rr20_[a-z0-9_]+$ ]]; then
+  echo "provision-demo: refusing database name '$db'; it must match rr20_[a-z0-9_]+" >&2; exit 1
+fi
+exists=$(psql "$admin" -X -tAc "SELECT 1 FROM pg_database WHERE datname = '$db'")
+if [ "$exists" = "1" ]; then
+  marker=""
+  if [ -n "$(psql "$target" -X -tAc "SELECT to_regclass('public.rr8_conversion')")" ]; then
+    marker=$(psql "$target" -X -tAc "SELECT source_sha256 FROM public.rr8_conversion LIMIT 1")
+  fi
+  if [ "$marker" != "$expected_sha" ]; then
+    echo "provision-demo: $db exists without this snapshot's conversion marker; refusing to drop it" >&2; exit 1
+  fi
+fi
+
 if [ ! -f "$dump" ]; then echo "dump not found: $dump" >&2; exit 1; fi
 actual_sha=$(sha256sum "$dump" | cut -d' ' -f1)
 if [ "$actual_sha" != "$expected_sha" ]; then

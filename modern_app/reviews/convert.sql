@@ -41,8 +41,11 @@ FROM rr8_kept k JOIN rr8_slots s ON s.recruiter_id = k.recruiter_id AND s.contri
 
 UPDATE rr8_slots s SET current_review_id = r.id FROM rr8_reviews r WHERE r.slot_id = s.id;
 
+-- RR-36: legacy timeline_management is the category RR-26 renamed to
+-- expectation_management (migration 0007); convert straight to the current key so a
+-- fresh conversion never stores the retired name.
 INSERT INTO rr8_metrics (review_id, dimension, score)
-SELECT r.id, m.dimension, m.score
+SELECT r.id, CASE m.dimension WHEN 'timeline_management' THEN 'expectation_management' ELSE m.dimension END, m.score
 FROM rr8_kept k
 JOIN rr8_slots s ON s.recruiter_id = k.recruiter_id AND s.contributor_id = k.target_id
 JOIN rr8_reviews r ON r.slot_id = s.id

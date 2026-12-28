@@ -2,7 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool, resetDb } from '../src/test/db';
 import { dropTestTables } from '../src/test/db-guard';
-import { registerRecruiterListing, decideClaim, pendingClaims, REGIONS } from './claims';
+import { registerRecruiterListing, decideClaim, pendingClaims, REGIONS, CLAIM_LIMIT } from './claims';
 import { publicRecruiterProfile, directoryEntries } from './listings';
 import type { SessionUser } from './session';
 
@@ -83,7 +83,29 @@ describe('RR-7 recruiter registration', () => {
     expect((await pool.query('SELECT company_id::int AS company_id FROM recruiters WHERE id = $1', [first.recruiterId])).rows[0].company_id).toBe(firmId);
     await registerRecruiterListing(registration({ firmId, region: 'APAC', name: 'Sam Second' }));
     expect((await pool.query('SELECT count(*)::int AS count FROM companies')).rows[0].count).toBe(1);
-    for (const region of REGIONS) await registerRecruiterListing(registration({ region, name: `R ${region}` }));
+    // Each region from a fresh recruiter account: listing creation is capped per user (RR-36).
+    for (const region of REGIONS) {
+      const { rows: fresh } = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at) VALUES ($1, 'recruiter', now(), now()) RETURNING id::int AS id`, [`rr36-region-${region}`]);
+      await registerRecruiterListing(registration({ user: user(fresh[0].id, 'recruiter'), region, name: `R ${region}` }));
+    }
+  });
+
+  it('caps new listings per user and refuses a quarantined account (RR-36)', async () => {
+    const before = async () => (await pool.query('SELECT count(*)::int AS n FROM recruiters')).rows[0].n;
+    // A concurrent burst admits exactly the cap.
+    const burst = await Promise.allSettled(Array.from({ length: CLAIM_LIMIT + 3 }, (_, i) => registerRecruiterListing(registration({ name: `Burst ${i}` }))));
+    expect(burst.filter(o => o.status === 'fulfilled')).toHaveLength(CLAIM_LIMIT);
+    await expect(registerRecruiterListing(registration({ name: 'One more' }))).rejects.toThrow('Too many new listings');
+    expect(await before()).toBe(CLAIM_LIMIT);
+    // The window rolls.
+    await pool.query(`UPDATE profile_claims SET created_at = now() - interval '25 hours'`);
+    await registerRecruiterListing(registration({ name: 'After window' }));
+    // A quarantined recruiter creates nothing, even with an empty window.
+    const { rows } = await pool.query(`INSERT INTO users (email_hmac, role, created_at, updated_at) VALUES ('rr36-q', 'recruiter', now(), now()) RETURNING id::int AS id`);
+    await pool.query('INSERT INTO rr8_quarantines (user_id, reason, quarantined_by) VALUES ($1, $2, $3)', [rows[0].id, 'test', moderator.userId]);
+    const count = await before();
+    await expect(registerRecruiterListing(registration({ user: user(rows[0].id, 'recruiter') }))).rejects.toThrow('Quarantined');
+    expect(await before()).toBe(count);
   });
 });
 

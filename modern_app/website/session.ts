@@ -124,9 +124,30 @@ export async function isOwnerModerator(user: SessionUser): Promise<boolean> {
 // the user id never comes from the client. Same fake-sign-in contract as the public path:
 // it works only with the demo setting, secret and token — and in production only behind
 // the hosted-preview switch (RR-23).
-export async function ownerSignIn(token: string): Promise<number> {
+// RR-36: wrong owner tokens are counted per sender. Past the limit, every attempt from
+// that sender is refused for the window, the right token included, so the token
+// cannot be guessed online. Counted in the shared limiter table, like sign-up.
+export const OWNER_ATTEMPT_LIMIT = 5;
+export const OWNER_ATTEMPT_WINDOW_MINUTES = 60;
+
+export async function ownerSignIn(token: string, peer: string): Promise<number> {
   if (!authStatus().enabled) throw new UserError('Sign-in is disabled');
-  if (!ownerTokenMatches(token)) throw new UserError('That is not the owner token for this demo');
+  const bucket = `owner-fail:${senderBucket(peer)}`;
+  // Count, compare and record under one per-sender lock, so a parallel burst cannot
+  // read the same sub-limit count. The failure row must commit, so the transaction
+  // returns the outcome and the refusal is thrown after it.
+  const outcome = await transaction(async client => {
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [bucket]);
+    const failures = await client.query(
+      `SELECT count(*)::int AS count FROM rr9_intake_events
+       WHERE bucket = $1 AND created_at > clock_timestamp() - ($2 || ' minutes')::interval`, [bucket, OWNER_ATTEMPT_WINDOW_MINUTES]);
+    if (failures.rows[0].count >= OWNER_ATTEMPT_LIMIT) return 'locked';
+    if (ownerTokenMatches(token)) return 'ok';
+    await client.query('INSERT INTO rr9_intake_events (bucket) VALUES ($1)', [bucket]);
+    return 'wrong';
+  });
+  if (outcome === 'locked') throw new UserError('Too many owner sign-in attempts; try again later');
+  if (outcome === 'wrong') throw new UserError('That is not the owner token for this demo');
   const userId = await ownerModeratorId();
   if (userId === null) throw new UserError('No owner moderator is configured for this demo');
   return userId;

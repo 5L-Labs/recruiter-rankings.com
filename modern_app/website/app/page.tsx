@@ -7,6 +7,7 @@ import { DIRECTORY_PAGE_SIZE, directoryEntries, directoryFacets, directoryHref, 
 import { DIMENSIONS } from '../../reviews/reviews';
 import { DIMENSION_LABELS } from '../labels';
 import { resolveAppSession } from '../app-auth';
+import { bannerText } from '../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { alternates: { canonical: canonical('/') } };
@@ -51,7 +52,7 @@ export default async function Directory({ searchParams }: { searchParams: Promis
   // showing "Page 4 of 3" next to an empty grid. Filters are preserved.
   if (total > 0 && page > totalPages) redirect(pageHref(totalPages));
   return <main>
-    <Banner error={typeof params.error === 'string' ? params.error : undefined} success={params.signedOut === '1' ? 'Signed out.' : undefined} />
+    <Banner error={bannerText(params.error)} success={params.signedOut === '1' ? 'Signed out.' : undefined} />
     <section className="intro">
       <div className="intro-copy">
         <span className="hero-pill">Candidate-first recruiting</span>

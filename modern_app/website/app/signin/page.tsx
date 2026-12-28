@@ -3,7 +3,8 @@ import { SignIn } from '@clerk/nextjs';
 import { demoAccounts } from '../../session';
 import { appAuthStatus, resolveAppSession, clerkAuth } from '../../app-auth';
 import { signInAction, registerClerkUserAction } from '../../actions';
-import { canonical, safeNextPath } from '../origin';
+import { canonical, clerkReturnPath, safeNextPath } from '../origin';
+import { bannerText } from '../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Sign in · Synthetic Workflow Demo', alternates: { canonical: canonical('/signin') } };
@@ -61,7 +62,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
       <div className="eyebrow muted">Real sign-in · Clerk</div>
       <h2>Sign in with LinkedIn (Clerk)</h2>
       <p className="hint">Sessions are validated server-side. Both reviewer and recruiter accounts require a LinkedIn connection on the Clerk account; moderation is owner-only and lives with the one configured owner, never on this page.</p>
-      <SignIn signUpUrl="/signin" fallbackRedirectUrl={next || '/'}/>
+      <SignIn signUpUrl="/signin" fallbackRedirectUrl={clerkReturnPath(next)} signUpFallbackRedirectUrl={clerkReturnPath(next)}/>
     </> : <>
       <div className="eyebrow muted">Register · Clerk session active</div>
       <h2>Choose your role</h2>
@@ -137,7 +138,7 @@ export default async function SignInPage({ searchParams }: { searchParams: Promi
 
   return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     {auth.demo && auth.clerk ? <div className="tabset">
       <input type="radio" id="signin-demo" name="signin-view" className="tab-radio" defaultChecked/>
       <input type="radio" id="signin-clerk" name="signin-view" className="tab-radio"/>

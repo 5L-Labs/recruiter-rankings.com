@@ -6,6 +6,7 @@ import { ownerReplyPanel } from '../../../replies';
 import { resolveAppSession } from '../../../app-auth';
 import ProfileView from '../../profile';
 import { canonical } from '../../origin';
+import { bannerText } from '../../../banners';
 
 export const dynamic = 'force-dynamic';
 export async function generateMetadata({ params }: { params: Promise<{ slug: string }> }) {
@@ -35,7 +36,7 @@ export default async function Page({ params, searchParams }: { params: Promise<{
     profile.meta?.firmId ? firmContext(profile.meta.firmId) : null,
   ]);
   return <>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     {query.submitted === '1' && !query.error && <div className="banner success">Thanks — your review is pending moderation.</div>}
     {query.registered === '1' && !query.error && <div className="banner success">Listing registered — a moderator now verifies ownership before it shows as verified.</div>}
     {query.replied === '1' && !query.error && <div className="banner success">Response sent — a moderator will review it before it appears on your profile.</div>}

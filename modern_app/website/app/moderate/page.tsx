@@ -7,6 +7,7 @@ import { pendingClaims } from '../../claims';
 import { DIMENSION_LABELS, OUTCOME_LABELS } from '../../labels';
 import { moderateReviewAction, decideClaimAction, quarantineAction, liftQuarantineAction, moderateReplyAction } from '../../actions';
 import { canonical } from '../origin';
+import { bannerText } from '../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Moderation · Synthetic Workflow Demo', robots: { index: false, follow: false }, alternates: { canonical: canonical('/moderate') } };
@@ -22,7 +23,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
     : <><Link href="/signin">Owner sign-in</Link> (moderation token) is required to open the moderation dashboard.</>;
   if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel"><div className="eyebrow muted">Moderation</div>
       <h2>Owner moderation only</h2>
       <p className="hint">{denial}</p></section>
@@ -34,7 +35,7 @@ export default async function Moderate({ searchParams }: { searchParams: Promise
 
   return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <div className="panel" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 12 }}>
       <div>
         <div className="eyebrow muted">Moderation dashboard · synthetic</div>

@@ -41,7 +41,11 @@ export default defineConfig({
       DATABASE_URL: JOURNEY_DATABASE_URL,
       RR20_DEMO_AUTH: 'enabled',
       RR20_DEMO_AUTH_SECRET: 'rr-journey-demo-secret',
-      RR20_DEMO_MODERATOR_TOKEN: 'rr-journey-owner-token',
+      RR20_DEMO_MODERATOR_TOKEN: 'rr-journey-owner-token-0123456789',
+      // RR-36: a production boot needs these explicitly. The journey server is reached
+      // directly on localhost, so direct is the honest trust mode.
+      RR20_PEER_TRUST: 'direct',
+      RR20_SENDER_KEY_SECRET: 'rr-journey-sender-secret',
       RR20_PREVIEW_DEMO_AUTH: 'enabled',
       RR20_PREVIEW_ORIGIN: BASE_URL,
     },

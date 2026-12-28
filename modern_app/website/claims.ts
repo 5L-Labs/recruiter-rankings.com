@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import pool from '../src/lib/db';
 import { UserError } from '../src/lib/user-error';
 import type { PoolClient } from 'pg';
-import { transaction } from '../reviews/reviews';
+import { quarantined, transaction } from '../reviews/reviews';
 import type { SessionUser } from './session';
 
 // RR-7: sign-in alone is never proof of ownership. A recruiter-role account registers a
@@ -18,6 +18,9 @@ function audit(client: PoolClient, action: string, actorId: number, claimId: num
 
 export type Registration = { user: SessionUser; name: string; region: string; firmId?: number; firmName?: string; linkedinUrl?: string };
 
+export const CLAIM_LIMIT = 3;
+export const CLAIM_WINDOW_HOURS = 24;
+
 export async function registerRecruiterListing({ user, name, region, firmId, firmName, linkedinUrl }: Registration) {
   if (user.role !== 'recruiter') throw new UserError('Forbidden');
   const trimmedName = name.trim().slice(0, 60);
@@ -26,6 +29,14 @@ export async function registerRecruiterListing({ user, name, region, firmId, fir
   const url = linkedinUrl?.trim() || undefined;
   if (url && !LINKEDIN.test(url)) throw new UserError('The LinkedIn profile URL looks invalid');
   return transaction(async client => {
+    // RR-36: a quarantined account files nothing new, and listing creation is capped
+    // per user. The per-user advisory lock serializes count-then-insert, as intake does.
+    await client.query('SELECT pg_advisory_xact_lock(hashtext($1))', [`claim:${user.userId}`]);
+    if (await quarantined(client, user.userId)) throw new UserError('Quarantined');
+    const recent = await client.query(
+      `SELECT count(*)::int AS count FROM profile_claims
+       WHERE user_id = $1 AND created_at > now() - ($2 || ' hours')::interval`, [user.userId, CLAIM_WINDOW_HOURS]);
+    if (recent.rows[0].count >= CLAIM_LIMIT) throw new UserError('Too many new listings right now; try again later');
     let companyId = firmId ?? null;
     if (companyId === null && firmName?.trim()) {
       const firm = firmName.trim().slice(0, 60);

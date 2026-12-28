@@ -4,6 +4,7 @@ import { recentBatches, batchReport } from '../../../moderation';
 import { COLUMNS, MAX_ROWS } from '../../../../reviews/bulk';
 import { importCsvAction, approveBatchAction } from '../../../actions';
 import { canonical } from '../../origin';
+import { bannerText } from '../../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Bulk import · Synthetic Workflow Demo', robots: { index: false, follow: false }, alternates: { canonical: canonical('/moderate/bulk') } };
@@ -19,7 +20,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
   const user = await resolveAppSession();
   if (!user || !(await isAppOwnerModerator(user))) return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel"><div className="eyebrow muted">Bulk import</div>
       <h2>Owner moderation only</h2>
       <p className="hint">{auth.clerk
@@ -33,7 +34,7 @@ export default async function Bulk({ searchParams }: { searchParams: Promise<{ b
 
   return <main className="profile">
     <Link className="back" href="/moderate">← &nbsp; Back to moderation</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <div className="split">
       <section className="panel">
         <div className="eyebrow muted">Bulk import · synthetic</div>

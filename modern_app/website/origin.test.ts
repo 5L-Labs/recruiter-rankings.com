@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { safeNextPath } from './app/origin';
+import { clerkAllowedRedirectOrigins, clerkReturnPath, origin, safeNextPath } from './app/origin';
 
 // The ?next= contract behind every post-sign-in redirect: the signin page's link, the
 // sign-in actions' redirect() calls and Clerk's fallbackRedirectUrl. Each refused value
@@ -50,5 +50,20 @@ describe('safeNextPath', () => {
   it('treats anything that is not a string as no target', () => {
     expect(safeNextPath(null)).toBe('');
     expect(safeNextPath(undefined)).toBe('');
+  });
+});
+
+// RR-36: Clerk always hands a new session back to /signin, where a first-time user
+// gets the role step; the target rides along only when it is a safe same-site path.
+describe('Clerk return path', () => {
+  it('returns to /signin with the sanitized target, never straight to it', () => {
+    expect(clerkReturnPath('/submit?kind=recruiter&key=766A8689')).toBe('/signin?next=%2Fsubmit%3Fkind%3Drecruiter%26key%3D766A8689');
+    expect(clerkReturnPath('')).toBe('/signin');
+    expect(clerkReturnPath('/\t/evil.example')).toBe('/signin');
+    expect(clerkReturnPath('https://evil.example')).toBe('/signin');
+  });
+
+  it("limits Clerk's own redirect_url to this site's origin", () => {
+    expect(clerkAllowedRedirectOrigins()).toEqual([origin]);
   });
 });

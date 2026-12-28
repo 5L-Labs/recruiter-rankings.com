@@ -47,9 +47,18 @@ export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<
     WHERE c.user_id = $1 AND r.public_slug = $2 AND c.verified_at IS NOT NULL AND c.revoked_at IS NULL`,
     [user.userId, slug]);
   if (!claim.rowCount) return null;
-  if (!(await listingPublishes(pool, claim.rows[0].recruiter_id)))
-    return { publishes: false, repliesPending: 0, reviews: [] };
-  const { rows } = await pool.query(`WITH published AS (
+  // RR-36: the threshold check and the rows come from one snapshot. As two separate
+  // statements, a removal committing between them could render four rows for a
+  // listing that had just dropped below the threshold.
+  const snapshot = await pool.connect();
+  let rows: Record<string, unknown>[];
+  try {
+    await snapshot.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    if (!(await listingPublishes(snapshot, claim.rows[0].recruiter_id))) {
+      await snapshot.query('COMMIT');
+      return { publishes: false, repliesPending: 0, reviews: [] };
+    }
+    ({ rows } = await snapshot.query(`WITH published AS (
       SELECT rev.id, date_trunc('quarter', rev.occurred_at) AS quarter
       FROM rr8_reviews rev
       JOIN rr8_slots s ON s.id = rev.slot_id AND s.current_review_id = rev.id
@@ -77,7 +86,14 @@ export async function ownerReplyPanel(user: SessionUser, slug: string): Promise<
     -- subject cannot observe, and quarters are already on the rows as the handle.
     -- "Other quarters" rows sort last, by id, however recent they are.
     ORDER BY CASE WHEN qs.row_count >= 5 THEN p.quarter END DESC NULLS LAST, rev.id ASC
-    LIMIT 20`, [slug, user.userId]);
+    LIMIT 20`, [slug, user.userId]));
+    await snapshot.query('COMMIT');
+  } catch (error) {
+    await snapshot.query('ROLLBACK').catch(() => {});
+    throw error;
+  } finally {
+    snapshot.release();
+  }
   // One stable opaque reference per rendered row; the panel never exposes the
   // review id (see replyTokens).
   const tokens = await replyTokens(rows.map(row => Number(row.review_id)));

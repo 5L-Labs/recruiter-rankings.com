@@ -14,10 +14,9 @@ import { initialScores, tapDimension, ratedCountLabel, RECOMMEND_PILLS, outcomeP
 // so store validation, rate limits and the moderation queue are untouched.
 // Tapping a pill simply selects it; the neutral answer (Skip / Prefer not to
 // say) is itself a pill, so no clear gesture is needed.
-export default function ReviewForm({ kind, targetKey, targetId, outcomes, maxMonth }: {
+export default function ReviewForm({ kind, targetKey, outcomes, maxMonth }: {
   kind: 'recruiter' | 'firm';
   targetKey: string;
-  targetId: number;
   outcomes: readonly string[]; // passed from the server: the store owns the enum, and its module touches the database
   maxMonth: string;           // YYYY-MM, the latest month the date field accepts
 }) {
@@ -27,7 +26,6 @@ export default function ReviewForm({ kind, targetKey, targetId, outcomes, maxMon
   return <form action={submitReviewAction}>
     <input type="hidden" name="kind" value={kind}/>
     <input type="hidden" name="key" value={targetKey}/>
-    <input type="hidden" name="targetId" value={targetId}/>
     <div className="field">
       <label htmlFor="rating">Overall experience (required)</label>
       <select id="rating" name="rating" required defaultValue="5">

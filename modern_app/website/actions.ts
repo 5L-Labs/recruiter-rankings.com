@@ -16,6 +16,7 @@ import { importCsv, approveAllFromBatch, type ImportReport } from '../reviews/bu
 import { submitIntake, decideIntake, purgeIntake, InvalidIntakeLimitModeError } from './intake';
 import { peerFromHeaders, MissingSenderSecretError } from './peer';
 import { safeNextPath } from './app/origin';
+import { bannerCode } from './banners';
 
 // Every action re-resolves the session — Clerk first, then the demo cookie, whichever
 // path is live — and lets the store enforce roles and invariants. Errors surface as
@@ -31,7 +32,7 @@ function storeActor(user: SessionUser): Actor {
 }
 
 function back(path: string, error?: string): never {
-  redirect(error ? `${path}${path.includes('?') ? '&' : '?'}error=${encodeURIComponent(error)}` : path);
+  redirect(error ? `${path}${path.includes('?') ? '&' : '?'}error=${bannerCode(error)}` : path);
 }
 
 // The banner channel (RR-33): only validation and policy denials (UserError — the
@@ -89,7 +90,7 @@ export async function signInAction(form: FormData) {
   if (typeof ownerToken === 'string' && ownerToken !== '') {
     let userId: number;
     try {
-      userId = await ownerSignIn(ownerToken);
+      userId = await ownerSignIn(ownerToken, peerFromHeaders(await headers()));
     } catch (error) {
       back(path, bannerMessage(error, 'Owner sign-in failed'));
     }
@@ -229,10 +230,18 @@ export async function submitReviewAction(form: FormData) {
   const key = String(form.get('key') ?? '');
   const path = `/submit?kind=${encodeURIComponent(kind)}&key=${encodeURIComponent(key)}`;
   const user = await requireUser(path, ['candidate']);
+  // RR-36: the target comes from kind and key, the same values the redirect and the
+  // page use, never from a client-supplied id, so a forged form cannot land a review
+  // on a different listing than the one shown.
+  if (kind !== 'recruiter' && kind !== 'firm') back(path, 'Pick a recruiter or firm');
+  const found = kind === 'recruiter'
+    ? await pool.query('SELECT id::int AS id FROM recruiters WHERE public_slug = $1', [key])
+    : /^\d{1,15}$/.test(key) ? await pool.query('SELECT id::int AS id FROM companies WHERE id = $1', [Number(key)]) : { rows: [] };
+  if (!found.rows.length) back(path, 'That listing does not exist');
+  const targetId = Number(found.rows[0].id);
   try {
-    if (kind === 'recruiter') await submit(storeActor(user), numberField(form, 'targetId'), ratingFrom(form));
-    else if (kind === 'firm') await submitFirm(storeActor(user), numberField(form, 'targetId'), ratingFrom(form));
-    else back(path, 'Pick a recruiter or firm');
+    if (kind === 'recruiter') await submit(storeActor(user), targetId, ratingFrom(form));
+    else await submitFirm(storeActor(user), targetId, ratingFrom(form));
   } catch (error) {
     back(path, bannerMessage(error, 'Could not submit the review'));
   }

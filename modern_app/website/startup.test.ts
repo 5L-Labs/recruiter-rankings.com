@@ -31,7 +31,11 @@ function clearEnv() {
   delete process.env.CLERK_SECRET_KEY;
   delete process.env.CLERK_OWNER_USER_ID;
   process.env.DATABASE_URL = REAL_DATABASE_URL;
+  // RR-36 production baseline; the RR-36 tests below remove each one.
+  process.env.RR20_PEER_TRUST = 'proxy';
+  process.env.RR20_SENDER_KEY_SECRET = 'rr36-sender-secret';
 }
+const LONG_TOKEN = 'rr36-owner-token-long-enough-0001';
 
 function enableClerk() {
   process.env.CLERK_PUBLISHABLE_KEY = 'pk_test_rr7_slice';
@@ -84,7 +88,7 @@ afterAll(async () => {
 });
 
 beforeEach(clearEnv);
-afterEach(() => { clearEnv(); vi.unstubAllEnvs(); });
+afterEach(() => { clearEnv(); delete process.env.RR20_PEER_TRUST; delete process.env.RR20_SENDER_KEY_SECRET; vi.unstubAllEnvs(); });
 
 describe('startup guard', () => {
   it('does nothing during the production build phase', async () => {
@@ -95,7 +99,7 @@ describe('startup guard', () => {
   it('accepts the complete demo configuration outside production', async () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     await expect(register()).resolves.toBeUndefined();
   });
 
@@ -115,7 +119,7 @@ describe('startup guard', () => {
   it('accepts both sign-in paths at once (RR-10 coexistence)', async () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     enableClerk();
     await expect(register()).resolves.toBeUndefined();
   });
@@ -130,7 +134,7 @@ describe('startup guard', () => {
     enableClerk();
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     await expect(register()).rejects.toThrow('needs the hosted-preview switch');
     delete process.env.RR20_DEMO_AUTH;
     delete process.env.RR20_DEMO_AUTH_SECRET;
@@ -154,7 +158,7 @@ describe('startup guard', () => {
   it('outside production still requires a database for either sign-in path', async () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     delete process.env.DATABASE_URL;
     await expect(register()).rejects.toThrow('A sign-in mode requires a disposable DATABASE_URL');
     process.env.DATABASE_URL = REAL_DATABASE_URL;
@@ -168,7 +172,7 @@ describe('startup guard: hosted-preview switch (RR-23)', () => {
   function enablePreviewDemo() {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
     process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
   }
@@ -183,7 +187,7 @@ describe('startup guard: hosted-preview switch (RR-23)', () => {
     vi.stubEnv('NODE_ENV', 'production');
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
     await expect(register()).rejects.toThrow('RR20_PREVIEW_DEMO_AUTH=enabled');
     process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
@@ -199,7 +203,7 @@ describe('startup guard: hosted-preview switch (RR-23)', () => {
     process.env.RR20_DEMO_AUTH_SECRET = 's';
     delete process.env.RR20_DEMO_MODERATOR_TOKEN;
     await expect(register()).rejects.toThrow('RR20_DEMO_MODERATOR_TOKEN');
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     delete process.env.DATABASE_URL;
     await expect(register()).rejects.toThrow('Production requires DATABASE_URL');
   });
@@ -227,7 +231,7 @@ describe('startup guard: hosted-preview switch (RR-23)', () => {
     delete process.env.CLERK_SECRET_KEY;
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
     await expect(register()).resolves.toBeUndefined();
   });
 });
@@ -281,7 +285,7 @@ describe('RR-33 synthetic store gate', () => {
   const enableDemo = () => {
     process.env.RR20_DEMO_AUTH = 'enabled';
     process.env.RR20_DEMO_AUTH_SECRET = 's';
-    process.env.RR20_DEMO_MODERATOR_TOKEN = 't';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
   };
 
   // The file-level beforeAll installs the approved marker; every case below
@@ -348,5 +352,41 @@ describe('RR-33 synthetic store gate', () => {
     // The demo personas still require the marker on the identical store.
     enableDemo();
     await expect(register()).rejects.toThrow('requires the approved synthetic store');
+  });
+});
+
+describe('RR-36 startup hardening', () => {
+  function previewDemo() {
+    vi.stubEnv('NODE_ENV', 'production');
+    process.env.RR20_DEMO_AUTH = 'enabled';
+    process.env.RR20_DEMO_AUTH_SECRET = 's';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
+    process.env.RR20_PREVIEW_DEMO_AUTH = 'enabled';
+    process.env.RR20_PREVIEW_ORIGIN = 'https://preview.example.com';
+  }
+
+  it('refuses production without an explicit RR20_PEER_TRUST, and an unknown value anywhere', async () => {
+    previewDemo();
+    await expect(register()).resolves.toBeUndefined();
+    delete process.env.RR20_PEER_TRUST;
+    await expect(register()).rejects.toThrow('Production requires RR20_PEER_TRUST');
+    process.env.RR20_PEER_TRUST = 'Proxy';
+    await expect(register()).rejects.toThrow("RR20_PEER_TRUST must be 'direct' or 'proxy'");
+    vi.stubEnv('NODE_ENV', 'test');
+    await expect(register()).rejects.toThrow("RR20_PEER_TRUST must be 'direct' or 'proxy'");
+    // Outside production, unset keeps the documented 'direct' default.
+    delete process.env.RR20_PEER_TRUST;
+    await expect(register()).resolves.toBeUndefined();
+  });
+
+  it('refuses a demo production boot without RR20_SENDER_KEY_SECRET or with a short owner token', async () => {
+    previewDemo();
+    delete process.env.RR20_SENDER_KEY_SECRET;
+    await expect(register()).rejects.toThrow('RR20_SENDER_KEY_SECRET');
+    process.env.RR20_SENDER_KEY_SECRET = 'rr36-sender-secret';
+    process.env.RR20_DEMO_MODERATOR_TOKEN = 'short-token';
+    await expect(register()).rejects.toThrow('at least 24 characters');
+    process.env.RR20_DEMO_MODERATOR_TOKEN = LONG_TOKEN;
+    await expect(register()).resolves.toBeUndefined();
   });
 });

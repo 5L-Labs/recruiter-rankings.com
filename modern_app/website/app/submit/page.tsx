@@ -5,6 +5,7 @@ import { OUTCOMES } from '../../../reviews/reviews';
 import { profileSubtitle } from '../../listings';
 import { canonical } from '../origin';
 import ReviewForm from './review-form';
+import { bannerText } from '../../banners';
 
 export const dynamic = 'force-dynamic';
 export const metadata = { title: 'Share your experience · Synthetic Workflow Demo', alternates: { canonical: canonical('/submit') } };
@@ -39,7 +40,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
   </main>;
   if (user.role !== 'candidate') return <main className="profile">
     <Link className="back" href="/">← &nbsp; Back to directory</Link>
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel"><div className="eyebrow muted">Share an experience</div>
       <h2>Only reviewer accounts can submit experiences</h2>
       <p className="hint">You are signed in as a {user.role === 'candidate' ? 'reviewer' : user.role}. Sign in with a reviewer-role account, or create one on the sign-in page.</p></section>
@@ -80,7 +81,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
       UNION ALL SELECT 'firm' AS kind, id::text AS key, name, id FROM companies ORDER BY name LIMIT 500`);
     return <main className="profile">
       <Link className="back" href="/">← &nbsp; Back to directory</Link>
-      {query.error && <div className="banner error">{query.error}</div>}
+      {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
       <section className="panel">
         <div className="eyebrow muted">Share an experience</div>
         <h2>Who did you work with?</h2>
@@ -106,7 +107,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
   // the outer rail link this page used to render is gone on this variant — the
   // gate and picker variants keep theirs.
   return <main className="profile">
-    {query.error && <div className="banner error">{query.error}</div>}
+    {bannerText(query.error) && <div className="banner error">{bannerText(query.error)}</div>}
     <section className="panel">
       <div className="eyebrow muted">Structured experience · no free text</div>
       <div className="target-card">
@@ -115,7 +116,7 @@ export default async function Submit({ searchParams }: { searchParams: Promise<{
         <Link className="target-back" href={profileHref}>← &nbsp; Back to profile</Link>
       </div>
       <p className="hint">Score the overall experience and any categories you can speak to. Scores are 1 (poor) to 5 (excellent). Your submission is anonymous in public and lands pending moderation.</p>
-      <ReviewForm kind={target.kind} targetKey={target.key} targetId={target.id} outcomes={OUTCOMES} maxMonth={maxMonth}/>
+      <ReviewForm kind={target.kind} targetKey={target.key} outcomes={OUTCOMES} maxMonth={maxMonth}/>
     </section>
   </main>;
 }

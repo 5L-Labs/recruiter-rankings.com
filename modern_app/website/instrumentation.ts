@@ -2,6 +2,10 @@ import { clerkConfigured } from './clerk-keys';
 import { INTAKE_LIMIT_MODES, INTAKE_LIMIT_MODE_ENV } from './intake-limit-mode';
 import { PREVIEW_DEMO_AUTH_ENV, previewDemoAuthEnabled } from './preview-auth';
 
+// RR-36: the owner token is the only key to moderation on the demo path.
+export const OWNER_TOKEN_MIN_LENGTH = 24;
+const PEER_TRUST_VALUES = ['direct', 'proxy'];
+
 // Runs once when the Next server starts (not during `next build`, guarded by NEXT_PHASE).
 // RR-10: the two sign-in paths coexist — real Clerk and, for a hosted synthetic preview
 // (RR-23), the demo personas behind the explicit preview switch. The guard stays strict:
@@ -31,6 +35,16 @@ export async function register() {
   if (limitMode !== undefined && limitMode !== '' && !(INTAKE_LIMIT_MODES as readonly string[]).includes(limitMode))
     throw new Error(`${INTAKE_LIMIT_MODE_ENV} must be 'pre-launch' or 'launch' (or unset)`);
 
+  // RR-36: the peer trust mode decides which header keys every rate bucket. An unset
+  // value used to fall back to 'direct' silently, which behind a proxy hands each
+  // client a forgeable bucket; production must say which it is, and a typo never
+  // passes anywhere.
+  const peerTrust = process.env.RR20_PEER_TRUST;
+  if (peerTrust !== undefined && !PEER_TRUST_VALUES.includes(peerTrust))
+    throw new Error("RR20_PEER_TRUST must be 'direct' or 'proxy'");
+  if (production && peerTrust === undefined)
+    throw new Error("Production requires RR20_PEER_TRUST: 'proxy' behind a trusted edge, 'direct' only for a directly exposed server");
+
   if (!demo && !clerk)
     throw new Error('This app refuses to start without a sign-in mode: enable RR20_DEMO_AUTH (demo) or configure the Clerk keys (real sign-in)');
 
@@ -41,6 +55,12 @@ export async function register() {
       throw new Error('RR20_DEMO_AUTH=enabled requires RR20_DEMO_AUTH_SECRET');
     if (!process.env.RR20_DEMO_MODERATOR_TOKEN)
       throw new Error('RR20_DEMO_AUTH=enabled requires RR20_DEMO_MODERATOR_TOKEN (the owner moderation token)');
+    if (production && process.env.RR20_DEMO_MODERATOR_TOKEN.length < OWNER_TOKEN_MIN_LENGTH)
+      throw new Error(`RR20_DEMO_MODERATOR_TOKEN must be at least ${OWNER_TOKEN_MIN_LENGTH} characters in production`);
+    // RR-36: demo sign-up and anonymous intake key their buckets with this secret, and
+    // without it every sign-up fails at runtime; refuse at boot instead.
+    if (production && !process.env.RR20_SENDER_KEY_SECRET)
+      throw new Error('RR20_DEMO_AUTH=enabled in production requires RR20_SENDER_KEY_SECRET (the sender bucket key)');
   }
   if (!process.env.DATABASE_URL)
     throw new Error(production ? 'Production requires DATABASE_URL' : 'A sign-in mode requires a disposable DATABASE_URL');
